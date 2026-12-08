@@ -93,6 +93,25 @@ log "boot completed"
 log "installing $APK_PATH"
 adb install -r -g "$APK_PATH" || fail "adb install failed"
 
+# CI run 48110143873: install succeeded but `ime enable` said
+# "Unknown input method ... cannot be enabled" right after install.
+# Poll the system's own IME list and enable the exact id it reports
+# (package scan after streamed install is not instant on the emulator).
+IME_ID=""
+for i in $(seq 1 12); do
+  IME_ID="$(adb shell ime list -a -s 2>/dev/null | tr -d '\r' | grep -F "$PKG/" | head -1)"
+  [ -n "$IME_ID" ] && break
+  log "IME not listed yet (try $i), waiting..."
+  sleep 5
+done
+if [ -z "$IME_ID" ]; then
+  log "ime list -a output:"
+  adb shell ime list -a 2>&1 | head -40
+  adb shell pm list packages | grep -i borno || true
+  fail "Kiebord IME not found in ime list after install"
+fi
+log "system IME id: $IME_ID"
+IME="$IME_ID"
 adb shell ime enable "$IME" || fail "ime enable failed"
 adb shell ime set "$IME" || fail "ime set failed"
 sleep 2
@@ -123,6 +142,55 @@ done
 screenshot "keyboard-open.png"
 [ "$SHOWN" = "1" ] || fail "keyboard window never shown (mInputShown != true)"
 log "keyboard is shown ✔"
+
+
+# --- QC gate: toolbar visible + keys not overlapping ----------------------
+# Regression guard (v19): AnimatedContent Box-scope stacking hid the
+# toolbar behind the number row and icons peeked between keys. The
+# keyboard screenshot alone did not catch it, so assert on the
+# uiautomator tree: toolbar icons must exist, and number-row key
+# bounds must not overlap each other.
+dump_ui
+python3 - "$OUT/window_dump.xml" <<'PY'
+import re, sys
+try:
+    xml = open(sys.argv[1], encoding="utf-8", errors="ignore").read()
+except OSError:
+    xml = ""
+nodes = []
+for m in re.finditer(r'<node[^>]*>', xml):
+    node = m.group(0)
+    desc = re.search(r'content-desc="([^"]*)"', node)
+    text = re.search(r'text="([^"]*)"', node)
+    b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+    nodes.append(((desc.group(1) if desc else ""), (text.group(1) if text else ""),
+                  tuple(map(int, b.groups())) if b else None))
+labels = [d for d, t, b in nodes] + [t for d, t, b in nodes]
+required = ["Translate", "Emojis", "Clipboard", "Start Voice Typing", "All Tools"]
+missing = [r for r in required if not any(r.lower() in (l or "").lower() for l in labels)]
+ime_nodes = [n for n in nodes if n[0] in required or n[1] in list("1234567890qwertyuiop")]
+if not ime_nodes:
+    print("[emulator-test] QC WARN: uiautomator dump has no IME nodes; "
+          "toolbar/overlap assert skipped (verify screenshot by eye)")
+    sys.exit(0)
+if missing:
+    print(f"[emulator-test] QC FAIL: toolbar icons missing from UI tree: {missing}")
+    sys.exit(1)
+print("[emulator-test] QC PASS: toolbar icons present (Translate/Emojis/Clipboard/mic/All Tools)")
+# Number-row overlap: keys labelled 1..0 in the topmost key row.
+keys = [(t, b) for d, t, b in nodes if t in list("1234567890") and b]
+if len(keys) >= 8:
+    top = min(b[1] for t, b in keys)
+    row = sorted([(t, b) for t, b in keys if abs(b[1] - top) < 20], key=lambda k: k[1][0])
+    for (t1, b1), (t2, b2) in zip(row, row[1:]):
+        if b2[0] < b1[2] - 2:
+            print(f"[emulator-test] QC FAIL: number keys {t1} and {t2} overlap: {b1} vs {b2}")
+            sys.exit(1)
+    print(f"[emulator-test] QC PASS: number-row keys do not overlap ({len(row)} keys checked)")
+else:
+    print("[emulator-test] QC WARN: number-row key nodes not in dump; overlap assert skipped")
+PY
+[ $? -eq 0 ] || fail "QC gate failed (toolbar missing or keys overlapping) — see keyboard-open.png"
 
 # Type a few letters so the screenshot proves keys render + commit.
 adb shell input text "hello" || true

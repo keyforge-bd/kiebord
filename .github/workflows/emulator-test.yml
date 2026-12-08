@@ -1,14 +1,16 @@
 name: Emulator Test (Kiebord keyboard opens)
 
-# Builds an x86_64 DEBUG apk (debug signing -> no release keystore needed)
-# and smoke-tests it on a hardware-accelerated emulator: installs the app,
-# enables Kiebord as the IME, opens a text field and screenshots the
-# keyboard / translator / voice bar. Screenshots land in the
-# "emulator-screenshots" workflow artifact.
+# Two jobs on purpose:
+#   1. build    — x86_64 DEBUG apk (debug signing, no keystore needed),
+#                 uploaded as an artifact.
+#   2. emulator — fresh runner with a full disk downloads only the APK
+#                 and smoke-tests it: install, enable Kiebord IME, open
+#                 a text field, screenshot keyboard / translator / voice.
+# Splitting avoids the "Not enough space to create userdata partition"
+# failure (build caches + SDK + emulator userdata on one runner).
 #
-# The phone release build stays arm64-only. Only this CI checkout is
-# patched to x86_64 (abiFilters + cargo-ndk target) before building;
-# nothing in the repo is changed.
+# The phone release build stays arm64-only. Only the CI build job
+# patches abiFilters + cargo-ndk target to x86_64; repo files unchanged.
 
 on:
   workflow_dispatch:
@@ -26,19 +28,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  emulator-test:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
-
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
 
       - name: Make gradlew executable
         run: chmod +x gradlew scripts/emulator-test.sh
@@ -91,23 +86,52 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           ls -lh "$APK"
           unzip -l "$APK" | grep -E 'lib/x86_64/.*\.so' || { echo "x86_64 .so missing in APK"; exit 1; }
+          mkdir -p apk-out
+          cp "$APK" apk-out/kiebord-debug.apk
 
-      # Run #2 failed: "Not enough space to create userdata partition"
-      # (3.7GB free). Copy APK out, then free disk before emulator launch.
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: kiebord-debug-apk
+          path: apk-out/kiebord-debug.apk
+          retention-days: 3
+
+  emulator:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Repository (test script only)
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Download debug APK
+        uses: actions/download-artifact@v4
+        with:
+          name: kiebord-debug-apk
+          path: apk-in
+
+      # Fresh runner, but reclaim preinstalled bulk anyway so the
+      # emulator userdata partition always fits.
       - name: Free disk space for emulator
         run: |
           df -h
-          mkdir -p artifacts
-          cp app/build/outputs/apk/debug/app-debug.apk /tmp/kiebord-debug.apk
-          rm -rf ~/.gradle/caches ~/.gradle/wrapper/dists app/build feature/*/build core/*/build native/target ~/.cargo/registry ~/.cargo/git
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android/sdk/system-images || true
+          ls -lh apk-in/
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android/sdk/system-images /opt/hostedtoolcache/CodeQL || true
           sudo apt-get clean || true
           df -h
 
       - name: Run emulator smoke test
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          APK_PATH: /tmp/kiebord-debug.apk
+          APK_PATH: apk-in/kiebord-debug.apk
         with:
           api-level: 34
           target: google_apis
