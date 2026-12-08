@@ -497,6 +497,14 @@ fun AboutScreen(
             )
 
             SettingsNavigationItem(
+                title = "Contributor",
+                subtitle = "keyforge-bd",
+                icon = Icons.Outlined.Person,
+                position = GroupPosition.MIDDLE,
+                onClick = { openUrl(context, "https://github.com/keyforge-bd") }
+            )
+
+            SettingsNavigationItem(
                 title = "License",
                 subtitle = "GNU General Public License v3.0",
                 icon = Icons.Outlined.Policy,
