@@ -504,22 +504,15 @@ fun PreferencesScreen(
         SettingsGroup(modifier = Modifier.padding(horizontal = 16.dp)) {
             SettingsRadioOption(
                 title = "Compact",
-                subtitle = "Smaller translator bar (70%)",
+                subtitle = "One-row translator bar",
                 selected = preferences.translatorBarSizePercent <= 70,
                 position = GroupPosition.TOP,
                 onSelect = { onUpdateTranslatorBarSize(70) }
             )
             SettingsRadioOption(
-                title = "Default",
-                subtitle = "Balanced translator bar (85%)",
-                selected = preferences.translatorBarSizePercent in 71..99,
-                position = GroupPosition.MIDDLE,
-                onSelect = { onUpdateTranslatorBarSize(85) }
-            )
-            SettingsRadioOption(
                 title = "Large",
-                subtitle = "Bigger translator bar (100%)",
-                selected = preferences.translatorBarSizePercent >= 100,
+                subtitle = "Bigger translator bar",
+                selected = preferences.translatorBarSizePercent > 70,
                 position = GroupPosition.BOTTOM,
                 onSelect = { onUpdateTranslatorBarSize(100) }
             )
