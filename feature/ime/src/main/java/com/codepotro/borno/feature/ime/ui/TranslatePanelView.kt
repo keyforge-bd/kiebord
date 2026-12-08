@@ -685,7 +685,11 @@ fun TranslateHeaderView(
                             Spacer(Modifier.height(6.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                 row.forEach { lang ->
-                                    LangPill(lang.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f)) {
+                                    val selected = lang == if (forSource) source else target
+                                    LangPill(lang.label,
+                                        if (selected) accent else colorScheme.keyBackground,
+                                        if (selected) onAccent else colorScheme.keyForeground,
+                                        Modifier.weight(1f)) {
                                         if (forSource) source = lang else { target = lang; targetExplicit = true }
                                         pickerForSource = null
                                     }
