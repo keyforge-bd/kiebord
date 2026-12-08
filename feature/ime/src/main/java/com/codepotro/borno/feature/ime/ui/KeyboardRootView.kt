@@ -1613,6 +1613,11 @@ fun KeyboardRootView(
                 emojiFontPath = emojiFontPath
             )
         } else {
+          // AnimatedContent content is a Box scope: without this Column the
+          // translator/toolbar/keyboard rows stack on top of each other
+          // (toolbar hidden behind the number row). Column restores the
+          // vertical flow while keeping the panel slide+fade transition.
+          Column(modifier = Modifier.fillMaxWidth()) {
             AnimatedVisibility(
                 visible = isTranslateOpen,
                 enter = slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 3 } + fadeIn(tween(180)),
@@ -2995,6 +3000,7 @@ fun KeyboardRootView(
                 )
               }
             }
+          } // Column (keyboard panel vertical flow)
         }
         } // AnimatedContent panelTransition
     }

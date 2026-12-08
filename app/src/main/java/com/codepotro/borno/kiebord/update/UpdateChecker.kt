@@ -21,7 +21,7 @@ import org.json.JSONObject
  */
 object UpdateChecker {
 
-    const val RELEASES_REPO = "dhrubo5001/kiebord-releases"
+    const val RELEASES_REPO = "keyforge-bd/kiebord-releases"
     private const val LATEST_RELEASE_API =
         "https://api.github.com/repos/$RELEASES_REPO/releases/latest"
     const val AUTO_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000 // once a day

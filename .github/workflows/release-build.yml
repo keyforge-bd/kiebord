@@ -126,10 +126,10 @@ jobs:
           TAG="v${CODE}-${VERSION}"
           APK="artifacts/Kiebord-${VERSION}.apk"
           NOTES="Kiebord ${VERSION} (versionCode ${CODE}) — signed arm64 APK. Install over the previous version; settings and clipboard stay."
-          if gh release view "$TAG" --repo dhrubo5001/kiebord-releases > /dev/null 2>&1; then
-            gh release upload "$TAG" "$APK" --repo dhrubo5001/kiebord-releases --clobber
+          if gh release view "$TAG" --repo keyforge-bd/kiebord-releases > /dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --repo keyforge-bd/kiebord-releases --clobber
           else
-            gh release create "$TAG" "$APK" --repo dhrubo5001/kiebord-releases \
+            gh release create "$TAG" "$APK" --repo keyforge-bd/kiebord-releases \
               --title "Kiebord ${VERSION}" --notes "$NOTES" --latest
           fi
-          echo "Published $TAG to dhrubo5001/kiebord-releases"
+          echo "Published $TAG to keyforge-bd/kiebord-releases"
