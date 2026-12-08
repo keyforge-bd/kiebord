@@ -508,7 +508,7 @@ fun TranslateHeaderView(
         // First-design alignment: full-width language pills left/right,
         // swap circle center, X close circle right.
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy((10 * scale).dp)) {
-            LangDropdown(if (isAutoSource && detectedCode != null) "Auto \u00b7 ${effectiveSource.label}" else source.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f), scale) {
+            LangDropdown(if (isAutoSource && detectedCode != null) "Auto \u00b7 ${effectiveSource.label}" else source.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(0.5f), scale) {
                 pickerForSource = if (pickerForSource == true) null else true
             }
             Box(
@@ -524,62 +524,9 @@ fun TranslateHeaderView(
                     },
                 contentAlignment = Alignment.Center
             ) { Icon(Icons.Outlined.SwapHoriz, "Swap languages", tint = onAccent, modifier = Modifier.size((24 * scale).dp)) }
-            LangDropdown(effectiveTarget.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f), scale) {
+            LangDropdown(effectiveTarget.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(0.5f), scale) {
                 pickerForSource = if (pickerForSource == false) null else false
             }
-            Box(
-                modifier = Modifier.size((48 * scale).dp).clip(CircleShape)
-                    .background(colorScheme.keyBackground)
-                    .clickable { composingClosed = true; onCancelComposing(); onInputChange(""); onClose() },
-                contentAlignment = Alignment.Center
-            ) { Icon(Icons.Filled.Close, "Close translator", tint = colorScheme.keyForeground, modifier = Modifier.size((24 * scale).dp)) }
-        }
-
-        // Gboard-style floating language popup: overlays the keyboard,
-        // panel/typing-bar height never changes, outside tap dismisses.
-        if (pickerForSource != null) {
-            Popup(
-                alignment = Alignment.TopCenter,
-                offset = IntOffset(0, with(LocalDensity.current) { (58 * scale).dp.roundToPx() }),
-                onDismissRequest = { pickerForSource = null },
-                properties = PopupProperties(focusable = false)
-            ) {
-                AnimatedVisibility(
-                    visible = true,
-                    enter = fadeIn(tween(160, easing = FastOutSlowInEasing)) +
-                        scaleIn(tween(200, easing = FastOutSlowInEasing), initialScale = 0.92f),
-                    exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = 0.94f)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth(0.94f)
-                            .shadow(12.dp, RoundedCornerShape(20.dp))
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(colorScheme.containerBackground)
-                            .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.18f), RoundedCornerShape(20.dp))
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        val forSource = lastPickerForSource
-                        val options = if (forSource) listOf(AUTO_LANGUAGE) + LANGUAGES else LANGUAGES
-                        options.chunked(4).forEach { row ->
-                            Spacer(Modifier.height(6.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                row.forEach { lang ->
-                                    LangPill(lang.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f)) {
-                                        if (forSource) source = lang else { target = lang; targetExplicit = true }
-                                        pickerForSource = null
-                                    }
-                                }
-                                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height((8 * scale).dp))
         // Long text: bar grows to max 3 lines, then scrolls internally.
         // Keyboard keys keep their size; cursor stays visible via scroll.
         var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -599,7 +546,7 @@ fun TranslateHeaderView(
                 bottom > scrollState.value + viewport -> scrollState.animateScrollTo(bottom - viewport)
             }
         }
-        Box(Modifier.fillMaxWidth()) {
+        Box(Modifier.weight(1f)) {
         Row(
             modifier = Modifier.fillMaxWidth().height(barHeight.dp).clip(RoundedCornerShape(26.dp))
                 .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.35f), RoundedCornerShape(26.dp))
@@ -700,6 +647,58 @@ fun TranslateHeaderView(
             }
         }
         }
+            Box(
+                modifier = Modifier.size((48 * scale).dp).clip(CircleShape)
+                    .background(colorScheme.keyBackground)
+                    .clickable { composingClosed = true; onCancelComposing(); onInputChange(""); onClose() },
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Filled.Close, "Close translator", tint = colorScheme.keyForeground, modifier = Modifier.size((24 * scale).dp)) }
+        }
+
+        // Gboard-style floating language popup: overlays the keyboard,
+        // panel/typing-bar height never changes, outside tap dismisses.
+        if (pickerForSource != null) {
+            Popup(
+                alignment = Alignment.TopCenter,
+                offset = IntOffset(0, with(LocalDensity.current) { (58 * scale).dp.roundToPx() }),
+                onDismissRequest = { pickerForSource = null },
+                properties = PopupProperties(focusable = false)
+            ) {
+                AnimatedVisibility(
+                    visible = true,
+                    enter = fadeIn(tween(160, easing = FastOutSlowInEasing)) +
+                        scaleIn(tween(200, easing = FastOutSlowInEasing), initialScale = 0.92f),
+                    exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = 0.94f)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth(0.94f)
+                            .shadow(12.dp, RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(colorScheme.containerBackground)
+                            .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.18f), RoundedCornerShape(20.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        val forSource = lastPickerForSource
+                        val options = if (forSource) listOf(AUTO_LANGUAGE) + LANGUAGES else LANGUAGES
+                        options.chunked(4).forEach { row ->
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                row.forEach { lang ->
+                                    LangPill(lang.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f)) {
+                                        if (forSource) source = lang else { target = lang; targetExplicit = true }
+                                        pickerForSource = null
+                                    }
+                                }
+                                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
+            }
+        }
+
         if (showActions) {
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
