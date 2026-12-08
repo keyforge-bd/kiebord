@@ -206,7 +206,7 @@ fun ClipboardPanelView(
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            // 2. Main Content: 2-column Staggered Grid (Recent above Pinned)
+            // 2. Main Content: 3-column grid — text clips same square cards as screenshots
             if (clips.isEmpty() && screenshots.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -235,7 +235,7 @@ fun ClipboardPanelView(
                 }
             } else {
                 LazyVerticalStaggeredGrid(
-                    columns = StaggeredGridCells.Fixed(2),
+                    columns = StaggeredGridCells.Fixed(3),
                     modifier = Modifier.fillMaxSize(),
                     horizontalArrangement = Arrangement.spacedBy(gridSpacing),
                     verticalItemSpacing = gridSpacing,
