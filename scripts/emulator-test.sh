@@ -122,6 +122,10 @@ log "default_input_method=$DEFAULT_IME"
 # --- open a text field (Settings search) ---------------------------------
 adb shell am start -a android.settings.SETTINGS >/dev/null
 sleep 4
+# Pixel Launcher ANR dialog sometimes blocks the screen on CI images;
+# dismiss it via "Wait" so the search field is reachable.
+tap_label "Wait" || true
+sleep 1
 if ! tap_label "Search settings"; then
   # Fallback: tap near the top where the search bar sits (pixel_6 1080x2400).
   SIZE="$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1)"
@@ -136,6 +140,7 @@ SHOWN=0
 for i in $(seq 1 6); do
   if keyboard_shown; then SHOWN=1; break; fi
   log "keyboard not shown yet (try $i), tapping field again"
+  tap_label "Wait" || true
   tap_label "Search" || adb shell input tap 540 300
   sleep 3
 done
