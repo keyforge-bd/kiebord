@@ -26,6 +26,13 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -184,6 +191,9 @@ fun TranslateHeaderView(
     // empty-input assumption is Bangla flipped the pill to English).
     var targetExplicit by remember { mutableStateOf(false) }
     var pickerForSource by remember { mutableStateOf<Boolean?>(null) }
+    // Kept during picker exit animation so content does not vanish first.
+    var lastPickerForSource by remember { mutableStateOf(true) }
+    LaunchedEffect(pickerForSource) { pickerForSource?.let { lastPickerForSource = it } }
     var output by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -298,7 +308,7 @@ fun TranslateHeaderView(
             }
     }
 
-    fun mlKitTranslate(text: String, fallbackNote: String = "") {
+    fun mlKitTranslate(text: String, fallbackNote: String = "", appliedKey: String = text) {
         val client = translator
         if (client == null) {
             output = text; status = fallbackNote; busy = false; return
@@ -306,7 +316,7 @@ fun TranslateHeaderView(
         try {
         client.translate(text)
             .addOnSuccessListener { result ->
-                if (currentInput.trim() == text && geminiAppliedFor != text) {
+                if (currentInput.trim() == text && geminiAppliedFor != appliedKey) {
                     output = result; status = fallbackNote; busy = false
                 }
             }
@@ -325,7 +335,10 @@ fun TranslateHeaderView(
 
     // Pair changed: previous Gemini result must not block ML Kit for the
     // new pair (e.g. Bangla->Bangla corrected, then target -> English).
-    LaunchedEffect(effectiveSource, effectiveTarget) { geminiAppliedFor = "" }
+    LaunchedEffect(effectiveSource, effectiveTarget) {
+        geminiAppliedFor = ""; output = ""; status = ""; busy = false
+        geminiState = GeminiIndicatorState.Idle
+    }
 
     LaunchedEffect(input, effectiveSource, effectiveTarget, packReady, engine, translationMode, isPasswordField) {
         val text = input.trim()
@@ -339,13 +352,14 @@ fun TranslateHeaderView(
         // do same-language (client is null), so instant output is the
         // typed text itself and Gemini corrects it.
         val correctionMode = !isAutoSource && source.code == target.code
+        val geminiAppliedKey = "$translationMode|${effectiveSource.code}>${effectiveTarget.code}|$text"
         // Hybrid: ML Kit instant composing first (realtime feel), then
         // Gemini translation replaces it when it arrives — only if the
         // source text is unchanged. Typing again cancels this effect
         // (stale Gemini request abandoned, result discarded).
         if (correctionMode) {
-            if (geminiAppliedFor != text) { output = text; status = "" }
-        } else if (packReady) mlKitTranslate(text)
+            if (geminiAppliedFor != geminiAppliedKey) { output = text; status = "" }
+        } else if (packReady) mlKitTranslate(text, appliedKey = geminiAppliedKey)
         if (!useGemini) {
             geminiState = GeminiIndicatorState.Idle
             if (correctionMode) status = "Spelling correction needs the Gemini engine"
@@ -381,7 +395,7 @@ fun TranslateHeaderView(
         busy = false
         geminiState = if (result != null) GeminiIndicatorState.Done else GeminiIndicatorState.Error
         if (result != null) {
-            geminiAppliedFor = text
+            geminiAppliedFor = geminiAppliedKey
             output = result; status = ""
         } else if (correctionMode) {
             status = "Gemini is busy — text left unchanged"
@@ -428,7 +442,7 @@ fun TranslateHeaderView(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(colorScheme.containerBackground)
+            .animateContentSize(tween(220, easing = FastOutSlowInEasing))
             .padding(horizontal = (12 * scale).dp, vertical = (6 * scale).dp)
     ) {
         // First-design alignment: full-width language pills left/right,
@@ -461,7 +475,13 @@ fun TranslateHeaderView(
             ) { Icon(Icons.Filled.Close, "Close translator", tint = colorScheme.keyForeground, modifier = Modifier.size((24 * scale).dp)) }
         }
 
-        pickerForSource?.let { forSource ->
+        AnimatedVisibility(
+            visible = pickerForSource != null,
+            enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+            exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+        ) {
+        Column {
+        run { val forSource = lastPickerForSource
             // Auto is source-only.
             val options = if (forSource) listOf(AUTO_LANGUAGE) + LANGUAGES else LANGUAGES
             options.chunked(4).forEach { row ->
@@ -476,6 +496,8 @@ fun TranslateHeaderView(
                     repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
+        }
+        }
         }
 
         Spacer(Modifier.height((8 * scale).dp))
@@ -800,6 +822,45 @@ private fun LangPill(label: String, bg: Color, fg: Color, modifier: Modifier = M
     ) { Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
 }
 
+
+/**
+ * Gemini prompt per translation mode. Idiomatic (bhabanubad) must clearly
+ * rephrase sense-for-sense; Literal (akkhorik) stays word-for-word.
+ * Internal (not private) so unit tests can verify the two modes differ.
+ */
+internal fun geminiPrompt(
+    text: String,
+    sourceLabel: String,
+    targetLabel: String,
+    translationMode: String
+): String = if (sourceLabel == targetLabel) {
+    "Correct the spelling and grammar of the following $sourceLabel text. " +
+        "Keep the same language, meaning, tone and intent — do not translate, " +
+        "do not rewrite or add anything. If it is already correct, return it unchanged. " +
+        "Reply with ONLY the corrected text, no explanation, no quotes:\n\n" + text
+} else if (translationMode == "literal") {
+    "Translate the following $sourceLabel text into $targetLabel as " +
+        "literally as possible, word for word (akkhorik). Keep the original " +
+        "word order, structure and punctuation wherever the target language " +
+        "allows. Do NOT rephrase idiomatically, do NOT restructure sentences, " +
+        "do not add assumptions, details or implications that are not in the " +
+        "text, and do not drop anything. If a phrase is ambiguous and there " +
+        "is no context, choose the most literal, ordinary reading. " +
+        "Reply with ONLY the translation, no explanation, no quotes:\n\n" + text
+} else {
+    "Translate the following $sourceLabel text into natural, idiomatic " +
+        "$targetLabel (bhabanubad) — sense for sense, the way a native " +
+        "speaker would actually say it. Freely restructure the sentence, " +
+        "change word order, and use natural idioms and everyday phrasing " +
+        "where they fit; a word-for-word rendering is WRONG in this mode. " +
+        "Preserve the tone, emotion and intent, but do not invent facts, " +
+        "details or implications that are not in the text: if a phrase is " +
+        "ambiguous and there is no context, choose the most ordinary " +
+        "reading — for example, Bangla for 'how do you come?' must stay " +
+        "'How do you come?', never an invented meaning like 'show your face'. " +
+        "Reply with ONLY the translation, no explanation, no quotes:\n\n" + text
+}
+
 /**
  * Gemini Flash translation with the user's own API key. Key goes in the
  * x-goog-api-key header (never URL, never logged). Returns null on any
@@ -828,42 +889,15 @@ private suspend fun geminiTranslate(
         if (configured != null && configured != "gemini-flash-latest" &&
             !configured.startsWith("gemini-2.5")) add(configured)
         addAll(fallbacks)
-    }.distinct()
-    val prompt = if (sourceLabel == targetLabel) {
-        // Same language both sides: spelling/grammar correction only.
-        "Correct the spelling and grammar of the following $sourceLabel text. " +
-            "Keep the same language, meaning, tone and intent — do not translate, " +
-            "do not rewrite or add anything. If it is already correct, return it unchanged. " +
-            "Reply with ONLY the corrected text, no explanation, no quotes:\n\n" + text
-    } else if (translationMode == "literal") {
-        // Literal: close word-for-word, keep structure and order.
-        "Translate the following $sourceLabel text into $targetLabel as " +
-            "literally as possible, word for word. Keep the original word " +
-            "order, structure and punctuation wherever the target language " +
-            "allows. Do not rephrase idiomatically, do not add assumptions, " +
-            "details or implications that are not in the text, and do not " +
-            "drop anything. If a phrase is ambiguous and there is no " +
-            "context, choose the most literal, ordinary reading. " +
-            "Reply with ONLY the translation, no explanation, no quotes:\n\n" + text
-    } else {
-        // Idiomatic (default): natural sense-for-sense, but never invent
-        // a meaning the text does not support.
-        "Translate the following $sourceLabel text into natural, idiomatic " +
-            "$targetLabel — sense for sense, the way a native speaker would " +
-            "actually say it, including natural idioms where they fit. " +
-            "Preserve the tone, emotion and intent. But do not add " +
-            "assumptions, details or implications that are not in the text: " +
-            "if a phrase is ambiguous and there is no context, choose the " +
-            "most ordinary reading — for example, Bangla for 'how do you " +
-            "come?' must stay 'How do you come?', never an invented meaning " +
-            "like 'show your face'. " +
-            "Reply with ONLY the translation, no explanation, no quotes:\n\n" + text
-    }
+    }.distinct().take(2) // configured + one fallback max: long chains = late result
+    val prompt = geminiPrompt(text, sourceLabel, targetLabel, translationMode)
     val body = org.json.JSONObject()
         .put("contents", org.json.JSONArray().put(
             org.json.JSONObject().put("parts",
                 org.json.JSONArray().put(org.json.JSONObject().put("text", prompt)))))
-        .put("generationConfig", org.json.JSONObject().put("temperature", 0.2))
+        .put("generationConfig", org.json.JSONObject()
+            .put("temperature", if (translationMode == "literal") 0.1 else 0.7)
+            .put("maxOutputTokens", 1024))
         .toString()
     var lastError = "unknown"
     for (candidate in candidates) {
@@ -873,10 +907,16 @@ private suspend fun geminiTranslate(
                 "https://generativelanguage.googleapis.com/v1beta/models/" +
                     java.net.URLEncoder.encode(candidate, "UTF-8") + ":generateContent")
             val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
-                requestMethod = "POST"; connectTimeout = 15000; readTimeout = 30000
+                requestMethod = "POST"; connectTimeout = 8000; readTimeout = 15000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("x-goog-api-key", safeKey)
+            }
+            val cancelHandle = kotlinx.coroutines.currentCoroutineContext()[
+                kotlinx.coroutines.Job]?.invokeOnCompletion { cause ->
+                if (cause is kotlinx.coroutines.CancellationException) {
+                    try { conn.disconnect() } catch (_: Throwable) {}
+                }
             }
             try {
                 conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
@@ -898,6 +938,7 @@ private suspend fun geminiTranslate(
                 if (out != null) return@withContext (out to "")
                 lastError = "empty"
             } finally {
+                cancelHandle?.dispose()
                 try { conn.disconnect() } catch (_: Throwable) {}
             }
         } catch (e: kotlinx.coroutines.CancellationException) {

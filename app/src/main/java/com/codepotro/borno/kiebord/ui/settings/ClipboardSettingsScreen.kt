@@ -533,6 +533,47 @@ fun ClipboardSettingsScreen(
                         Text("15", color = colors.textSecondary, fontSize = 11.sp)
                     }
                 }
+
+                // Copied-text preview pill duration: same chip design as
+                // the screenshot pill above, separate setting value.
+                Spacer(modifier = Modifier.height(20.dp))
+                Text(
+                    text = "Copied text preview stays for",
+                    color = colors.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(2 to "2s", 3 to "3s", 5 to "5s", 8 to "8s", 15 to "15s", 30 to "30s")
+                        .forEach { (sec, label) ->
+                            val selected = preferencesState.copyPreviewDurationSec == sec
+                            Box(
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (selected) colors.accent else colors.iconBackground)
+                                    .clickable {
+                                        scope.launch { preferencesRepo.updateCopyPreviewDurationSec(sec) }
+                                    }
+                                    .padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) Color.White else colors.textPrimary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                }
             }
         }
     }

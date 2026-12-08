@@ -148,7 +148,8 @@ fun ToolsDrawerView(
 
     val scrollState = rememberScrollState()
 
-    val drawerBg = colorScheme.containerBackground.copy(alpha = 1f)
+    val hasBackdrop = colorScheme.themeSpec?.background?.image != null || colorScheme.themeSpec?.background?.gradient != null
+    val drawerBg = if (hasBackdrop) androidx.compose.ui.graphics.Color.Transparent else colorScheme.containerBackground
 
     val hPadding = (12 * scaleFactor).coerceIn(6f, 16f).dp
     val vPadding = (4 * scaleFactor).coerceIn(2f, 6f).dp

@@ -1,6 +1,8 @@
 package com.codepotro.borno.feature.ime.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -224,6 +226,7 @@ fun KeyboardRootView(
     onScreenshotItemTap: (com.codepotro.borno.feature.ime.screenshot.RecentScreenshot) -> Unit = {},
     showRecentScreenshot: Boolean = false,
     clipboardScreenshotCount: Int = 5,
+    copyPreviewDurationSec: Int = 5,
     emojiPagerMode: String = "vertical",
     translatorBarSizePercent: Int = 85,
     translatorEngine: String = "mlkit",
@@ -631,13 +634,13 @@ fun KeyboardRootView(
     // Service must know translator is open even before any output exists,
     // otherwise tapping the send box triggers normal recompose/selection
     // handling that fights the translator cursor/backspace.
-    LaunchedEffect(isTranslateOpen) { onTranslateOpenChange(isTranslateOpen) }
+    LaunchedEffect(isTranslateOpen, inputSessionId) { onTranslateOpenChange(isTranslateOpen) }
     // Voice typing while translator is open: transcript goes into the
     // translator SOURCE (partial results replace the previous partial),
     // never directly into the send box. Translation updates live.
     var voiceSegmentStart by remember { mutableIntStateOf(-1) }
     var voiceSegmentLength by remember { mutableIntStateOf(0) }
-    LaunchedEffect(isTranslateOpen) {
+    LaunchedEffect(isTranslateOpen, inputSessionId) {
         if (!isTranslateOpen) { onTranslatorVoiceSinkChange(null); voiceSegmentStart = -1; voiceSegmentLength = 0 }
         else onTranslatorVoiceSinkChange { text, isFinal ->
             val clean = text.trim()
@@ -952,9 +955,9 @@ fun KeyboardRootView(
     var undoActionPillState by remember { mutableStateOf<UndoRedoPillState?>(null) }
     val quickPasteClip = clipboardManager?.quickPasteClip
 
-    LaunchedEffect(quickPasteClip) {
+    LaunchedEffect(quickPasteClip, copyPreviewDurationSec) {
         if (quickPasteClip != null) {
-            delay(8000)
+            delay(copyPreviewDurationSec.coerceIn(2, 60) * 1000L)
             clipboardManager?.clearQuickPaste()
         }
     }
@@ -1531,14 +1534,30 @@ fun KeyboardRootView(
         val topBarStartInset = if (isFloating) 0.dp else oneHandedStart
         val topBarEndInset = if (isFloating) 0.dp else oneHandedEnd
 
-        if (isTextEditOpen) {
+        // Full panels animate in/out with the same slide+fade flow as the
+        // translator panel (220-240ms in, 180ms out, FastOutSlowInEasing).
+        val activePanel = when {
+            isTextEditOpen -> "textedit"
+            isClipboardOpen -> "clipboard"
+            isEmojiOpen -> "emoji"
+            else -> "keyboard"
+        }
+        AnimatedContent(
+            targetState = activePanel,
+            transitionSpec = {
+                (slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 6 } + fadeIn(tween(180))) togetherWith
+                    (slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 6 } + fadeOut(tween(150)))
+            },
+            label = "panelTransition"
+        ) { panel ->
+        if (panel == "textedit") {
             TextEditPanelView(
                 onTextAction = { action, isSelecting -> onTextAction(action, isSelecting) },
                 onClose = { isTextEditOpen = false },
                 height = toolbarHeight + keyboardContentHeight,
                 modifier = Modifier.padding(start = topBarStartInset, end = topBarEndInset)
             )
-        } else if (isClipboardOpen) {
+        } else if (panel == "clipboard") {
             ClipboardPanelView(
                 clips = clipboardManager?.clips ?: emptyList(),
                 onClipClick = { clip ->
@@ -1560,7 +1579,7 @@ fun KeyboardRootView(
                 screenshots = recentScreenshotManager?.clipboardScreenshots ?: emptyList(),
                 onScreenshotClick = { shot -> onScreenshotItemTap(shot) }
             )
-        } else if (isEmojiOpen) {
+        } else if (panel == "emoji") {
             EmojiPanelView(
                 onEmojiSelected = { emoji ->
                     val keyDef = KeyDef(label = emoji, commitText = emoji, type = KeyType.CHARACTER)
@@ -1638,13 +1657,18 @@ fun KeyboardRootView(
                     modifier = Modifier
                         .padding(start = topBarStartInset, end = topBarEndInset)
                         .padding(horizontal = 8.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(colorScheme.containerBackground)
+                        .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 24.dp, bottomEnd = 24.dp))
+                        .background(
+                            if (colorScheme.themeSpec?.background?.gradient != null ||
+                                colorScheme.themeSpec?.background?.image != null
+                            ) Color.Transparent else colorScheme.containerBackground
+                        )
                         .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.18f), RoundedCornerShape(24.dp))
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 )
             }
             if (isEmojiSearchOpen) {
+              PanelSlideIn(slideDistance = 16.dp, durationMillis = 200) {
                 EmojiSearchCardView(
                     query = emojiSearchQuery,
                     onQueryChange = { emojiSearchQuery = it },
@@ -1665,7 +1689,9 @@ fun KeyboardRootView(
                         .fillMaxWidth()
                         .padding(start = topBarStartInset, end = topBarEndInset)
                 )
+              }
             } else if (showEmojiRow) {
+              PanelSlideIn(slideDistance = 16.dp, durationMillis = 200) {
                 EmojiRowBar(
                     recentEmojis = recentEmojis,
                     onEmojiClick = { emoji ->
@@ -1684,6 +1710,7 @@ fun KeyboardRootView(
                         .fillMaxWidth()
                         .padding(start = topBarStartInset, end = topBarEndInset)
                 )
+              }
             }
 
             if (voiceInputState is VoiceInputState.Listening) {
@@ -1821,10 +1848,14 @@ fun KeyboardRootView(
                         val screenshot = recentScreenshotManager!!.pendingScreenshot!!
                         val pillHeight = (35 * scaleFactor).coerceIn(24f, 40f).dp
                         val pillFontSize = (14 * scaleFactor).coerceIn(10f, 15f).sp
+                        PanelSlideIn(
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            slideDistance = 12.dp,
+                            durationMillis = 200
+                        ) {
                         Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
+                                .fillMaxSize()
                                 .padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
@@ -1874,6 +1905,7 @@ fun KeyboardRootView(
                                 )
                             }
                         }
+                        }
                         if (trailingBalanceWidth > 0.dp) {
                             Spacer(modifier = Modifier.width(trailingBalanceWidth))
                         }
@@ -1912,7 +1944,7 @@ fun KeyboardRootView(
                                 .weight(1f)
                                 .fillMaxHeight()
                         )
-                    } else if (!isGesturing && !isToolbarOptionsVisible && !isToolsDrawerOpen && (quickPasteClip != null || undoActionPillState != null)) {
+                    } else if (!isGesturing && !isToolbarOptionsVisible && !isToolsDrawerOpen && !isPasswordField && (quickPasteClip != null || undoActionPillState != null)) {
                         val pillHeight = (35 * scaleFactor).coerceIn(24f, 40f).dp
                         val pillFontSize = (14 * scaleFactor).coerceIn(10f, 15f).sp
                         val pillIconSize = (18 * scaleFactor).coerceIn(12f, 20f).dp
@@ -2901,6 +2933,7 @@ fun KeyboardRootView(
 
             // 2. Full-screen panels (Tools Drawer, Clipboard, Emoji)
             if (isToolsDrawerOpen) {
+              PanelSlideIn {
                 ToolsDrawerView(
                     drawerTools = drawerTools,
                     onDrawerToolsChange = { updateTools(pinnedTools, it) },
@@ -2928,10 +2961,12 @@ fun KeyboardRootView(
                         currentFingerInRoot = fingerPos
                     }
                 )
+              }
             }
 
             // 3. Expanded Suggestions Panel: overlay on top of keyboard keys
             if (suggestionBarMode != KiebordPreferences.SUGGESTION_BAR_MODE_SCROLLABLE && isSuggestionsExpanded && suggestions.isNotEmpty()) {
+              PanelSlideIn {
                 ExpandedSuggestionsPanelView(
                     candidates = suggestions,
                     onCandidateClick = { candidate ->
@@ -2958,8 +2993,10 @@ fun KeyboardRootView(
                         .fillMaxSize()
                         .zIndex(10f)
                 )
+              }
             }
         }
+        } // AnimatedContent panelTransition
     }
     }
 
@@ -2992,6 +3029,7 @@ fun KeyboardRootView(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .padding(top = popupHeadroomDp)
+                    .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
                     .then(
                         if (containerBgBrush != null) {
                             Modifier.background(containerBgBrush)
@@ -3004,16 +3042,6 @@ fun KeyboardRootView(
                     com.codepotro.borno.theme.ThemeImageBackgroundView(
                         spec = bgImageSpec,
                         modifier = Modifier.matchParentSize()
-                    )
-                }
-                val isSolidOverlayActive = isToolsDrawerOpen || (isSuggestionsExpanded && suggestions.isNotEmpty())
-                if (isSolidOverlayActive) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = if (isToolsDrawerOpen) 0.dp else (toolbarHeight + effectiveEmojiRowHeight))
-                            .matchParentSize()
-                            .background(colorScheme.containerBackground.copy(alpha = 1f))
                     )
                 }
                 Box(
@@ -3072,16 +3100,6 @@ fun KeyboardRootView(
                         com.codepotro.borno.theme.ThemeImageBackgroundView(
                             spec = bgImageSpec,
                             modifier = Modifier.matchParentSize()
-                        )
-                    }
-                    val isSolidOverlayActive = isToolsDrawerOpen || (isSuggestionsExpanded && suggestions.isNotEmpty())
-                    if (isSolidOverlayActive) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = if (isToolsDrawerOpen) 0.dp else (toolbarHeight + effectiveEmojiRowHeight))
-                                .matchParentSize()
-                                .background(colorScheme.containerBackground.copy(alpha = 1f))
                         )
                     }
                     Box(

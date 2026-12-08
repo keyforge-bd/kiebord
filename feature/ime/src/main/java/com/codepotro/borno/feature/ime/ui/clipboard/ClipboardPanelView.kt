@@ -255,8 +255,25 @@ fun ClipboardPanelView(
                                 modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 2.dp)
                             )
                         }
-                        items(screenshots, key = { "shot-" + it.mediaId }) { shot ->
-                            ScreenshotCard(shot = shot, onClick = { onScreenshotClick(shot) })
+                        if (screenshots.isNotEmpty()) {
+                            item(span = StaggeredGridItemSpan.FullLine, key = "shots-3col") {
+                                Column(verticalArrangement = Arrangement.spacedBy(gridSpacing)) {
+                                    screenshots.chunked(3).forEach { rowShots ->
+                                        Row(horizontalArrangement = Arrangement.spacedBy(gridSpacing)) {
+                                            rowShots.forEach { shot ->
+                                                ScreenshotCard(
+                                                    shot = shot,
+                                                    onClick = { onScreenshotClick(shot) },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                            repeat(3 - rowShots.size) {
+                                                Spacer(modifier = Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                         items(recentClips, key = { it.id }) { entry ->
                             ClipboardCard(
@@ -605,11 +622,12 @@ private fun ClipboardCard(
 @Composable
 private fun ScreenshotCard(
     shot: com.codepotro.borno.feature.ime.screenshot.RecentScreenshot,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val colorScheme = KiebordTheme.colorScheme
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .aspectRatio(1f)
             .clip(RoundedCornerShape(14.dp))

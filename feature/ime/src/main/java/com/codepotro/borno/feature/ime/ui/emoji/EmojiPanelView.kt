@@ -236,7 +236,11 @@ fun EmojiPanelView(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .background(colorScheme.containerBackground)
+            .background(
+                if (colorScheme.themeSpec?.background?.gradient != null ||
+                    colorScheme.themeSpec?.background?.image != null
+                ) androidx.compose.ui.graphics.Color.Transparent else colorScheme.containerBackground
+            )
     ) {
         if (pagerMode == "horizontal") {
             val customFont = remember(emojiFontPath) {

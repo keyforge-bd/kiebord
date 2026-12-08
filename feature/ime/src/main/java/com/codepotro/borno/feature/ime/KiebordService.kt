@@ -478,12 +478,12 @@ class KiebordService : InputMethodService() {
         voiceInputManager = VoiceInputManager(this).apply {
             onPartialResult = { text ->
                 val sink = translatorVoiceSink
-                if (translatorOpen && sink != null) sink(text, false)
+                if (sink != null) sink(text, false)
                 else applyVoiceEdit(voiceSessionTracker.onPartialResult(text, ::readTextBeforeCursorForVoice))
             }
             onFinalResult = { text ->
                 val sink = translatorVoiceSink
-                if (translatorOpen && sink != null) sink(text, true)
+                if (sink != null) sink(text, true)
                 else {
                     applyVoiceEdit(voiceSessionTracker.onFinalResult(text, ::readTextBeforeCursorForVoice))
                     updateSuggestions()
@@ -855,6 +855,7 @@ class KiebordService : InputMethodService() {
                     onScreenshotItemTap = { shot -> insertScreenshot(shot) },
                     showRecentScreenshot = preferencesState.showRecentScreenshot,
                     clipboardScreenshotCount = preferencesState.clipboardScreenshotCount,
+                    copyPreviewDurationSec = preferencesState.copyPreviewDurationSec,
                     emojiPagerMode = preferencesState.emojiPagerMode,
                     translatorBarSizePercent = preferencesState.translatorBarSizePercent,
                     translatorEngine = preferencesState.translatorEngine,
@@ -1543,6 +1544,7 @@ class KiebordService : InputMethodService() {
         recentScreenshotManager.stopObserving()
         translatorComposingActive = false
         translatorOpen = false
+        translatorVoiceSink = null
         isSpacebarTrackpadActive = false
         isDeleteLongPressActive = false
         cursorMoveRecomposeJob?.cancel()

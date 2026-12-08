@@ -108,6 +108,7 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         val AUTO_DELETE_RECENT_CLIPS_DURATION_HOURS = intPreferencesKey("pref_auto_delete_recent_clips_duration_hours")
         val SHOW_RECENT_SCREENSHOT = booleanPreferencesKey("pref_show_recent_screenshot")
         val SCREENSHOT_PILL_DURATION_SEC = intPreferencesKey("pref_screenshot_pill_duration_sec")
+        val COPY_PREVIEW_DURATION_SEC = intPreferencesKey("pref_copy_preview_duration_sec")
         val CLIPBOARD_SCREENSHOT_COUNT = intPreferencesKey("pref_clipboard_screenshot_count")
         val TRANSLATOR_BAR_SIZE_PERCENT = intPreferencesKey("pref_translator_bar_size_percent")
         val TRANSLATOR_ENGINE = stringPreferencesKey("pref_translator_engine")
@@ -270,6 +271,7 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                 autoDeleteRecentClipsDurationHours = prefs[PreferencesKeys.AUTO_DELETE_RECENT_CLIPS_DURATION_HOURS] ?: fastCache.getInt("auto_delete_recent_clips_duration_hours", 24),
                 showRecentScreenshot = prefs[PreferencesKeys.SHOW_RECENT_SCREENSHOT] ?: fastCache.getBoolean("show_recent_screenshot", false),
                 screenshotPillDurationSec = prefs[PreferencesKeys.SCREENSHOT_PILL_DURATION_SEC] ?: 15,
+                copyPreviewDurationSec = (prefs[PreferencesKeys.COPY_PREVIEW_DURATION_SEC] ?: 5).coerceIn(2, 60),
                 clipboardScreenshotCount = prefs[PreferencesKeys.CLIPBOARD_SCREENSHOT_COUNT] ?: 5,
                 translatorBarSizePercent = (prefs[PreferencesKeys.TRANSLATOR_BAR_SIZE_PERCENT] ?: 70).coerceIn(60, 110),
                 translatorEngine = prefs[PreferencesKeys.TRANSLATOR_ENGINE] ?: "mlkit",
@@ -748,6 +750,10 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
 
     suspend fun updateScreenshotPillDurationSec(seconds: Int) {
         context.kiebordDataStore.edit { it[PreferencesKeys.SCREENSHOT_PILL_DURATION_SEC] = seconds }
+    }
+
+    suspend fun updateCopyPreviewDurationSec(seconds: Int) {
+        context.kiebordDataStore.edit { it[PreferencesKeys.COPY_PREVIEW_DURATION_SEC] = seconds.coerceIn(2, 60) }
     }
 
     suspend fun updateClipboardScreenshotCount(count: Int) {

@@ -92,17 +92,30 @@ jobs:
           ls -lh "$APK"
           unzip -l "$APK" | grep -E 'lib/x86_64/.*\.so' || { echo "x86_64 .so missing in APK"; exit 1; }
 
+      # Run #2 failed: "Not enough space to create userdata partition"
+      # (3.7GB free). Copy APK out, then free disk before emulator launch.
+      - name: Free disk space for emulator
+        run: |
+          df -h
+          mkdir -p artifacts
+          cp app/build/outputs/apk/debug/app-debug.apk /tmp/kiebord-debug.apk
+          rm -rf ~/.gradle/caches ~/.gradle/wrapper/dists app/build feature/*/build core/*/build native/target ~/.cargo/registry ~/.cargo/git
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android/sdk/system-images || true
+          sudo apt-get clean || true
+          df -h
+
       - name: Run emulator smoke test
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          APK_PATH: app/build/outputs/apk/debug/app-debug.apk
+          APK_PATH: /tmp/kiebord-debug.apk
         with:
           api-level: 34
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          disk-size: 4096M
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -partition-size 2048
           script: bash scripts/emulator-test.sh
 
       - name: Upload screenshots + logs

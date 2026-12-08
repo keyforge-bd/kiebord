@@ -96,7 +96,8 @@ fun ExpandedSuggestionsPanelView(
         minContrast = 4.0f
     )
 
-    val panelBg = colorScheme.containerBackground.copy(alpha = 1f)
+    val hasBackdrop = colorScheme.themeSpec?.background?.image != null || colorScheme.themeSpec?.background?.gradient != null
+    val panelBg = if (hasBackdrop) androidx.compose.ui.graphics.Color.Transparent else colorScheme.containerBackground
 
     Column(
         modifier = modifier

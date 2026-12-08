@@ -105,6 +105,8 @@ data class KiebordPreferences(
     val showRecentScreenshot: Boolean = false,
     // Screenshot pill stay time in seconds; 0 = until dismissed. Default 15.
     val screenshotPillDurationSec: Int = 15,
+    // Copied-text preview pill stay time in seconds. Default 5 (was hardcoded 8).
+    val copyPreviewDurationSec: Int = 5,
     // Screenshots shown in clipboard panel. Default 5.
     val clipboardScreenshotCount: Int = 5,
     // Translator bar size percent: 70 compact, 85 default, 100 large.
