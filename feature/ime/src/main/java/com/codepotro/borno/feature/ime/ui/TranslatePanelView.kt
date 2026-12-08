@@ -189,6 +189,7 @@ fun TranslateHeaderView(
     val accent = colorScheme.effectiveActiveOptionHighlight
     val onAccent = if (colorScheme.accentForeground != Color.Unspecified) colorScheme.accentForeground else colorScheme.actionKeyForeground
     val scale = sizePercent.coerceIn(60, 110) / 100f
+    val compactBar = sizePercent <= 70
     var source by remember { mutableStateOf(AUTO_LANGUAGE) }
     var target by remember { mutableStateOf(LANGUAGES[1]) }
     // Once the user picks a target explicitly it must stick — Auto
@@ -527,6 +528,7 @@ fun TranslateHeaderView(
             LangDropdown(effectiveTarget.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(0.5f), scale) {
                 pickerForSource = if (pickerForSource == false) null else false
             }
+            if (compactBar) {
         // Long text: bar grows to max 3 lines, then scrolls internally.
         // Keyboard keys keep their size; cursor stays visible via scroll.
         var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -647,6 +649,7 @@ fun TranslateHeaderView(
             }
         }
         }
+            }
             Box(
                 modifier = Modifier.size((48 * scale).dp).clip(CircleShape)
                     .background(colorScheme.keyBackground)
@@ -703,6 +706,129 @@ fun TranslateHeaderView(
             }
         }
 
+        if (!compactBar) {
+            Spacer(Modifier.height((8 * scale).dp))
+        // Long text: bar grows to max 3 lines, then scrolls internally.
+        // Keyboard keys keep their size; cursor stays visible via scroll.
+        var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+        val lineCount = (textLayout?.lineCount ?: 1).coerceIn(1, 3)
+        val barHeight = (52 + (lineCount - 1) * 22) * scale
+        val scrollState = rememberScrollState()
+        val density = LocalDensity.current
+        LaunchedEffect(cursorIndex, input, textLayout) {
+            val layout = textLayout ?: return@LaunchedEffect
+            if (input.isEmpty()) return@LaunchedEffect
+            val line = try { layout.getLineForOffset(cursorIndex.coerceIn(0, input.length)) } catch (_: Throwable) { return@LaunchedEffect }
+            val top = layout.getLineTop(line).toInt()
+            val bottom = layout.getLineBottom(line).toInt()
+            val viewport = with(density) { barHeight.dp.roundToPx() }
+            when {
+                top < scrollState.value -> scrollState.animateScrollTo(top)
+                bottom > scrollState.value + viewport -> scrollState.animateScrollTo(bottom - viewport)
+            }
+        }
+        Box(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(barHeight.dp).clip(RoundedCornerShape(26.dp))
+                .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.35f), RoundedCornerShape(26.dp))
+                .padding(start = (16 * scale).dp, top = (8 * scale).dp, end = ((if (useGemini) 40 else 16) * scale).dp, bottom = (8 * scale).dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val cursorAlpha by rememberInfiniteTransition(label = "cursor").animateFloat(
+                initialValue = 1f, targetValue = 0f,
+                animationSpec = infiniteRepeatable(tween(530), RepeatMode.Reverse), label = "cursorAlpha"
+            )
+            @Composable
+            fun Cursor() {
+                Box(
+                    Modifier.width(2.dp).height((19 * scale).dp)
+                        .background(accent.copy(alpha = cursorAlpha))
+                )
+            }
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth()
+                    .verticalScroll(scrollState)
+                    .pointerInput(input) {
+                        detectTapGestures(
+                            onTap = { offset ->
+                                selection = null; showActions = false
+                                val layout = textLayout
+                                if (layout != null && input.isNotEmpty()) {
+                                    onCursorTap(try { layout.getOffsetForPosition(androidx.compose.ui.geometry.Offset(offset.x, offset.y + scrollState.value)).coerceIn(0, input.length) } catch (_: Throwable) { input.length })
+                                } else onCursorTap(0)
+                            },
+                            onLongPress = { offset ->
+                                showActions = true
+                                val layout = textLayout
+                                if (layout != null && input.isNotEmpty()) {
+                                    val idx = try { layout.getOffsetForPosition(androidx.compose.ui.geometry.Offset(offset.x, offset.y + scrollState.value)).coerceIn(0, input.length) } catch (_: Throwable) { input.length }
+                                    var a = idx; var b = idx
+                                    while (a > 0 && !input[a - 1].isWhitespace()) a--
+                                    while (b < input.length && !input[b].isWhitespace()) b++
+                                    if (b > a) { selection = a until b; onCursorTap(b) }
+                                }
+                            }
+                        )
+                    },
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (input.isEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Cursor()
+                        Spacer(Modifier.width(2.dp))
+                        Text(
+                            "Type here to translate",
+                            color = colorScheme.keyForeground.copy(alpha = 0.45f),
+                            fontSize = (15 * scale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    val sel = selection
+                    val annotated = buildAnnotatedString {
+                        append(input)
+                        if (sel != null && sel.first >= 0 && sel.last < input.length) {
+                            addStyle(
+                                SpanStyle(background = accent.copy(alpha = 0.35f)),
+                                sel.first, sel.last + 1
+                            )
+                        }
+                    }
+                    Text(
+                        annotated,
+                        color = colorScheme.keyForeground,
+                        fontSize = (15 * scale).sp,
+                        onTextLayout = { textLayout = it }
+                    )
+                    val layout = textLayout
+                    if (layout != null) {
+                        val cur = cursorIndex.coerceIn(0, input.length)
+                        val cursorX = try { layout.getHorizontalPosition(cur, usePrimaryDirection = true) } catch (_: Throwable) { 0f }
+                        val cursorY = try { layout.getLineTop(layout.getLineForOffset(cur)) } catch (_: Throwable) { 0f }
+                        Box(
+                            Modifier
+                                .offset { IntOffset(cursorX.toInt(), cursorY.toInt()) }
+                                .width(2.dp).height((19 * scale).dp)
+                                .background(accent.copy(alpha = cursorAlpha))
+                        )
+                    }
+                }
+            }
+        }
+        if (useGemini) {
+            GeminiIndicator(
+                state = geminiState,
+                provider = activeProvider,
+                fg = colorScheme.keyForeground,
+                modifier = Modifier.align(Alignment.CenterEnd)
+                    .padding(end = (11 * scale).dp)
+            )
+            if (geminiState == GeminiIndicatorState.Working) {
+                GeminiShimmerLine(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .padding(horizontal = 26.dp))
+            }
+        }
+        }
+        }
         if (showActions) {
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {

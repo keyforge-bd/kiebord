@@ -273,7 +273,7 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                 screenshotPillDurationSec = prefs[PreferencesKeys.SCREENSHOT_PILL_DURATION_SEC] ?: 15,
                 copyPreviewDurationSec = (prefs[PreferencesKeys.COPY_PREVIEW_DURATION_SEC] ?: 5).coerceIn(2, 60),
                 clipboardScreenshotCount = prefs[PreferencesKeys.CLIPBOARD_SCREENSHOT_COUNT] ?: 5,
-                translatorBarSizePercent = (prefs[PreferencesKeys.TRANSLATOR_BAR_SIZE_PERCENT] ?: 70).coerceIn(60, 110),
+                translatorBarSizePercent = (prefs[PreferencesKeys.TRANSLATOR_BAR_SIZE_PERCENT] ?: 85).coerceIn(60, 110),
                 translatorEngine = prefs[PreferencesKeys.TRANSLATOR_ENGINE] ?: "mlkit",
                 translatorMode = if (prefs[PreferencesKeys.TRANSLATOR_MODE] == "literal") "literal" else "idiomatic",
                 translatorKeepOpen = prefs[PreferencesKeys.TRANSLATOR_KEEP_OPEN] ?: false,

@@ -110,7 +110,7 @@ data class KiebordPreferences(
     // Screenshots shown in clipboard panel. Default 5.
     val clipboardScreenshotCount: Int = 5,
     // Translator bar size percent: 70 compact, 85 default, 100 large.
-    val translatorBarSizePercent: Int = 70,
+    val translatorBarSizePercent: Int = 85,
     // Translator engine: "mlkit" on-device (default) or "gemini"
     // with the user's own API key (opt-in, translator text only).
     val translatorEngine: String = "mlkit",
