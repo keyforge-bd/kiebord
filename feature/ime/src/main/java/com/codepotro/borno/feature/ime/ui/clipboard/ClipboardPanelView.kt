@@ -308,34 +308,6 @@ fun ClipboardPanelView(
                         }
                     }
 
-                    // Tips at the bottom (Gboard style), All filter only.
-                    if (currentFilter == ClipboardFilter.ALL) {
-                        item(span = StaggeredGridItemSpan.FullLine) {
-                            Text(
-                                text = "Tips",
-                                color = colorScheme.keyForeground.copy(alpha = 0.6f),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp)
-                            )
-                        }
-                        item {
-                            TipCard(
-                                icon = { tint ->
-                                    Icon(Icons.Outlined.ToggleOn, null, tint = tint, modifier = Modifier.size(18.dp))
-                                },
-                                text = "Welcome to Kiebord"
-                            )
-                        }
-                        item {
-                            TipCard(
-                                icon = { tint ->
-                                    Icon(Icons.Outlined.ContentPaste, null, tint = tint, modifier = Modifier.size(18.dp))
-                                },
-                                text = "Tap on a clip to paste it in"
-                            )
-                        }
-                    }
                 }
             }
         }

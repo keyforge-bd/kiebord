@@ -444,14 +444,16 @@ fun AboutScreen(
                                     val payload = org.json.JSONObject()
                                         .put("name", "kiebord-bug-report")
                                         .put("data", org.json.JSONObject()
-                                            .put("log", DebugLog.read(context).takeLast(6000))
+                                            .put("log", DebugLog.read(context).takeLast(3000))
                                             .put("ts", System.currentTimeMillis()))
                                         .toString()
                                     val conn = (java.net.URL("https://api.restful-api.dev/objects")
                                         .openConnection() as java.net.HttpURLConnection).apply {
                                         requestMethod = "POST"; connectTimeout = 8000; readTimeout = 15000
                                         doOutput = true
-                                        setRequestProperty("Content-Type", "application/json")
+                                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                                        setRequestProperty("Accept", "application/json")
+                                        setRequestProperty("User-Agent", "Kiebord-BugReport/1.0 (Android)")
                                     }
                                     conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
                                     val code = conn.responseCode
