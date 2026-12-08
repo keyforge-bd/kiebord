@@ -256,7 +256,7 @@ fun TranslateHeaderView(
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val useGemini = (engine == "gemini" || engine == "groq") && !isPasswordField
+    val useGemini = (engine == "gemini" || engine == "groq" || engine == "auto") && !isPasswordField
     LaunchedEffect(input) { selection = null }
 
     val translator = remember(effectiveSource, effectiveTarget) {
@@ -377,17 +377,23 @@ fun TranslateHeaderView(
         // Indicator starts at debounce, not only when the request fires,
         // so the user sees Gemini is on it right after typing stops.
         geminiWorkingSince = System.currentTimeMillis()
-        activeProvider = engine
+        activeProvider = effectiveEngine
         geminiState = GeminiIndicatorState.Working
         // Gemini translation (opt-in, user's own key): ONLY this translator
         // source text is sent, only in translator mode, never password
         // fields or general keyboard typing. No key / error -> ML Kit stays.
-        val geminiKey = try {
-            withContext(Dispatchers.IO) {
-                if (engine == "groq") com.codepotro.borno.data.GroqKeyStore.load(context)
-                else GeminiKeyStore.load(context)
-            }
-        } catch (_: Throwable) { null }
+        // Auto: Groq primary, Gemini fallback. Gemini-only/Groq-only use
+        // exactly that provider (no other key needed).
+        val groqKey = try { withContext(Dispatchers.IO) {
+            com.codepotro.borno.data.GroqKeyStore.load(context) } } catch (_: Throwable) { null }
+        val geminiOnlyKey = try { withContext(Dispatchers.IO) {
+            GeminiKeyStore.load(context) } } catch (_: Throwable) { null }
+        val effectiveEngine = when {
+            engine == "auto" && !groqKey.isNullOrBlank() -> "groq"
+            engine == "auto" -> "gemini"
+            else -> engine
+        }
+        val geminiKey = if (effectiveEngine == "groq") groqKey else geminiOnlyKey
         if (geminiKey == null) {
             if (!packReady || correctionMode) { status = "No ${engine.replaceFirstChar { it.uppercase() }} API key saved"; busy = false }
             geminiState = GeminiIndicatorState.Error
@@ -407,24 +413,24 @@ fun TranslateHeaderView(
         busy = true
         val geminiT0 = System.currentTimeMillis()
         var (result, geminiError) = try {
-            if (engine == "groq") groqTranslate(geminiKey, geminiModel, text, effectiveSource.label, effectiveTarget.label, translationMode)
+            if (effectiveEngine == "groq") groqTranslate(geminiKey, geminiModel, text, effectiveSource.label, effectiveTarget.label, translationMode)
             else geminiTranslate(geminiKey, geminiModel, text, effectiveSource.label, effectiveTarget.label, translationMode)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Throwable) {
             null to e.javaClass.simpleName
         }
-        if (result == null && geminiError.contains("429")) {
+        if (result == null && geminiError.contains("429") && engine == "auto") {
             // Quota fallback: try the other provider once if its key exists.
             try {
                 val otherKey = withContext(Dispatchers.IO) {
-                    if (engine == "groq") GeminiKeyStore.load(context)
+                    if (effectiveEngine == "groq") GeminiKeyStore.load(context)
                     else com.codepotro.borno.data.GroqKeyStore.load(context)
                 }
                 if (!otherKey.isNullOrBlank() && currentInput.trim() == text) {
-                    activeProvider = if (engine == "groq") "gemini" else "groq"
+                    activeProvider = if (effectiveEngine == "groq") "gemini" else "groq"
                     geminiState = GeminiIndicatorState.Working
-                    val fb = if (engine == "groq")
+                    val fb = if (effectiveEngine == "groq")
                         geminiTranslate(otherKey, "gemini-3.5-flash-lite", text, effectiveSource.label, effectiveTarget.label, translationMode)
                     else groqTranslate(otherKey, "llama-3.1-8b-instant", text, effectiveSource.label, effectiveTarget.label, translationMode)
                     if (fb.first != null) { result = fb.first; geminiError = "" }

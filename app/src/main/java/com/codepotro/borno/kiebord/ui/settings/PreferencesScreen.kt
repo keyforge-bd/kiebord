@@ -541,19 +541,26 @@ fun PreferencesScreen(
             SettingsRadioOption(
                 title = "On-device (ML Kit)",
                 subtitle = "Offline — typing stays on this phone",
-                selected = preferences.translatorEngine != "gemini" && preferences.translatorEngine != "groq",
+                selected = preferences.translatorEngine == "mlkit",
                 position = GroupPosition.TOP,
                 onSelect = { onUpdateTranslatorEngine("mlkit") }
             )
             SettingsRadioOption(
-                title = "Gemini",
+                title = "Auto (recommended)",
+                subtitle = "Groq first, Gemini fallback on quota limit. Needs at least one API key below",
+                selected = preferences.translatorEngine == "auto",
+                position = GroupPosition.MIDDLE,
+                onSelect = { onUpdateTranslatorEngine("auto") }
+            )
+            SettingsRadioOption(
+                title = "Gemini only",
                 subtitle = "Natural translation with your own API key. Only translator text is sent to Gemini — never regular typing or passwords",
                 selected = preferences.translatorEngine == "gemini",
                 position = GroupPosition.MIDDLE,
                 onSelect = { onUpdateTranslatorEngine("gemini") }
             )
             SettingsRadioOption(
-                title = "Groq",
+                title = "Groq only",
                 subtitle = "Very fast Llama translation with your own Groq API key. Only translator text is sent — never regular typing or passwords",
                 selected = preferences.translatorEngine == "groq",
                 position = GroupPosition.BOTTOM,
@@ -577,12 +584,14 @@ fun PreferencesScreen(
                 onSelect = { onUpdateTranslatorMode("literal") }
             )
         }
-        if (preferences.translatorEngine == "gemini" || preferences.translatorEngine == "groq") {
-            val isGroq = preferences.translatorEngine == "groq"
+        if (preferences.translatorEngine == "gemini" || preferences.translatorEngine == "groq" || preferences.translatorEngine == "auto") {
+            var autoKeyProvider by remember { mutableStateOf("groq") }
+            val isGroq = preferences.translatorEngine == "groq" ||
+                (preferences.translatorEngine == "auto" && autoKeyProvider == "groq")
             val providerName = if (isGroq) "Groq" else "Gemini"
             val ctx = LocalContext.current
             var keyInput by remember { mutableStateOf("") }
-            var hasKey by remember(preferences.translatorEngine) { mutableStateOf(if (isGroq) GroqKeyStore.hasKey(ctx) else GeminiKeyStore.hasKey(ctx)) }
+            var hasKey by remember(preferences.translatorEngine, isGroq) { mutableStateOf(if (isGroq) GroqKeyStore.hasKey(ctx) else GeminiKeyStore.hasKey(ctx)) }
             var keyError by remember { mutableStateOf("") }
             var modelInput by remember(preferences.translatorGeminiModel) {
                 mutableStateOf(preferences.translatorGeminiModel)
@@ -595,6 +604,24 @@ fun PreferencesScreen(
                     )
                 ) {
                 Column(modifier = Modifier.padding(16.dp)) {
+                    if (preferences.translatorEngine == "auto") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("groq" to "Groq key", "gemini" to "Gemini key").forEach { (id, label) ->
+                                Box(
+                                    modifier = Modifier.clip(RoundedCornerShape(50))
+                                        .background(if (autoKeyProvider == id) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.surfaceVariant)
+                                        .clickable { autoKeyProvider = id }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                                ) {
+                                    Text(label, fontSize = 13.sp,
+                                        color = if (autoKeyProvider == id) MaterialTheme.colorScheme.onPrimary
+                                            else MaterialTheme.colorScheme.onSurface)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                    }
                     Text(
                         if (hasKey) "$providerName API key saved (encrypted, on this phone only)" else "Enter your $providerName API key",
                         fontSize = 14.sp, fontWeight = FontWeight.Medium
