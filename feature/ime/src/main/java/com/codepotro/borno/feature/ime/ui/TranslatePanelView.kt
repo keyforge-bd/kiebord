@@ -205,6 +205,8 @@ fun TranslateHeaderView(
     // Gemini working indicator: Idle (dim) / Working (pulsing sparkle +
     // shimmer) / Done (green flash) / Error (amber). Overlay only.
     var geminiState by remember { mutableStateOf(GeminiIndicatorState.Idle) }
+    // Quota saver: same text+mode+pair never re-requests Gemini.
+    val geminiCache = remember { mutableMapOf<String, String>() }
     var geminiWorkingSince by remember { mutableStateOf(0L) }
     LaunchedEffect(geminiState, geminiWorkingSince) {
         when (geminiState) {
@@ -386,7 +388,16 @@ fun TranslateHeaderView(
             geminiState = GeminiIndicatorState.Error
             return@LaunchedEffect
         }
-        delay(400)
+        geminiCache[geminiAppliedKey]?.let { cached ->
+            output = cached; status = ""; busy = false
+            geminiAppliedFor = geminiAppliedKey
+            geminiState = GeminiIndicatorState.Done
+            com.codepotro.borno.data.DebugLog.log(context, "gemini cache hit, no request")
+            return@LaunchedEffect
+        }
+        // Quota saver: one request after typing stops (900ms), not per
+        // keystroke. Sentence end (space/punctuation) triggers sooner.
+        delay(if (text.lastOrNull() in listOf(' ', '.', '!', '?', '।', ',')) 450 else 900)
         if (currentInput.trim() != text) return@LaunchedEffect
         busy = true
         val geminiT0 = System.currentTimeMillis()
@@ -405,6 +416,7 @@ fun TranslateHeaderView(
             else "FAIL $geminiError ${System.currentTimeMillis() - geminiT0}ms")
         geminiState = if (result != null) GeminiIndicatorState.Done else GeminiIndicatorState.Error
         if (result != null) {
+            geminiCache[geminiAppliedKey] = result
             geminiAppliedFor = geminiAppliedKey
             output = result; status = ""
         } else {
