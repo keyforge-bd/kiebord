@@ -20,6 +20,33 @@ interface TransliterationManager {
 }
 
 /**
+ * Single source of truth for phonetic word resolution: remembered
+ * suggestion choice, then PhoneticAutoCorrect (bn_borno/bn_avro), then the
+ * native engine. Normal composing AND the translator source bar must both
+ * go through here so the same Avro/Borno keystrokes produce identical
+ * Bangla in both places (e.g. "amra" -> আমরা, not আম্রা).
+ */
+object PhoneticTransliteration {
+    fun resolve(
+        layoutId: String,
+        raw: String,
+        isAutoCorrectEnabled: Boolean = true,
+        suggestionChoice: ((raw: String) -> String?)? = null
+    ): String {
+        if (raw.isEmpty()) return ""
+        val customChoice = suggestionChoice?.invoke(raw)
+        if (!customChoice.isNullOrEmpty()) return customChoice
+        if (!NativeEngine.isAvailable()) return raw
+        val target = if (isAutoCorrectEnabled && (layoutId == "bn_borno" || layoutId == "bn_avro")) {
+            PhoneticAutoCorrect.lookup(raw) ?: raw
+        } else {
+            raw
+        }
+        return NativeEngine.transliterate(layoutId, target)
+    }
+}
+
+/**
  * Generic transliteration manager supporting any phonetic/transliteration layout.
  */
 open class GenericTransliterationManager(
@@ -39,20 +66,8 @@ open class GenericTransliterationManager(
         get() = isAutoCorrectEnabled && (layoutId == "bn_borno" || layoutId == "bn_avro") &&
                 buffer.isNotEmpty() && PhoneticAutoCorrect.lookup(buffer.toString()) != null
 
-    protected fun resolveTransliteration(raw: String): String {
-        if (raw.isEmpty()) return ""
-        val customChoice = suggestionChoiceProvider?.invoke(raw)
-        if (!customChoice.isNullOrEmpty()) {
-            return customChoice
-        }
-        if (!NativeEngine.isAvailable()) return raw
-        val target = if (isAutoCorrectEnabled && (layoutId == "bn_borno" || layoutId == "bn_avro")) {
-            PhoneticAutoCorrect.lookup(raw) ?: raw
-        } else {
-            raw
-        }
-        return NativeEngine.transliterate(layoutId, target)
-    }
+    protected fun resolveTransliteration(raw: String): String =
+        PhoneticTransliteration.resolve(layoutId, raw, isAutoCorrectEnabled, suggestionChoiceProvider)
 
     override fun handleCharacter(char: String): Boolean {
         if (!NativeEngine.isAvailable()) {

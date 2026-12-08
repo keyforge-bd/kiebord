@@ -137,29 +137,14 @@ object NativeEngine {
             }
             val assetPath = "dictionaries/$baseLang.dict"
             val destFile = java.io.File(safeContext.filesDir, assetPath)
-            var needsCopy = !destFile.exists()
-
-            if (!needsCopy) {
-                try {
-                    context.assets.open(assetPath).use { stream ->
-                        if (destFile.length() != stream.available().toLong()) {
-                            needsCopy = true
-                        }
-                    }
-                } catch (_: Throwable) {}
-            }
-
-            if (needsCopy) {
+            // Fast path: previously copied dict loads directly, no asset I/O
+            // on the keyboard-open path. Only copy when missing/stale/corrupt
+            // (loadDictionary validates the file), which also makes the
+            // compressed-in-APK dictionary safe.
+            var loaded = destFile.exists() && destFile.length() > 0 &&
+                loadDictionary(baseLang, destFile.absolutePath)
+            if (!loaded) {
                 destFile.parentFile?.mkdirs()
-                context.assets.open(assetPath).use { input ->
-                    destFile.outputStream().use { output ->
-                        input.copyTo(output)
-                    }
-                }
-            }
-
-            var loaded = loadDictionary(baseLang, destFile.absolutePath)
-            if (!loaded && !needsCopy) {
                 context.assets.open(assetPath).use { input ->
                     destFile.outputStream().use { output ->
                         input.copyTo(output)

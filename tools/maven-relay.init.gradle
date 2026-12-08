@@ -1,0 +1,15 @@
+beforeSettings { settings ->
+    settings.pluginManagement {
+        repositories {
+            maven { url 'http://127.0.0.1:3129/google/'; allowInsecureProtocol = true }
+            maven { url 'http://127.0.0.1:3129/central/'; allowInsecureProtocol = true }
+            maven { url 'http://127.0.0.1:3129/plugin-portal/'; allowInsecureProtocol = true }
+        }
+    }
+    settings.dependencyResolutionManagement {
+        repositories {
+            maven { url 'http://127.0.0.1:3129/google/'; allowInsecureProtocol = true }
+            maven { url 'http://127.0.0.1:3129/central/'; allowInsecureProtocol = true }
+        }
+    }
+}

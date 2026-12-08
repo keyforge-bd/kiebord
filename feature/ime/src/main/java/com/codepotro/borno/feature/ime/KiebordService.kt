@@ -25,6 +25,11 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.Toast
+import androidx.core.view.inputmethod.EditorInfoCompat
+import androidx.core.view.inputmethod.InputConnectionCompat
+import androidx.core.view.inputmethod.InputContentInfoCompat
+import com.codepotro.borno.feature.ime.screenshot.RecentScreenshotManager
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -107,6 +112,18 @@ class KiebordService : InputMethodService() {
     private var transliterationManager: TransliterationManager =
         TransliterationManagerFactory.create("bn_borno", preferencesState.phoneticAutoCorrect) { currentInputConnection }
     private val composingBuffer = StringBuilder()
+    // Translator live composing (send box) is owned by TranslateHeaderView.
+    // While active, normal composing machinery (recompose word at cursor,
+    // onUpdateSelection cleanup) must not touch the editor: recompose
+    // would claim the last word of the translator output as a normal
+    // composing region, so the next full output would replace only that
+    // word and append beside the rest — the Bangla->Bangla duplicate.
+    private var translatorComposingActive: Boolean = false
+    // Translator panel open (even with empty output): editor selection /
+    // recompose must not fight translator tap-cursor + backspace.
+    private var translatorOpen: Boolean = false
+    private var translatorVoiceSink: ((String, Boolean) -> Unit)? = null
+    private var lastTranslatorComposingText: String = ""
     private var composingCursorOffset: Int = 0
     private var composingStartOffset: Int = -1
     private var pendingComposingStart: Int = -1
@@ -293,6 +310,7 @@ class KiebordService : InputMethodService() {
     private var navBarInsetBottomPx by mutableIntStateOf(0)
     private var activeSuggestions by mutableStateOf<List<SuggestionCandidate>>(emptyList())
     private lateinit var clipboardManager: SandboxedClipboardManager
+    private lateinit var recentScreenshotManager: RecentScreenshotManager
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
         clipboardManager.syncFromSystemClipboard(this, forceNotify = true)
     }
@@ -448,6 +466,7 @@ class KiebordService : InputMethodService() {
         layoutRepo = LayoutRepository.getInstance(this)
         languagePackRepo = LanguagePackRepository.getInstance(this)
         clipboardManager = SandboxedClipboardManager.getInstance(this)
+        recentScreenshotManager = RecentScreenshotManager(this)
         try {
             (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
                 ?.addPrimaryClipChangedListener(clipboardListener)
@@ -458,17 +477,23 @@ class KiebordService : InputMethodService() {
         personalDictionaryRepo = PersonalDictionaryRepository.getInstance(this)
         voiceInputManager = VoiceInputManager(this).apply {
             onPartialResult = { text ->
-                val edit = voiceSessionTracker.onPartialResult(text, ::readTextBeforeCursorForVoice)
-                applyVoiceEdit(edit)
+                val sink = translatorVoiceSink
+                if (translatorOpen && sink != null) sink(text, false)
+                else applyVoiceEdit(voiceSessionTracker.onPartialResult(text, ::readTextBeforeCursorForVoice))
             }
             onFinalResult = { text ->
-                val edit = voiceSessionTracker.onFinalResult(text, ::readTextBeforeCursorForVoice)
-                applyVoiceEdit(edit)
-                updateSuggestions()
+                val sink = translatorVoiceSink
+                if (translatorOpen && sink != null) sink(text, true)
+                else {
+                    applyVoiceEdit(voiceSessionTracker.onFinalResult(text, ::readTextBeforeCursorForVoice))
+                    updateSuggestions()
+                }
             }
             onSpeechDismissed = {
                 voiceSessionTracker.reset()
-                currentInputConnection?.finishComposingText()
+                // Translator owns composing; finishing it here would
+                // commit the translation unexpectedly.
+                if (!translatorOpen) currentInputConnection?.finishComposingText()
             }
         }
         lifecycleOwner.onCreate()
@@ -519,7 +544,7 @@ class KiebordService : InputMethodService() {
                 )
                 (transliterationManager as? GenericTransliterationManager)?.isAutoCorrectEnabled = prefs.phoneticAutoCorrect
                 val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-                colorScheme = com.codepotro.borno.theme.ThemeRepository.getInstance(this@KiebordService).getColorScheme(prefs.theme, this@KiebordService, isDark = isDark)
+                colorScheme = com.codepotro.borno.theme.ThemeRepository.getInstance(this@KiebordService).getColorScheme(prefs.theme, this@KiebordService, isDark = isDark, tintAmount = prefs.themeTintAmount, keyRoundnessDp = prefs.keyRoundnessDp)
                 syncNavigationBarAppearance()
                 val availableMeta = layoutRepo.getAvailableLayouts().map { it.id }.toSet()
                 val enabledIds = prefs.enabledLayoutIds.toList().filter { id ->
@@ -560,9 +585,9 @@ class KiebordService : InputMethodService() {
             hardwareKeyboardDetector.onConfigurationChanged(newConfig)
             isHardwareKeyboardConnected = hardwareKeyboardDetector.isConnected
         }
-        if (KiebordPreferences.isAdaptiveTheme(preferencesState.theme)) {
+        if (KiebordPreferences.isAdaptiveTheme(preferencesState.theme) || preferencesState.theme == "liquid_auto") {
             val isDark = (newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-            colorScheme = com.codepotro.borno.theme.ThemeRepository.getInstance(this).getColorScheme(preferencesState.theme, this, isDark = isDark)
+            colorScheme = com.codepotro.borno.theme.ThemeRepository.getInstance(this).getColorScheme(preferencesState.theme, this, isDark = isDark, tintAmount = preferencesState.themeTintAmount, keyRoundnessDp = preferencesState.keyRoundnessDp)
         }
         syncNavigationBarAppearance()
     }
@@ -714,7 +739,7 @@ class KiebordService : InputMethodService() {
             val density = LocalDensity.current
             val navBarBottomDp = with(density) { navBarInsetBottomPx.toDp() }
 
-            val defaultPinnedActions = listOf(ToolbarAction.EMOJI, ToolbarAction.TEXT_EDIT, ToolbarAction.NUMBER_PAD, ToolbarAction.CLIPBOARD, ToolbarAction.SETTINGS)
+            val defaultPinnedActions = listOf(ToolbarAction.EMOJI, ToolbarAction.TRANSLATE, ToolbarAction.TEXT_EDIT, ToolbarAction.CLIPBOARD, ToolbarAction.SETTINGS)
             val pinnedToolbarActions = preferencesState.pinnedTools.mapNotNull { name ->
                 try { ToolbarAction.valueOf(name) } catch (_: Exception) { null }
             }.filter { it != ToolbarAction.SHARE_BORNO }.distinct()
@@ -738,7 +763,14 @@ class KiebordService : InputMethodService() {
                 layoutRepo.getAvailableLayouts().map { it.id }.toSet()
             }
 
-            KiebordTheme(colorScheme = colorScheme) {
+            KiebordTheme(
+                colorScheme = colorScheme,
+                fontFamily = when (preferencesState.keyboardFontId) {
+                    "noto_sans_bengali" -> androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(com.codepotro.borno.theme.R.font.noto_sans_bengali))
+                    "noto_serif_bengali" -> androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(com.codepotro.borno.theme.R.font.noto_serif_bengali))
+                    else -> null
+                }
+            ) {
                 if (compactHardwareMode) {
                     HardwareKeyboardBar(
                         activeLayout = activeLayout,
@@ -778,7 +810,7 @@ class KiebordService : InputMethodService() {
                     vibrationEnabled = preferencesState.vibrateOnKeypress,
                     voiceInputState = voiceInputState,
                     onStartVoiceTyping = {
-                        finishComposing()
+                        if (!translatorOpen) finishComposing()
                         lastGestureCommittedWord = ""
                         isGestureAlternativeActive = false
                         voiceSessionTracker.reset()
@@ -818,6 +850,81 @@ class KiebordService : InputMethodService() {
                         updateSuggestions()
                     },
                     clipboardManager = clipboardManager,
+                    recentScreenshotManager = recentScreenshotManager,
+                    onScreenshotTap = ::insertRecentScreenshot,
+                    onScreenshotItemTap = { shot -> insertScreenshot(shot) },
+                    showRecentScreenshot = preferencesState.showRecentScreenshot,
+                    clipboardScreenshotCount = preferencesState.clipboardScreenshotCount,
+                    emojiPagerMode = preferencesState.emojiPagerMode,
+                    translatorBarSizePercent = preferencesState.translatorBarSizePercent,
+                    translatorEngine = preferencesState.translatorEngine,
+                    translatorMode = preferencesState.translatorMode,
+                    translatorGeminiModel = preferencesState.translatorGeminiModel,
+                    translatorKeepOpen = preferencesState.translatorKeepOpen,
+                    phoneticAutoCorrect = preferencesState.phoneticAutoCorrect,
+                    suggestionChoiceFor = { raw ->
+                        if (::bornoSuggestionChoiceRepo.isInitialized &&
+                            preferencesState.bornoRememberSuggestionChoice &&
+                            activeLayout.id == KiebordPreferences.LAYOUT_BN_BORNO
+                        ) {
+                            bornoSuggestionChoiceRepo.getChoice(raw)
+                        } else null
+                    },
+                    onConsumeOneShotShift = {
+                        if (shiftState == ShiftState.ONE_SHOT) shiftState = ShiftState.UNSHIFTED
+                    },
+                    isPasswordField = InputModeResolver.isPasswordField(currentEditorInfoState),
+                    emojiFontPath = preferencesState.emojiFontPath,
+                    keyGapScale = if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) preferencesState.keyGapScaleLandscape else preferencesState.keyGapScalePortrait,
+                    rowHeightScale = if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) preferencesState.rowHeightScaleLandscape else preferencesState.rowHeightScalePortrait,
+                    onRequestTypedText = {
+                        try { currentInputConnection?.getTextBeforeCursor(500, 0)?.toString() ?: "" } catch (_: Exception) { "" }
+                    },
+                    onInsertText = { text ->
+                        finishComposing()
+                        currentInputConnection?.commitText(text, 1)
+                        updateSuggestions()
+                    },
+                    onTranslateComposing = { text ->
+                        // Gboard-style live translation in the send box.
+                        // REPLACE the composing region, never append: skip
+                        // re-sends of the same text, and skip when the
+                        // editor already ends with it as committed text
+                        // (keep-open reopen after the editor committed the
+                        // composing text on hide would otherwise duplicate).
+                        val ic = currentInputConnection
+                        if (text.isNotEmpty() && text == lastTranslatorComposingText) {
+                            val before = try {
+                                ic?.getTextBeforeCursor(text.length, 0)?.toString() ?: ""
+                            } catch (_: Throwable) { "" }
+                            if (before == text && !translatorComposingActive) {
+                                // Already committed in the editor; do not append again.
+                            } else {
+                                translatorComposingActive = true
+                                try { ic?.setComposingText(text, 1) } catch (_: Throwable) {}
+                            }
+                        } else {
+                            lastTranslatorComposingText = text
+                            translatorComposingActive = text.isNotEmpty()
+                            try { ic?.setComposingText(text, 1) } catch (_: Throwable) {}
+                        }
+                    },
+                    onTranslateCommit = {
+                        translatorComposingActive = false
+                        lastTranslatorComposingText = ""
+                        try { currentInputConnection?.finishComposingText() } catch (_: Throwable) {}
+                        try { updateSuggestions() } catch (_: Throwable) {}
+                    },
+                    onTranslateCancel = {
+                        translatorComposingActive = false
+                        lastTranslatorComposingText = ""
+                        try {
+                            currentInputConnection?.setComposingText("", 1)
+                            currentInputConnection?.finishComposingText()
+                        } catch (_: Throwable) {}
+                    },
+                    onTranslateOpenChange = { open -> translatorOpen = open },
+                    onTranslatorVoiceSinkChange = { sink -> translatorVoiceSink = sink },
                     onPasteClip = { clipText ->
                         val ic = currentInputConnection
                         finishComposing()
@@ -1124,6 +1231,68 @@ class KiebordService : InputMethodService() {
         }
     }
 
+    /**
+     * Tap on the recent-screenshot pill: insert the image into the editor when
+     * it accepts image content (WhatsApp/Messenger/Muse etc.), otherwise copy
+     * the image URI to the system clipboard so the user can long-press paste.
+     * Local-only — the screenshot never leaves the device from here.
+     */
+    private fun insertRecentScreenshot() {
+        val screenshot = recentScreenshotManager.pendingScreenshot ?: return
+        insertScreenshot(screenshot)
+    }
+
+    fun insertScreenshot(screenshot: com.codepotro.borno.feature.ime.screenshot.RecentScreenshot) {
+        val ic = currentInputConnection
+        val info = currentEditorInfoState ?: currentInputEditorInfo
+        finishComposing()
+        var inserted = false
+        if (ic != null && info != null) {
+            val mimeTypes = EditorInfoCompat.getContentMimeTypes(info)
+            val acceptsImage = mimeTypes.any { type ->
+                type == "image/*" || type == screenshot.mimeType ||
+                    (type.endsWith("/*") && screenshot.mimeType.startsWith(type.removeSuffix("*")))
+            }
+            if (acceptsImage) {
+                inserted = try {
+                    val contentInfo = InputContentInfoCompat(
+                        screenshot.uri,
+                        android.content.ClipDescription(
+                            "Screenshot", arrayOf(screenshot.mimeType)
+                        ),
+                        null
+                    )
+                    InputConnectionCompat.commitContent(
+                        ic, info, contentInfo,
+                        InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION,
+                        null
+                    )
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        }
+        if (!inserted) {
+            try {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(
+                    ClipData.newUri(contentResolver, "Screenshot", screenshot.uri)
+                )
+                Toast.makeText(
+                    this,
+                    "Screenshot copied — long-press and tap Paste",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } catch (_: Exception) {
+                Toast.makeText(this, "Could not insert screenshot", Toast.LENGTH_SHORT).show()
+                return
+            }
+        }
+        if (recentScreenshotManager.pendingScreenshot?.mediaId == screenshot.mediaId) {
+            recentScreenshotManager.consume()
+        }
+    }
+
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         currentEditorInfoState = attribute
@@ -1142,16 +1311,20 @@ class KiebordService : InputMethodService() {
         if (!::voiceInputManager.isInitialized || !voiceInputManager.isListening) {
             voiceSessionTracker.reset()
         }
-        if (KiebordPreferences.isAdaptiveTheme(preferencesState.theme)) {
+        if (KiebordPreferences.isAdaptiveTheme(preferencesState.theme) || preferencesState.theme == "liquid_auto") {
             val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-            colorScheme = com.codepotro.borno.theme.ThemeRepository.getInstance(this).getColorScheme(preferencesState.theme, this, isDark = isDark)
+            colorScheme = com.codepotro.borno.theme.ThemeRepository.getInstance(this).getColorScheme(preferencesState.theme, this, isDark = isDark, tintAmount = preferencesState.themeTintAmount, keyRoundnessDp = preferencesState.keyRoundnessDp)
         }
         syncNavigationBarAppearance()
         val isPass = InputModeResolver.isPasswordField(info)
         if (!isPass) {
             clipboardManager.syncFromSystemClipboard(this)
+            // Catch a screenshot taken in the last hour so it can be sent in one tap.
+            recentScreenshotManager.refresh(preferencesState.showRecentScreenshot, preferencesState.screenshotPillDurationSec)
+            recentScreenshotManager.startObserving(preferencesState.showRecentScreenshot, preferencesState.screenshotPillDurationSec, preferencesState.clipboardScreenshotCount)
         } else {
             clipboardManager.purgeExpiredClips()
+            recentScreenshotManager.clear()
         }
         window?.window?.decorView?.let { decorView ->
             lifecycleOwner.attachToView(decorView)
@@ -1175,6 +1348,9 @@ class KiebordService : InputMethodService() {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         lastKnownSelStart = newSelStart
         lastKnownSelEnd = newSelEnd
+        // Translator owns the composing region; recompose/cleanup here
+        // would split it and duplicate the output (Bangla->Bangla bug).
+        if (translatorComposingActive || translatorOpen) return
         if ((::voiceInputManager.isInitialized && voiceInputManager.isListening) || isApplyingVoiceEdit) {
             return
         }
@@ -1364,6 +1540,9 @@ class KiebordService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        recentScreenshotManager.stopObserving()
+        translatorComposingActive = false
+        translatorOpen = false
         isSpacebarTrackpadActive = false
         isDeleteLongPressActive = false
         cursorMoveRecomposeJob?.cancel()
@@ -1641,6 +1820,7 @@ class KiebordService : InputMethodService() {
         selEnd: Int? = null
     ): Boolean {
         if ((::voiceInputManager.isInitialized && voiceInputManager.isListening) || isApplyingVoiceEdit) return false
+        if (translatorComposingActive || translatorOpen) return false
         if (isDeleteLongPressActive || isSwipeDeleting || isSpacebarTrackpadActive || SystemClock.uptimeMillis() < suppressRecomposeUntilMs) return false
         if (ic == null || !isComposingAllowedForCurrentEditor()) return false
         if (selStart != null && selEnd != null && selStart != selEnd) return false

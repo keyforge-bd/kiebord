@@ -37,6 +37,9 @@ import androidx.compose.material.icons.outlined.Spellcheck
 import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Height
+import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -207,26 +210,23 @@ fun SettingsMainScreen(
 
         SettingsGroup {
             SettingsNavigationItem(
-                title = "Appearance & Themes",
+                title = "Themes",
                 icon = Icons.Outlined.Palette,
                 position = GroupPosition.TOP,
                 onClick = { onNavigate(SettingsScreen.AppearanceThemes) }
             )
-
             SettingsNavigationItem(
-                title = "Keyboard Layouts",
-                icon = Icons.Outlined.Keyboard,
+                title = "Keyboard Height",
+                icon = Icons.Outlined.Height,
                 position = GroupPosition.MIDDLE,
-                onClick = { onNavigate(SettingsScreen.KeyboardLayouts) }
+                onClick = { onNavigate(SettingsScreen.KeyboardHeight) }
             )
-
             SettingsNavigationItem(
-                title = "Language Extensions",
-                icon = Icons.Outlined.Language,
+                title = "Font & Emoji Manager",
+                icon = Icons.Outlined.TextFields,
                 position = GroupPosition.MIDDLE,
-                onClick = { onNavigate(SettingsScreen.LanguageExtensions) }
+                onClick = { onNavigate(SettingsScreen.FontEmojiManager) }
             )
-
             SettingsNavigationItem(
                 title = "Preferences",
                 icon = Icons.Outlined.Tune,
@@ -239,19 +239,34 @@ fun SettingsMainScreen(
 
         SettingsGroup {
             SettingsNavigationItem(
+                title = "Keyboard Layouts",
+                icon = Icons.Outlined.Keyboard,
+                position = GroupPosition.TOP,
+                onClick = { onNavigate(SettingsScreen.KeyboardLayouts) }
+            )
+            SettingsNavigationItem(
+                title = "Language Extensions",
+                icon = Icons.Outlined.Language,
+                position = GroupPosition.BOTTOM,
+                onClick = { onNavigate(SettingsScreen.LanguageExtensions) }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        SettingsGroup {
+            SettingsNavigationItem(
                 title = "Corrections & Suggestions",
                 icon = Icons.Outlined.Spellcheck,
                 position = GroupPosition.TOP,
                 onClick = { onNavigate(SettingsScreen.CorrectionsSuggestions) }
             )
-
             SettingsNavigationItem(
                 title = "Smart Gestures",
                 icon = Icons.Outlined.Gesture,
                 position = GroupPosition.MIDDLE,
                 onClick = { onNavigate(SettingsScreen.SmartGestures) }
             )
-
             SettingsNavigationItem(
                 title = "Voice Typing",
                 icon = Icons.Outlined.Mic,
@@ -269,14 +284,12 @@ fun SettingsMainScreen(
                 position = GroupPosition.TOP,
                 onClick = { onNavigate(SettingsScreen.Clipboard) }
             )
-
             SettingsNavigationItem(
                 title = "Personal Dictionary",
                 icon = Icons.AutoMirrored.Outlined.MenuBook,
                 position = GroupPosition.MIDDLE,
                 onClick = { onNavigate(SettingsScreen.PersonalDictionary) }
             )
-
             SettingsNavigationItem(
                 title = "Backup & Restore",
                 icon = Icons.Outlined.SettingsBackupRestore,
@@ -289,25 +302,24 @@ fun SettingsMainScreen(
 
         SettingsGroup {
             SettingsNavigationItem(
-                title = "Get Borno",
-                iconResId = R.drawable.ic_borno_icon,
+                title = "Share",
+                icon = Icons.Outlined.Share,
                 position = GroupPosition.TOP,
                 onClick = {
                     try {
-                        val intent = Intent(
-                            Intent.ACTION_VIEW,
-                            Uri.parse("https://play.google.com/store/apps/details?id=com.codepotro.borno")
-                        )
-                        context.startActivity(intent)
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, "Try Kiebord — a fast Bangla + English keyboard with screenshot paste and on-device translation.")
+                        }
+                        context.startActivity(Intent.createChooser(share, "Share Kiebord"))
                     } catch (_: Exception) {
-                        Toast.makeText(context, "Could not open Play Store", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Could not open share sheet", Toast.LENGTH_SHORT).show()
                     }
                 }
             )
-
             SettingsNavigationItem(
-                title = "About Kiebord",
-                iconResId = R.drawable.ic_launcher_foreground,
+                title = "About",
+                icon = Icons.Outlined.Info,
                 position = GroupPosition.BOTTOM,
                 onClick = { onNavigate(SettingsScreen.About) }
             )

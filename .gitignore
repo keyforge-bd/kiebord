@@ -33,3 +33,5 @@ assets-src/layouts/*.md
 !feature/ime/src/main/assets/dictionaries/*.dict
 !assets-src/language-packs/**/dictionaries/*.dict
 *.so
+
+keystore/

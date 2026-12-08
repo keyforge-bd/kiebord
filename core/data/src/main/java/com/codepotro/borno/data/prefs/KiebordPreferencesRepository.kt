@@ -41,6 +41,16 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         val HORIZONTAL_MARGIN_LANDSCAPE = floatPreferencesKey("pref_horizontal_margin_landscape")
         val SHOW_NUMBER_ROW = booleanPreferencesKey("pref_show_number_row")
         val SHOW_KEY_BORDERS = booleanPreferencesKey("pref_show_key_borders")
+        val THEME_TINT_AMOUNT = floatPreferencesKey("pref_theme_tint_amount")
+        val KEY_ROUNDNESS_DP = floatPreferencesKey("pref_key_roundness_dp")
+        val KEY_GAP_PORTRAIT = floatPreferencesKey("pref_key_gap_portrait")
+        val KEY_GAP_LANDSCAPE = floatPreferencesKey("pref_key_gap_landscape")
+        val ROW_HEIGHT_PORTRAIT = floatPreferencesKey("pref_row_height_portrait")
+        val ROW_HEIGHT_LANDSCAPE = floatPreferencesKey("pref_row_height_landscape")
+        val KEYBOARD_FONT_ID = stringPreferencesKey("pref_keyboard_font_id")
+        val EMOJI_FONT_PATH = stringPreferencesKey("pref_emoji_font_path")
+        val EMOJI_FONT_NAME = stringPreferencesKey("pref_emoji_font_name")
+        val EMOJI_PAGER_MODE = stringPreferencesKey("pref_emoji_pager_mode")
         val SHOW_KEY_SHADOWS = booleanPreferencesKey("pref_show_key_shadows")
         val SHOW_KEY_POPUPS = booleanPreferencesKey("pref_show_key_popups")
         val SHOW_SECONDARY_KEYS = booleanPreferencesKey("pref_show_secondary_keys")
@@ -96,6 +106,14 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         val VOICE_TYPING_PROVIDER = stringPreferencesKey("pref_voice_typing_provider")
         val AUTO_DELETE_RECENT_CLIPS = booleanPreferencesKey("pref_auto_delete_recent_clips")
         val AUTO_DELETE_RECENT_CLIPS_DURATION_HOURS = intPreferencesKey("pref_auto_delete_recent_clips_duration_hours")
+        val SHOW_RECENT_SCREENSHOT = booleanPreferencesKey("pref_show_recent_screenshot")
+        val SCREENSHOT_PILL_DURATION_SEC = intPreferencesKey("pref_screenshot_pill_duration_sec")
+        val CLIPBOARD_SCREENSHOT_COUNT = intPreferencesKey("pref_clipboard_screenshot_count")
+        val TRANSLATOR_BAR_SIZE_PERCENT = intPreferencesKey("pref_translator_bar_size_percent")
+        val TRANSLATOR_ENGINE = stringPreferencesKey("pref_translator_engine")
+        val TRANSLATOR_MODE = stringPreferencesKey("pref_translator_mode")
+        val TRANSLATOR_GEMINI_MODEL = stringPreferencesKey("pref_translator_gemini_model")
+        val TRANSLATOR_KEEP_OPEN = booleanPreferencesKey("pref_translator_keep_open")
         val SETUP_COMPLETED = booleanPreferencesKey("pref_setup_completed")
 
         val IS_FLOATING_MODE = booleanPreferencesKey("pref_is_floating_mode")
@@ -137,6 +155,16 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                 horizontalMarginLandscapeDp = prefs[PreferencesKeys.HORIZONTAL_MARGIN_LANDSCAPE] ?: 0.0f,
                 showNumberRow = prefs[PreferencesKeys.SHOW_NUMBER_ROW] ?: false,
                 showKeyBorders = prefs[PreferencesKeys.SHOW_KEY_BORDERS] ?: true,
+                themeTintAmount = prefs[PreferencesKeys.THEME_TINT_AMOUNT] ?: 0.5f,
+                keyRoundnessDp = (prefs[PreferencesKeys.KEY_ROUNDNESS_DP] ?: 10f).coerceIn(0f, 32f),
+                keyGapScalePortrait = prefs[PreferencesKeys.KEY_GAP_PORTRAIT] ?: 0.5f,
+                keyGapScaleLandscape = prefs[PreferencesKeys.KEY_GAP_LANDSCAPE] ?: 0.5f,
+                rowHeightScalePortrait = prefs[PreferencesKeys.ROW_HEIGHT_PORTRAIT] ?: 1.0f,
+                rowHeightScaleLandscape = prefs[PreferencesKeys.ROW_HEIGHT_LANDSCAPE] ?: 1.0f,
+                keyboardFontId = prefs[PreferencesKeys.KEYBOARD_FONT_ID] ?: "default",
+                emojiFontPath = prefs[PreferencesKeys.EMOJI_FONT_PATH] ?: "",
+                emojiFontName = prefs[PreferencesKeys.EMOJI_FONT_NAME] ?: "",
+                emojiPagerMode = prefs[PreferencesKeys.EMOJI_PAGER_MODE] ?: "vertical",
                 showKeyShadows = prefs[PreferencesKeys.SHOW_KEY_SHADOWS] ?: true,
                 showKeyPopups = prefs[PreferencesKeys.SHOW_KEY_POPUPS] ?: true,
                 showSecondaryKeys = prefs[PreferencesKeys.SHOW_SECONDARY_KEYS] ?: true,
@@ -240,6 +268,17 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                 voiceTypingProvider = prefs[PreferencesKeys.VOICE_TYPING_PROVIDER] ?: KiebordPreferences.VOICE_PROVIDER_GOOGLE,
                 autoDeleteRecentClips = prefs[PreferencesKeys.AUTO_DELETE_RECENT_CLIPS] ?: fastCache.getBoolean("auto_delete_recent_clips", false),
                 autoDeleteRecentClipsDurationHours = prefs[PreferencesKeys.AUTO_DELETE_RECENT_CLIPS_DURATION_HOURS] ?: fastCache.getInt("auto_delete_recent_clips_duration_hours", 24),
+                showRecentScreenshot = prefs[PreferencesKeys.SHOW_RECENT_SCREENSHOT] ?: fastCache.getBoolean("show_recent_screenshot", false),
+                screenshotPillDurationSec = prefs[PreferencesKeys.SCREENSHOT_PILL_DURATION_SEC] ?: 15,
+                clipboardScreenshotCount = prefs[PreferencesKeys.CLIPBOARD_SCREENSHOT_COUNT] ?: 5,
+                translatorBarSizePercent = (prefs[PreferencesKeys.TRANSLATOR_BAR_SIZE_PERCENT] ?: 70).coerceIn(60, 110),
+                translatorEngine = prefs[PreferencesKeys.TRANSLATOR_ENGINE] ?: "mlkit",
+                translatorMode = if (prefs[PreferencesKeys.TRANSLATOR_MODE] == "literal") "literal" else "idiomatic",
+                translatorKeepOpen = prefs[PreferencesKeys.TRANSLATOR_KEEP_OPEN] ?: false,
+                translatorGeminiModel = prefs[PreferencesKeys.TRANSLATOR_GEMINI_MODEL]
+                    ?.trim()?.removePrefix("models/")
+                    ?.takeIf { it.isNotBlank() && it != "gemini-flash-latest" && !it.startsWith("gemini-2.5") }
+                    ?: "gemini-3.5-flash-lite",
                 extraRowOverrides = run {
                     val overrides = mutableMapOf<String, Boolean>()
                     for ((key, value) in prefs.asMap()) {
@@ -303,6 +342,45 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
 
     suspend fun updateShowKeyBorders(enabled: Boolean) {
         context.kiebordDataStore.edit { it[PreferencesKeys.SHOW_KEY_BORDERS] = enabled }
+    }
+
+    suspend fun updateThemeTintAmount(amount: Float) {
+        context.kiebordDataStore.edit { it[PreferencesKeys.THEME_TINT_AMOUNT] = amount.coerceIn(0f, 1f) }
+    }
+
+    suspend fun updateKeyRoundnessDp(dp: Float) {
+        context.kiebordDataStore.edit { it[PreferencesKeys.KEY_ROUNDNESS_DP] = dp.coerceIn(0f, 32f) }
+    }
+
+    suspend fun updateSizing(isLandscape: Boolean, heightScale: Float, chinPaddingDp: Float, keyGapScale: Float, rowHeightScale: Float) {
+        context.kiebordDataStore.edit { prefs ->
+            if (isLandscape) {
+                prefs[PreferencesKeys.KEYBOARD_HEIGHT_SCALE_LANDSCAPE] = heightScale
+                prefs[PreferencesKeys.CHIN_PADDING_LANDSCAPE] = chinPaddingDp
+                prefs[PreferencesKeys.KEY_GAP_LANDSCAPE] = keyGapScale
+                prefs[PreferencesKeys.ROW_HEIGHT_LANDSCAPE] = rowHeightScale
+            } else {
+                prefs[PreferencesKeys.KEYBOARD_HEIGHT_SCALE] = heightScale
+                prefs[PreferencesKeys.CHIN_PADDING_PORTRAIT] = chinPaddingDp
+                prefs[PreferencesKeys.KEY_GAP_PORTRAIT] = keyGapScale
+                prefs[PreferencesKeys.ROW_HEIGHT_PORTRAIT] = rowHeightScale
+            }
+        }
+    }
+
+    suspend fun updateKeyboardFontId(id: String) {
+        context.kiebordDataStore.edit { it[PreferencesKeys.KEYBOARD_FONT_ID] = id }
+    }
+
+    suspend fun updateEmojiFont(path: String, name: String) {
+        context.kiebordDataStore.edit {
+            it[PreferencesKeys.EMOJI_FONT_PATH] = path
+            it[PreferencesKeys.EMOJI_FONT_NAME] = name
+        }
+    }
+
+    suspend fun updateEmojiPagerMode(mode: String) {
+        context.kiebordDataStore.edit { it[PreferencesKeys.EMOJI_PAGER_MODE] = mode }
     }
 
     suspend fun updateShowKeyShadows(enabled: Boolean) {
@@ -661,6 +739,46 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         val clamped = hours.coerceIn(1, 48)
         fastCache.edit().putInt("auto_delete_recent_clips_duration_hours", clamped).apply()
         context.kiebordDataStore.edit { it[PreferencesKeys.AUTO_DELETE_RECENT_CLIPS_DURATION_HOURS] = clamped }
+    }
+
+    suspend fun updateShowRecentScreenshot(enabled: Boolean) {
+        fastCache.edit().putBoolean("show_recent_screenshot", enabled).apply()
+        context.kiebordDataStore.edit { it[PreferencesKeys.SHOW_RECENT_SCREENSHOT] = enabled }
+    }
+
+    suspend fun updateScreenshotPillDurationSec(seconds: Int) {
+        context.kiebordDataStore.edit { it[PreferencesKeys.SCREENSHOT_PILL_DURATION_SEC] = seconds }
+    }
+
+    suspend fun updateClipboardScreenshotCount(count: Int) {
+        context.kiebordDataStore.edit { it[PreferencesKeys.CLIPBOARD_SCREENSHOT_COUNT] = count.coerceIn(1, 15) }
+    }
+
+    suspend fun updateTranslatorBarSizePercent(percent: Int) {
+        context.kiebordDataStore.edit { it[PreferencesKeys.TRANSLATOR_BAR_SIZE_PERCENT] = percent.coerceIn(60, 110) }
+    }
+
+    suspend fun updateTranslatorGeminiModel(model: String) {
+        context.kiebordDataStore.edit {
+            it[PreferencesKeys.TRANSLATOR_GEMINI_MODEL] =
+                model.trim().ifBlank { "gemini-3.5-flash-lite" }
+        }
+    }
+
+    suspend fun updateTranslatorKeepOpen(enabled: Boolean) {
+        context.kiebordDataStore.edit { it[PreferencesKeys.TRANSLATOR_KEEP_OPEN] = enabled }
+    }
+
+    suspend fun updateTranslatorEngine(engine: String) {
+        context.kiebordDataStore.edit {
+            it[PreferencesKeys.TRANSLATOR_ENGINE] = if (engine == "gemini") "gemini" else "mlkit"
+        }
+    }
+
+    suspend fun updateTranslatorMode(mode: String) {
+        context.kiebordDataStore.edit {
+            it[PreferencesKeys.TRANSLATOR_MODE] = if (mode == "literal") "literal" else "idiomatic"
+        }
     }
 
     suspend fun updateOnboardingLayouts(enabledLayouts: Set<String>, primaryLayoutId: String) {

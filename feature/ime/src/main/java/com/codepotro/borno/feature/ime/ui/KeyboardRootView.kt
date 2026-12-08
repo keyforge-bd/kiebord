@@ -1,5 +1,10 @@
 package com.codepotro.borno.feature.ime.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -10,6 +15,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,6 +27,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Box
@@ -29,6 +36,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import com.codepotro.borno.data.prefs.KiebordPreferences
+import com.codepotro.borno.feature.ime.NativeEngine
+import com.codepotro.borno.feature.ime.translit.PhoneticTransliteration
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,6 +67,10 @@ import com.codepotro.borno.feature.ime.ui.floating.FloatingLandingHintRect
 import com.codepotro.borno.feature.ime.ui.floating.FloatingMoveHandleBar
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import com.codepotro.borno.feature.ime.screenshot.RecentScreenshotManager
 import androidx.compose.ui.res.painterResource
 import com.codepotro.borno.feature.ime.R
 import androidx.compose.material3.Icon
@@ -206,6 +219,31 @@ fun KeyboardRootView(
     onSetMapping: (String) -> Unit = {},
     clipboardManager: SandboxedClipboardManager? = null,
     onPasteClip: (String) -> Unit = {},
+    recentScreenshotManager: RecentScreenshotManager? = null,
+    onScreenshotTap: () -> Unit = {},
+    onScreenshotItemTap: (com.codepotro.borno.feature.ime.screenshot.RecentScreenshot) -> Unit = {},
+    showRecentScreenshot: Boolean = false,
+    clipboardScreenshotCount: Int = 5,
+    emojiPagerMode: String = "vertical",
+    translatorBarSizePercent: Int = 85,
+    translatorEngine: String = "mlkit",
+    translatorMode: String = "idiomatic",
+    translatorGeminiModel: String = "gemini-3.8-flash",
+    translatorKeepOpen: Boolean = false,
+    phoneticAutoCorrect: Boolean = true,
+    suggestionChoiceFor: (String) -> String? = { null },
+    onConsumeOneShotShift: () -> Unit = {},
+    isPasswordField: Boolean = false,
+    emojiFontPath: String = "",
+    keyGapScale: Float = 0.5f,
+    rowHeightScale: Float = 1.0f,
+    onRequestTypedText: () -> String = { "" },
+    onInsertText: (String) -> Unit = {},
+    onTranslateComposing: (String) -> Unit = {},
+    onTranslateCommit: () -> Unit = {},
+    onTranslateCancel: () -> Unit = {},
+    onTranslateOpenChange: (Boolean) -> Unit = {},
+    onTranslatorVoiceSinkChange: (((String, Boolean) -> Unit)?) -> Unit = {},
     onOpenClipboardSettings: () -> Unit = {},
     lastDeletedBatch: String? = null,
     onGestureCommit: (List<Offset>, List<KeyCentroid>, Float) -> Unit = { _, _, _ -> },
@@ -347,8 +385,8 @@ fun KeyboardRootView(
     // Phase 5, 6 & 8: Toolbar, Emoji, Resizer, Number row, TextEdit, Clipboard, and Tools Drawer states
     val defaultPinned = listOf(
         ToolbarAction.EMOJI,
+        ToolbarAction.TRANSLATE,
         ToolbarAction.TEXT_EDIT,
-        ToolbarAction.NUMBER_PAD,
         ToolbarAction.CLIPBOARD,
         ToolbarAction.SETTINGS
     )
@@ -366,7 +404,17 @@ fun KeyboardRootView(
         ToolbarAction.EMOJI_ROW_TOGGLE
     )
     var pinnedTools by remember(initialPinnedTools) {
-        val pinned = (initialPinnedTools ?: defaultPinned).filter { it != ToolbarAction.SHARE_BORNO }.distinct()
+        var pinned = (initialPinnedTools ?: defaultPinned).filter { it != ToolbarAction.SHARE_BORNO }.distinct()
+        // Translator icon must be visible in the top toolbar (user request):
+        // migrate saved pinned lists that predate it.
+        if (ToolbarAction.TRANSLATE !in pinned) {
+            pinned = if (ToolbarAction.NUMBER_PAD in pinned) {
+                pinned.map { if (it == ToolbarAction.NUMBER_PAD) ToolbarAction.TRANSLATE else it }
+            } else {
+                (listOf(pinned.firstOrNull() ?: ToolbarAction.EMOJI, ToolbarAction.TRANSLATE) +
+                    pinned.drop(1)).distinct().take(5)
+            }
+        }
         mutableStateOf(pinned)
     }
     var drawerTools by remember(initialDrawerTools, initialPinnedTools) {
@@ -471,6 +519,180 @@ fun KeyboardRootView(
     var isEmojiSearchOpen by remember { mutableStateOf(false) }
     var emojiSearchQuery by remember { mutableStateOf("") }
 
+    // "Keep Translator Open" setting: session holder survives keyboard
+    // hide/reopen (composition disposal) within the process.
+    var isTranslateOpen by remember {
+        mutableStateOf(translatorKeepOpen && TranslateSessionState.open)
+    }
+    // Voice flow: mic -> "Speak now" bar above the keyboard (back,
+    // language label, status, mic). No minimized voice toolbar.
+    var voiceLanguageRestartPending by remember { mutableStateOf(false) }
+    // EN/BN label tap: layout switch lands, then restart recognition in
+    // the new voice language.
+    LaunchedEffect(layout.language) {
+        if (voiceLanguageRestartPending) {
+            voiceLanguageRestartPending = false
+            onDismissVoiceTyping()
+            onStartVoiceTyping()
+        }
+    }
+    var translateInput by remember { mutableStateOf("") }
+    // Raw Latin keystrokes for phonetic Bangla layouts; the source bar (and
+    // ML Kit) must see Bangla script, exactly as typed, never transliteration.
+    var translateRawInput by remember {
+        mutableStateOf(if (translatorKeepOpen && TranslateSessionState.open) TranslateSessionState.rawInput else "")
+    }
+    // Cursor position in raw-input coordinates (tap-to-place in source bar).
+    var translateCursorRaw by remember {
+        mutableIntStateOf(if (translatorKeepOpen && TranslateSessionState.open) TranslateSessionState.cursorRaw else 0)
+    }
+    var translateCursorDisplay by remember { mutableIntStateOf(0) }
+    fun transliterateTranslateRaw(raw: String): String {
+        // Symbols layout id is bn_borno_symbols etc. — punctuation (? . , !)
+        // must NOT revert the Bangla source to raw Banglish.
+        val baseLayoutId = layout.id.removeSuffix("_symbols_more")
+            .removeSuffix("_symbols").removeSuffix("_1").removeSuffix("_2")
+        return if ((baseLayoutId == "bn_borno" || baseLayoutId == "bn_avro") && NativeEngine.isAvailable()) {
+            // Same word resolution as normal composing (autocorrect +
+            // remembered suggestion choice + native engine), so Avro/Borno
+            // in the translator reads exactly like normal typing:
+            // "amra" -> আমরা (not আম্রা), "apni" -> আপনি, "bolle" -> বললে.
+            // Token = letters only, matching the normal composing buffer
+            // (space/punctuation/digits finish the word and stay literal).
+            Regex("[A-Za-z]+").replace(raw) { m ->
+                PhoneticTransliteration.resolve(baseLayoutId, m.value, phoneticAutoCorrect, suggestionChoiceFor)
+            }
+        } else raw
+    }
+    fun refreshTranslateInput() {
+        translateCursorRaw = translateCursorRaw.coerceIn(0, translateRawInput.length)
+        translateInput = transliterateTranslateRaw(translateRawInput)
+        translateCursorDisplay = transliterateTranslateRaw(
+            translateRawInput.substring(0, translateCursorRaw)
+        ).length.coerceIn(0, translateInput.length)
+    }
+    fun insertTranslateSource(text: String) {
+        val at = translateCursorRaw.coerceIn(0, translateRawInput.length)
+        translateRawInput = translateRawInput.substring(0, at) + text + translateRawInput.substring(at)
+        translateCursorRaw = at + text.length
+        refreshTranslateInput()
+    }
+    fun rawIndexForDisplay(displayIndex: Int): Int {
+        var best = translateRawInput.length
+        var bestDiff = Int.MAX_VALUE
+        for (i in 0..translateRawInput.length) {
+            val len = transliterateTranslateRaw(translateRawInput.substring(0, i)).length
+            val diff = kotlin.math.abs(len - displayIndex)
+            // Tie: later raw index, so tap at a grapheme end puts the
+            // cursor after it and backspace deletes that grapheme.
+            if (diff < bestDiff || (diff == bestDiff && i > best)) { bestDiff = diff; best = i }
+        }
+        return best
+    }
+    fun placeTranslateCursor(displayIndex: Int) {
+        // Snap the tap to a grapheme boundary in the display text first
+        // (Bangla conjuncts / vowel signs must not split), then map to
+        // raw keystrokes. Backspace then deletes exactly before the
+        // tapped position.
+        val snapped = run {
+            val idx = displayIndex.coerceIn(0, translateInput.length)
+            if (idx == 0 || idx == translateInput.length) idx else {
+                val it = java.text.BreakIterator.getCharacterInstance()
+                it.setText(translateInput)
+                val before = it.preceding(idx + 1).takeIf { i -> i != java.text.BreakIterator.DONE } ?: idx
+                val after = it.following(idx - 1).takeIf { i -> i != java.text.BreakIterator.DONE } ?: idx
+                if (idx - before <= after - idx) before else after
+            }
+        }
+        translateCursorRaw = rawIndexForDisplay(snapped)
+        refreshTranslateInput()
+    }
+    fun replaceTranslateDisplayRange(start: Int, end: Int, text: String) {
+        val from = rawIndexForDisplay(start.coerceIn(0, translateInput.length))
+        val to = rawIndexForDisplay(end.coerceIn(0, translateInput.length)).coerceAtLeast(from)
+        translateRawInput = translateRawInput.substring(0, from) + text + translateRawInput.substring(to)
+        translateCursorRaw = from + text.length
+        refreshTranslateInput()
+    }
+    var translateConfirmRequest by remember { mutableIntStateOf(0) }
+    LaunchedEffect(isTranslateOpen, translateRawInput, translateCursorRaw, translatorKeepOpen) {
+        if (translatorKeepOpen) {
+            TranslateSessionState.open = isTranslateOpen
+            TranslateSessionState.rawInput = if (isTranslateOpen) translateRawInput else ""
+            TranslateSessionState.cursorRaw = if (isTranslateOpen) translateCursorRaw else 0
+        } else {
+            TranslateSessionState.open = false
+            TranslateSessionState.rawInput = ""
+            TranslateSessionState.cursorRaw = 0
+        }
+    }
+    // Restored session: show Bangla display text for the kept raw input.
+    LaunchedEffect(Unit) { if (isTranslateOpen) refreshTranslateInput() }
+    // Service must know translator is open even before any output exists,
+    // otherwise tapping the send box triggers normal recompose/selection
+    // handling that fights the translator cursor/backspace.
+    LaunchedEffect(isTranslateOpen) { onTranslateOpenChange(isTranslateOpen) }
+    // Voice typing while translator is open: transcript goes into the
+    // translator SOURCE (partial results replace the previous partial),
+    // never directly into the send box. Translation updates live.
+    var voiceSegmentStart by remember { mutableIntStateOf(-1) }
+    var voiceSegmentLength by remember { mutableIntStateOf(0) }
+    LaunchedEffect(isTranslateOpen) {
+        if (!isTranslateOpen) { onTranslatorVoiceSinkChange(null); voiceSegmentStart = -1; voiceSegmentLength = 0 }
+        else onTranslatorVoiceSinkChange { text, isFinal ->
+            val clean = text.trim()
+            if (clean.isNotEmpty()) {
+                if (voiceSegmentStart < 0) {
+                    // New utterance at cursor; add separating space if needed.
+                    val at = translateCursorRaw.coerceIn(0, translateRawInput.length)
+                    val needsSpace = at > 0 && !translateRawInput[at - 1].isWhitespace()
+                    val insert = if (needsSpace) " $clean" else clean
+                    voiceSegmentStart = at
+                    translateRawInput = translateRawInput.substring(0, at) + insert + translateRawInput.substring(at)
+                    voiceSegmentLength = insert.length
+                    translateCursorRaw = at + insert.length
+                } else {
+                    val start = voiceSegmentStart.coerceIn(0, translateRawInput.length)
+                    val end = (start + voiceSegmentLength).coerceIn(start, translateRawInput.length)
+                    val prefix = translateRawInput.substring(0, start)
+                    val insert = if (prefix.endsWith(" ") && !clean.startsWith(" ")) " $clean" else clean
+                    translateRawInput = prefix + insert + translateRawInput.substring(end)
+                    voiceSegmentLength = insert.length
+                    translateCursorRaw = start + insert.length
+                }
+                refreshTranslateInput()
+            }
+            if (isFinal) { voiceSegmentStart = -1; voiceSegmentLength = 0 }
+        }
+    }
+    LaunchedEffect(layout.id) { if (isTranslateOpen) refreshTranslateInput() }
+    // Translator backspace rule: delete ONLY edits the translator source.
+    // The translated composing text in the send box is derived from the
+    // source (TranslateHeaderView re-translates on input change), so it must
+    // never be deleted directly in the editor.
+    fun deleteTranslateSourceChar() {
+        val end = translateCursorRaw.coerceIn(0, translateRawInput.length)
+        if (end == 0) return
+        val it = java.text.BreakIterator.getCharacterInstance()
+        it.setText(translateRawInput)
+        val start = it.preceding(end).takeIf { i -> i != java.text.BreakIterator.DONE } ?: (end - 1)
+        val from = start.coerceAtLeast(0)
+        translateRawInput = translateRawInput.substring(0, from) + translateRawInput.substring(end)
+        translateCursorRaw = from
+        refreshTranslateInput()
+    }
+    fun deleteTranslateSourceWord() {
+        val end = translateCursorRaw.coerceIn(0, translateRawInput.length)
+        if (end == 0) return
+        val before = translateRawInput.substring(0, end)
+        val trimmed = before.trimEnd()
+        val cut = trimmed.lastIndexOf(' ')
+        val from = if (cut < 0) 0 else cut + 1
+        translateRawInput = translateRawInput.substring(0, from) + translateRawInput.substring(end)
+        translateCursorRaw = from
+        refreshTranslateInput()
+    }
+
     val handleKeyTapUnified: (KeyDef) -> Unit = { key ->
         if (gestureTrail.isNotEmpty() || fadingTrail.isNotEmpty() || liveGestureCandidate != null) {
             livePredictJob?.cancel()
@@ -487,7 +709,24 @@ fun KeyboardRootView(
         if (voiceInputState is VoiceInputState.Listening) {
             onDismissVoiceTyping()
         }
-        if (key.type == KeyType.EMOJI) {
+        if (isTranslateOpen && key.type != KeyType.SHIFT && key.type != KeyType.SYMBOLS &&
+            key.type != KeyType.SWITCH_LANGUAGE && key.type != KeyType.EMOJI
+        ) {
+            // Gboard-style: typing edits the translator source text, not the editor.
+            when (key.type) {
+                // Shift-aware, exactly like normal typing: Avro uppercase
+                // letters are different phonetics (T=ট, D=ড, N=ণ, S=শ),
+                // so commitText/label alone would always insert lowercase.
+                KeyType.CHARACTER -> {
+                    insertTranslateSource(key.textToCommit(shiftState))
+                    if (shiftState == ShiftState.ONE_SHOT) onConsumeOneShotShift()
+                }
+                KeyType.SPACE -> insertTranslateSource(" ")
+                KeyType.DELETE -> deleteTranslateSourceChar()
+                KeyType.ACTION -> translateConfirmRequest++
+                else -> onKeyTap(key)
+            }
+        } else if (key.type == KeyType.EMOJI) {
             isEmojiOpen = true
             isEmojiSearchOpen = false
             emojiSearchQuery = ""
@@ -522,6 +761,34 @@ fun KeyboardRootView(
             }
         } else {
             onKeyTap(key)
+        }
+    }
+
+    // Long-press repeat / swipe / fast delete must follow the same rule as
+    // tap backspace while the translator is open. Previously these called
+    // the service directly and deleted in the send box, so deletion
+    // alternated between translator (tap) and send box (hold/swipe).
+    val handleKeyLongPressUnified: (KeyDef) -> Unit = { key ->
+        if (isTranslateOpen && key.type == KeyType.DELETE) {
+            deleteTranslateSourceChar()
+        } else {
+            onKeyLongPress(key)
+        }
+    }
+    val handleDeleteSwipeMoveUnified: (Float) -> Unit = { deltaX ->
+        if (!isTranslateOpen) onDeleteSwipeMove(deltaX)
+    }
+    val handleDeleteSwipeEndUnified: () -> Unit = {
+        if (isTranslateOpen) deleteTranslateSourceWord() else onDeleteSwipeEnd()
+    }
+    val handleDeleteSwipeCancelUnified: () -> Unit = {
+        if (!isTranslateOpen) onDeleteSwipeCancel()
+    }
+    val handleFastDeleteUnified: () -> Unit = {
+        if (isTranslateOpen) {
+            translateRawInput = ""; translateCursorRaw = 0; refreshTranslateInput()
+        } else {
+            onFastDelete()
         }
     }
 
@@ -618,7 +885,7 @@ fun KeyboardRootView(
     val activeTargetRowHeight = if (initialRowHeight != null && !isLandscape && !isFloating) {
         initialRowHeight
     } else {
-        activeBaseRowHeight * activeHeightScale
+        activeBaseRowHeight * activeHeightScale * rowHeightScale.coerceIn(0.7f, 1.2f)
     }
 
     val activeChinPadding = if (isLandscape) chinPaddingLandscapeDp.dp else chinPaddingPortraitDp.dp
@@ -887,6 +1154,18 @@ fun KeyboardRootView(
             quickDragState = null
             isToolsDrawerOpen = false
             isToolbarOptionsVisible = false
+            // Keyboard hidden/finished: default translator must not come
+            // back (fresh normal keyboard). With "Keep Translator Open"
+            // on, translator + its text return as they were.
+            if (!translatorKeepOpen) {
+                isTranslateOpen = false
+                translateInput = ""
+                translateRawInput = ""
+                translateCursorRaw = 0
+                translateCursorDisplay = 0
+            } else if (isTranslateOpen) {
+                refreshTranslateInput()
+            }
             isEmojiOpen = false
             isTextEditOpen = false
             isClipboardOpen = false
@@ -1063,14 +1342,33 @@ fun KeyboardRootView(
                 isLanguagePickerOpen = false
                 onOpenThemeSettings()
             }
+            ToolbarAction.TRANSLATE -> {
+                isToolsDrawerOpen = false
+                isEmojiOpen = false
+                isClipboardOpen = false
+                isTextEditOpen = false
+                isResizerOpen = false
+                isSuggestionsExpanded = false
+                if (isTranslateOpen) {
+                    // Closing via toolbar: cancel live composing so the
+                    // output does not stay in the editor and duplicate
+                    // when the translator reopens.
+                    onTranslateCancel()
+                    translateInput = ""; translateRawInput = ""
+                    translateCursorRaw = 0; translateCursorDisplay = 0
+                }
+                isTranslateOpen = !isTranslateOpen
+            }
             ToolbarAction.CLIPBOARD -> {
                 isToolsDrawerOpen = false
                 isEmojiOpen = false
+                isTranslateOpen = false
                 isResizerOpen = false
                 isSuggestionsExpanded = false
                 isClipboardOpen = !isClipboardOpen
                 if (isClipboardOpen) {
                     clipboardManager?.syncFromSystemClipboard(context)
+                    recentScreenshotManager?.refreshClipboard(showRecentScreenshot, clipboardScreenshotCount)
                 }
             }
             ToolbarAction.FLOATING -> {
@@ -1163,6 +1461,7 @@ fun KeyboardRootView(
             ToolbarAction.EMOJI -> isEmojiOpen
             ToolbarAction.RESIZER -> !isFloating && isResizerOpen
             ToolbarAction.CLIPBOARD -> isClipboardOpen
+            ToolbarAction.TRANSLATE -> isTranslateOpen
             ToolbarAction.TEXT_EDIT -> isTextEditOpen
             ToolbarAction.NUMBER_PAD -> isNumberPadActive
             else -> false
@@ -1257,25 +1556,27 @@ fun KeyboardRootView(
                 onClose = { isClipboardOpen = false },
                 height = toolbarHeight + keyboardContentHeight,
                 modifier = Modifier.padding(start = topBarStartInset, end = topBarEndInset),
-                onSyncRequest = { clipboardManager?.syncFromSystemClipboard(context) }
+                onSyncRequest = { clipboardManager?.syncFromSystemClipboard(context) },
+                screenshots = recentScreenshotManager?.clipboardScreenshots ?: emptyList(),
+                onScreenshotClick = { shot -> onScreenshotItemTap(shot) }
             )
         } else if (isEmojiOpen) {
             EmojiPanelView(
                 onEmojiSelected = { emoji ->
-                    val keyDef = KeyDef(label = emoji, type = KeyType.CHARACTER)
+                    val keyDef = KeyDef(label = emoji, commitText = emoji, type = KeyType.CHARACTER)
                     onKeyPress(keyDef)
-                    onKeyTap(keyDef)
+                    handleKeyTapUnified(keyDef)
                     onRecordRecentEmoji?.invoke(emoji)
                 },
                 onDelete = {
                     val keyDef = KeyDef(type = KeyType.DELETE)
                     onKeyPress(keyDef)
-                    onKeyTap(keyDef)
+                    handleKeyTapUnified(keyDef)
                 },
                 onSpace = {
-                    val keyDef = KeyDef(label = " ", type = KeyType.CHARACTER)
+                    val keyDef = KeyDef(label = " ", type = KeyType.SPACE)
                     onKeyPress(keyDef)
-                    onKeyTap(keyDef)
+                    handleKeyTapUnified(keyDef)
                 },
                 onClose = {
                     performHaptic(HapticFeedbackType.TextHandleMove)
@@ -1288,9 +1589,61 @@ fun KeyboardRootView(
                     emojiSearchQuery = ""
                 },
                 height = toolbarHeight + keyboardContentHeight,
-                showKeyBorders = showKeyBorders
+                showKeyBorders = showKeyBorders,
+                pagerMode = emojiPagerMode,
+                emojiFontPath = emojiFontPath
             )
         } else {
+            AnimatedVisibility(
+                visible = isTranslateOpen,
+                enter = slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 3 } + fadeIn(tween(180)),
+                exit = slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 3 } + fadeOut(tween(150))
+            ) {
+                TranslateHeaderView(
+                    sizePercent = translatorBarSizePercent,
+                    engine = translatorEngine,
+                    translationMode = translatorMode,
+                    geminiModel = translatorGeminiModel,
+                    isPasswordField = isPasswordField,
+                    input = translateInput,
+                    onInputChange = { translateRawInput = it; translateCursorRaw = it.length; refreshTranslateInput() },
+                    cursorIndex = translateCursorDisplay,
+                    onCursorTap = { placeTranslateCursor(it) },
+                    onReplaceDisplayRange = { a, b, text -> replaceTranslateDisplayRange(a, b, text) },
+                    onPasteText = { insertTranslateSource(it) },
+                    confirmRequest = translateConfirmRequest,
+                    sessionKey = inputSessionId,
+                    onClose = { isTranslateOpen = false; translateInput = ""; translateRawInput = ""; translateCursorRaw = 0; translateCursorDisplay = 0 },
+                    onInsertText = onInsertText,
+                    onComposingText = onTranslateComposing,
+                    onCommitComposing = onTranslateCommit,
+                    onCancelComposing = onTranslateCancel,
+                    onSourceLanguageChange = { code ->
+                        // Source bar typing must match the source language/script.
+                        when (code) {
+                            "bn" -> if (layout.language != "bn") {
+                                onSwitchToLayout(
+                                    enabledLayoutIds.firstOrNull { it == "bn_borno" }
+                                        ?: enabledLayoutIds.firstOrNull { it.startsWith("bn_") && !it.contains("symbols") }
+                                        ?: "bn_borno"
+                                )
+                            }
+                            "en" -> if (layout.language != "en") {
+                                onSwitchToLayout(
+                                    enabledLayoutIds.firstOrNull { it == "en_qwerty" } ?: "en_qwerty"
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .padding(start = topBarStartInset, end = topBarEndInset)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(colorScheme.containerBackground)
+                        .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.18f), RoundedCornerShape(24.dp))
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                )
+            }
             if (isEmojiSearchOpen) {
                 EmojiSearchCardView(
                     query = emojiSearchQuery,
@@ -1333,7 +1686,36 @@ fun KeyboardRootView(
                 )
             }
 
-            Row(
+            if (voiceInputState is VoiceInputState.Listening) {
+              AnimatedVisibility(
+                visible = true,
+                enter = slideInVertically(tween(200, easing = FastOutSlowInEasing)) { it / 2 } + fadeIn(tween(160)),
+                exit = fadeOut(tween(120))
+              ) {
+                SpeakNowBar(
+                    statusText = voiceInputState.statusText,
+                    colorScheme = colorScheme,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(toolbarHeight)
+                        .padding(start = topBarStartInset, end = topBarEndInset),
+                    languageLabel = layout.language.uppercase().take(2).ifBlank { "EN" },
+                    onBack = { onDismissVoiceTyping() },
+                    onLanguageTap = {
+                        // Cycle voice language BN <-> EN.
+                        val toBn = layout.language != "bn"
+                        voiceLanguageRestartPending = true
+                        onSwitchToLayout(
+                            if (toBn) enabledLayoutIds.firstOrNull { it == "bn_borno" }
+                                ?: enabledLayoutIds.firstOrNull { it.startsWith("bn_") && !it.contains("symbols") }
+                                ?: "bn_borno"
+                            else enabledLayoutIds.firstOrNull { it == "en_qwerty" } ?: "en_qwerty"
+                        )
+                    },
+                    onMic = { onDismissVoiceTyping() }
+                )
+              }
+            } else Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(toolbarHeight)
@@ -1432,6 +1814,69 @@ fun KeyboardRootView(
                                 .weight(1f)
                                 .fillMaxHeight()
                         )
+                    } else if (!isGesturing && !isToolbarOptionsVisible && !isToolsDrawerOpen &&
+                        recentScreenshotManager?.pendingScreenshot != null
+                    ) {
+                        // Recent screenshot pill: tap to insert/send, X to dismiss for good.
+                        val screenshot = recentScreenshotManager!!.pendingScreenshot!!
+                        val pillHeight = (35 * scaleFactor).coerceIn(24f, 40f).dp
+                        val pillFontSize = (14 * scaleFactor).coerceIn(10f, 15f).sp
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .height(pillHeight)
+                                    .clip(CircleShape)
+                                    .background(colorScheme.keyBackground)
+                                    .clickable { onScreenshotTap() }
+                                    .padding(start = 4.dp, end = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val thumb = screenshot.thumbnail
+                                if (thumb != null) {
+                                    Image(
+                                        bitmap = thumb.asImageBitmap(),
+                                        contentDescription = "Recent screenshot",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(pillHeight - 8.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                    )
+                                }
+                                Text(
+                                    text = "Screenshot",
+                                    color = colorScheme.effectiveToolbarForeground,
+                                    fontSize = pillFontSize,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(pillHeight)
+                                    .clip(CircleShape)
+                                    .background(colorScheme.keyBackground)
+                                    .clickable { recentScreenshotManager?.dismiss() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Dismiss screenshot",
+                                    tint = colorScheme.effectiveToolbarForeground,
+                                    modifier = Modifier.size((18 * scaleFactor).coerceIn(12f, 20f).dp)
+                                )
+                            }
+                        }
+                        if (trailingBalanceWidth > 0.dp) {
+                            Spacer(modifier = Modifier.width(trailingBalanceWidth))
+                        }
                     } else if (displayedSuggestions.isNotEmpty() && !isToolbarOptionsVisible && !isToolsDrawerOpen) {
                         SuggestionStripView(
                             candidates = displayedSuggestions,
@@ -1439,7 +1884,7 @@ fun KeyboardRootView(
                                 isSuggestionsExpanded = false
                                 undoActionPillState = null
                                 clipboardManager?.clearQuickPaste()
-                                onCandidateSelect(candidate)
+                                if (isTranslateOpen) insertTranslateSource(candidate.text + " ") else onCandidateSelect(candidate)
                             },
                             onCandidateLongClick = { candidate ->
                                 if (candidate.text.isNotBlank()) {
@@ -2003,14 +2448,14 @@ fun KeyboardRootView(
                             longPressDelayMs = longPressDelayMs,
                             handleKeyPress = handleKeyPress,
                             handleKeyTapUnified = handleKeyTapUnified,
-                            onKeyLongPress = onKeyLongPress,
-                            onDeleteSwipeMove = onDeleteSwipeMove,
-                            onDeleteSwipeEnd = onDeleteSwipeEnd,
-                            onDeleteSwipeCancel = onDeleteSwipeCancel,
+                            onKeyLongPress = handleKeyLongPressUnified,
+                            onDeleteSwipeMove = handleDeleteSwipeMoveUnified,
+                            onDeleteSwipeEnd = handleDeleteSwipeEndUnified,
+                            onDeleteSwipeCancel = handleDeleteSwipeCancelUnified,
                             onDeleteLongPressEnd = onDeleteLongPressEnd,
                             fastDeleteEnabled = fastDeleteEnabled,
                             selectiveDeleteEnabled = selectiveDeleteEnabled,
-                            onFastDelete = onFastDelete,
+                            onFastDelete = handleFastDeleteUnified,
                             handleShowMoreKeys = handleShowMoreKeys,
                             handleMoreKeysHover = handleMoreKeysHover,
                             handleMoreKeysCommit = handleMoreKeysCommit
@@ -2074,6 +2519,7 @@ fun KeyboardRootView(
                                 showSecondaryKeys = showSecondaryKeys && !isTopNumberRow,
                                 showKeyPopups = showKeyPopups,
                                 compactGaps = isDisplayBornoEasy && !isBottomRow,
+                                gapScale = keyGapScale,
                                 isInteractive = areKeysInteractive,
                                 rowHeight = currentRowHeight,
                                 scaleFactor = scaleFactor,
@@ -2091,18 +2537,18 @@ fun KeyboardRootView(
                                         isLanguagePickerOpen = true
                                         performHaptic(HapticFeedbackType.LongPress)
                                     } else {
-                                        onKeyLongPress(keyDef)
+                                        handleKeyLongPressUnified(keyDef)
                                     }
                                 },
-                                onDeleteSwipeMove = onDeleteSwipeMove,
-                                onDeleteSwipeEnd = onDeleteSwipeEnd,
-                                onDeleteSwipeCancel = onDeleteSwipeCancel,
+                                onDeleteSwipeMove = handleDeleteSwipeMoveUnified,
+                                onDeleteSwipeEnd = handleDeleteSwipeEndUnified,
+                                onDeleteSwipeCancel = handleDeleteSwipeCancelUnified,
                                 onDeleteLongPressEnd = onDeleteLongPressEnd,
                                 fastDeleteEnabled = fastDeleteEnabled,
                                 selectiveDeleteEnabled = selectiveDeleteEnabled,
                                 spacebarSwipeMode = spacebarSwipeMode,
                                 cursorTrackpadEnabled = cursorTrackpadEnabled,
-                                onFastDelete = onFastDelete,
+                                onFastDelete = handleFastDeleteUnified,
                                 onSpacebarSwipeMove = { deltaX ->
                                     if (n > 1) {
                                         isSpacebarSwiping = true
@@ -2411,15 +2857,20 @@ fun KeyboardRootView(
                                         }
                                         val minGestureDistPx = with(density) { 48.dp.toPx() }
                                         if (trail.size >= 4 && totalDist >= minGestureDistPx) {
-                                            val centroids = cachedCentroids
-                                            val keyWidthPx = cachedKeyWidthPx
-                                            if (centroids.isNotEmpty()) {
-                                                onGestureCommit(trail, centroids, keyWidthPx)
+                                            val glideWord = liveGestureCandidate
+                                            if (isTranslateOpen) {
+                                                if (!glideWord.isNullOrBlank()) insertTranslateSource(glideWord + " ")
                                             } else {
-                                                val rCoords = rootCoordinates
-                                                if (rCoords != null && rCoords.isAttached) {
-                                                    val (c, kw) = extractCentroids(rCoords)
-                                                    onGestureCommit(trail, c, kw)
+                                                val centroids = cachedCentroids
+                                                val keyWidthPx = cachedKeyWidthPx
+                                                if (centroids.isNotEmpty()) {
+                                                    onGestureCommit(trail, centroids, keyWidthPx)
+                                                } else {
+                                                    val rCoords = rootCoordinates
+                                                    if (rCoords != null && rCoords.isAttached) {
+                                                        val (c, kw) = extractCentroids(rCoords)
+                                                        onGestureCommit(trail, c, kw)
+                                                    }
                                                 }
                                             }
                                         }
@@ -2485,7 +2936,7 @@ fun KeyboardRootView(
                     candidates = suggestions,
                     onCandidateClick = { candidate ->
                         isSuggestionsExpanded = false
-                        onCandidateSelect(candidate)
+                        if (isTranslateOpen) insertTranslateSource(candidate.text + " ") else onCandidateSelect(candidate)
                     },
                     onCandidateLongClick = { candidate ->
                         if (candidate.text.isNotBlank()) {
@@ -2494,11 +2945,11 @@ fun KeyboardRootView(
                         }
                     },
                     onDelete = {
-                        onKeyTap(KeyDef(type = KeyType.DELETE))
+                        handleKeyTapUnified(KeyDef(type = KeyType.DELETE))
                     },
                     onEnter = {
                         isSuggestionsExpanded = false
-                        onKeyTap(KeyDef(type = KeyType.ACTION))
+                        handleKeyTapUnified(KeyDef(type = KeyType.ACTION))
                     },
                     height = keyboardContentHeight,
                     scaleFactor = scaleFactor,
@@ -3343,6 +3794,68 @@ fun GestureTrailOverlay(
     }
 }
 
+
+/**
+ * "Speak now" bar above the keyboard.
+ * Back (stop voice) | language label (tap: BN/EN) | status | mic.
+ */
+@Composable
+private fun SpeakNowBar(
+    statusText: String,
+    colorScheme: KeyboardColorScheme,
+    modifier: Modifier = Modifier,
+    languageLabel: String,
+    onBack: () -> Unit,
+    onLanguageTap: () -> Unit,
+    onMic: () -> Unit
+) {
+    Row(
+        modifier = modifier
+            .background(colorScheme.effectiveToolbarBackground)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            Modifier.size(40.dp).clip(CircleShape)
+                .background(colorScheme.keyBackground)
+                .clickable { onBack() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.AutoMirrored.Outlined.ArrowBack, "Stop voice typing",
+                tint = colorScheme.effectiveToolbarForeground, modifier = Modifier.size(20.dp)
+            )
+        }
+        Box(
+            Modifier.width(38.dp).height(40.dp).clip(RoundedCornerShape(50))
+                .background(colorScheme.keyBackground)
+                .clickable { onLanguageTap() },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(languageLabel, color = colorScheme.effectiveToolbarForeground, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+        Text(
+            statusText,
+            color = colorScheme.effectiveToolbarForeground,
+            fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+            modifier = Modifier.weight(1f), textAlign = TextAlign.Center
+        )
+        Box(
+            Modifier.size(42.dp).clip(CircleShape)
+                .background(colorScheme.accentColor)
+                .clickable { onMic() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_mic),
+                contentDescription = "Pause voice typing",
+                tint = Color.White, modifier = Modifier.size(23.dp)
+            )
+        }
+    }
+}
+
 @Composable
 private fun VoiceTypingCenterBar(
     statusText: String,
@@ -3661,6 +4174,7 @@ private fun NumberPadExtendedLayout(
                                 showSecondaryKeys = showSecondaryKeys,
                                 showKeyPopups = showKeyPopups,
                                 compactGaps = false,
+                                gapScale = 0.5f,
                                 isInteractive = areKeysInteractive,
                                 rowHeight = numberUpperRowHeight,
                                 scaleFactor = scaleFactor,
@@ -3718,6 +4232,7 @@ private fun NumberPadExtendedLayout(
                     showSecondaryKeys = showSecondaryKeys,
                     showKeyPopups = showKeyPopups,
                     compactGaps = false,
+                                gapScale = 0.5f,
                     isInteractive = areKeysInteractive,
                     rowHeight = bottomRowHeight,
                     scaleFactor = scaleFactor,
@@ -3825,3 +4340,10 @@ private fun ScrollableOperatorKey(
     }
 }
 
+
+/** Kept translator session for the "Keep Translator Open" setting. */
+private object TranslateSessionState {
+    var open: Boolean = false
+    var rawInput: String = ""
+    var cursorRaw: Int = 0
+}

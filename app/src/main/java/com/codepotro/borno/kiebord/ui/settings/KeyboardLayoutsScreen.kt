@@ -1097,8 +1097,8 @@ private fun KeyboardLayoutPreviewItem(
 ) {
     val colors = LocalSettingsColors.current
     val context = LocalContext.current
-    val currentScheme = remember(context, preferences.theme) {
-        com.codepotro.borno.theme.ThemeRepository.getInstance(context).getColorScheme(preferences.theme)
+    val currentScheme = remember(context, preferences.theme, preferences.keyRoundnessDp) {
+        com.codepotro.borno.theme.ThemeRepository.getInstance(context).getColorScheme(preferences.theme, keyRoundnessDp = preferences.keyRoundnessDp)
     }
 
     val itemWidth = 176.dp

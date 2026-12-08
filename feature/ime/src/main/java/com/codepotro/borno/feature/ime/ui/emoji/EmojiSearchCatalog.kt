@@ -207,6 +207,12 @@ object EmojiSearchCatalog {
         return findExactMatches(keyword, 1).firstOrNull()
     }
 
+    fun allEmojis(): List<String> {
+        if (!isLoaded) ensureLoadedInternal()
+        val list = allEntries.map { it.emoji }.distinct()
+        return if (list.isEmpty()) defaultCandidates else list
+    }
+
     fun search(query: String): List<String> {
         val q = query.trim().lowercase()
         if (q.length < 2) return defaultCandidates

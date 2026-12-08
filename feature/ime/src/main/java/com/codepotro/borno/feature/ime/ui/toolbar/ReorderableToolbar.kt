@@ -80,7 +80,8 @@ enum class ToolbarAction {
     REDO,
     NUMBER_PAD,
     EMOJI_ROW_TOGGLE,
-    SHARE_BORNO
+    SHARE_BORNO,
+    TRANSLATE
 }
 
 data class ToolbarItem(
@@ -168,7 +169,8 @@ fun ReorderableToolbar(
             ToolbarAction.REDO to ToolbarItem(ToolbarAction.REDO, iconResId = R.drawable.ic_redo, description = "Redo"),
             ToolbarAction.NUMBER_PAD to ToolbarItem(ToolbarAction.NUMBER_PAD, icon = Icons.Outlined.Dialpad, description = "Number Pad"),
             ToolbarAction.EMOJI_ROW_TOGGLE to ToolbarItem(ToolbarAction.EMOJI_ROW_TOGGLE, icon = Icons.Outlined.Mood, description = "Emoji Row"),
-            ToolbarAction.SHARE_BORNO to ToolbarItem(ToolbarAction.SHARE_BORNO, icon = Icons.Outlined.Share, description = "Share Borno")
+            ToolbarAction.SHARE_BORNO to ToolbarItem(ToolbarAction.SHARE_BORNO, icon = Icons.Outlined.Share, description = "Share Borno"),
+            ToolbarAction.TRANSLATE to ToolbarItem(ToolbarAction.TRANSLATE, icon = Icons.Outlined.Translate, description = "Translate")
         )
     }
 

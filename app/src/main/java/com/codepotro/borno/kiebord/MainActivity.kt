@@ -63,6 +63,8 @@ import com.codepotro.borno.kiebord.ui.settings.CorrectionsSuggestionsScreen
 import com.codepotro.borno.kiebord.ui.settings.PersonalDictionaryScreen
 import com.codepotro.borno.kiebord.ui.settings.DarkSettingsColors
 import com.codepotro.borno.kiebord.ui.settings.KeyboardLayoutsScreen
+import com.codepotro.borno.kiebord.ui.settings.KeyboardHeightScreen
+import com.codepotro.borno.kiebord.ui.settings.FontEmojiManagerScreen
 import com.codepotro.borno.kiebord.ui.settings.LanguageExtensionsScreen
 import com.codepotro.borno.kiebord.ui.settings.LightSettingsColors
 import com.codepotro.borno.kiebord.ui.settings.LocalSettingsColors
@@ -534,6 +536,12 @@ fun KiebordSettingsApp(
                             onUpdateShowKeyShadows = { enabled ->
                                 scope.launch { preferencesRepo.updateShowKeyShadows(enabled) }
                             },
+                            onUpdateThemeTint = { amount ->
+                                scope.launch { preferencesRepo.updateThemeTintAmount(amount) }
+                            },
+                            onUpdateKeyRoundness = { dp ->
+                                scope.launch { preferencesRepo.updateKeyRoundnessDp(dp) }
+                            },
                             pendingImportUri = pendingThemeImportUri,
                             onClearPendingImportUri = onClearPendingThemeImportUri,
                             onOpenThemeDesigner = { editingThemeId ->
@@ -677,6 +685,27 @@ fun KiebordSettingsApp(
                             },
                             onUpdateHardwareDoubleSpacePeriod = { enabled ->
                                 scope.launch { preferencesRepo.updateHardwareDoubleSpacePeriod(enabled) }
+                            },
+                            onUpdateEmojiPagerMode = { mode ->
+                                scope.launch { preferencesRepo.updateEmojiPagerMode(mode) }
+                            },
+                            onUpdateKeyRoundness = { dp ->
+                                scope.launch { preferencesRepo.updateKeyRoundnessDp(dp) }
+                            },
+                            onUpdateTranslatorBarSize = { percent ->
+                                scope.launch { preferencesRepo.updateTranslatorBarSizePercent(percent) }
+                            },
+                            onUpdateTranslatorEngine = { engine ->
+                                scope.launch { preferencesRepo.updateTranslatorEngine(engine) }
+                            },
+                            onUpdateTranslatorMode = { mode ->
+                                scope.launch { preferencesRepo.updateTranslatorMode(mode) }
+                            },
+                            onUpdateTranslatorGeminiModel = { model ->
+                                scope.launch { preferencesRepo.updateTranslatorGeminiModel(model) }
+                            },
+                            onUpdateTranslatorKeepOpen = { enabled ->
+                                scope.launch { preferencesRepo.updateTranslatorKeepOpen(enabled) }
                             },
                             onBack = navigateBack
                         )
@@ -844,6 +873,27 @@ fun KiebordSettingsApp(
                                 scope.launch { preferencesRepo.resetToDefaults() }
                             },
                             onBack = navigateBack
+                        )
+                    }
+
+                    is SettingsScreen.KeyboardHeight -> {
+                        KeyboardHeightScreen(
+                            preferences = preferences,
+                            onUpdateSizing = { isLandscape, heightScale, chinDp, gapScale, rowScale ->
+                                scope.launch { preferencesRepo.updateSizing(isLandscape, heightScale, chinDp, gapScale, rowScale) }
+                            }
+                        )
+                    }
+
+                    is SettingsScreen.FontEmojiManager -> {
+                        FontEmojiManagerScreen(
+                            preferences = preferences,
+                            onUpdateKeyboardFont = { id ->
+                                scope.launch { preferencesRepo.updateKeyboardFontId(id) }
+                            },
+                            onUpdateEmojiFont = { path, name ->
+                                scope.launch { preferencesRepo.updateEmojiFont(path, name) }
+                            }
                         )
                     }
 

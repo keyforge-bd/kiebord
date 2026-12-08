@@ -535,12 +535,14 @@ fun LanguageExtensionsScreen(
                                     )
                                 }
                             } else if (isDownloading) {
-                                CircularProgressIndicator(
-                                    progress = { downloadProgress },
-                                    color = colors.accent,
-                                    modifier = Modifier.size(24.dp),
-                                    strokeWidth = 2.5.dp
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    CircularProgressIndicator(
+                                        progress = { downloadProgress },
+                                        color = colors.accent,
+                                        modifier = Modifier.size(24.dp),
+                                        strokeWidth = 2.5.dp
+                                    )
+                                }
                             } else {
                                 Button(
                                     onClick = {

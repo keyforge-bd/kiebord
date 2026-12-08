@@ -934,7 +934,7 @@ internal fun ThemeDesignerScreenContent(
                             title = "Key Corner Radius",
                             valueLabel = "${state.keyCornerRadiusDp.roundToInt()} dp",
                             value = state.keyCornerRadiusDp,
-                            valueRange = 0f..24f,
+                            valueRange = 0f..32f,
                             pos = ItemPos.BOTTOM,
                             colors = colors,
                             onReset = if (abs(state.keyCornerRadiusDp - defState.keyCornerRadiusDp) > 0.2f) {
@@ -1025,7 +1025,7 @@ internal fun ThemeDesignerScreenContent(
                                 title = "?123 Key Corner Radius",
                                 valueLabel = "${state.symbolsCornerRadiusDp.roundToInt()} dp",
                                 value = state.symbolsCornerRadiusDp,
-                                valueRange = 0f..24f,
+                                valueRange = 0f..32f,
                                 pos = ItemPos.BOTTOM,
                                 colors = colors,
                                 onReset = if (abs(state.symbolsCornerRadiusDp - state.keyCornerRadiusDp) > 0.2f) {
@@ -1089,7 +1089,7 @@ internal fun ThemeDesignerScreenContent(
                                 title = "Enter Key Corner Radius",
                                 valueLabel = "${state.actionCornerRadiusDp.roundToInt()} dp",
                                 value = state.actionCornerRadiusDp,
-                                valueRange = 0f..24f,
+                                valueRange = 0f..32f,
                                 pos = ItemPos.BOTTOM,
                                 colors = colors,
                                 onReset = if (abs(state.actionCornerRadiusDp - state.keyCornerRadiusDp) > 0.2f) {
@@ -1190,7 +1190,7 @@ internal fun ThemeDesignerScreenContent(
                                     title = "Spacebar Corner Radius",
                                     valueLabel = "${state.spaceCornerRadiusDp.roundToInt()} dp",
                                     value = state.spaceCornerRadiusDp,
-                                    valueRange = 0f..24f,
+                                    valueRange = 0f..32f,
                                     pos = ItemPos.BOTTOM,
                                     colors = colors,
                                     onReset = if (abs(state.spaceCornerRadiusDp - state.keyCornerRadiusDp) > 0.2f) {
@@ -1464,7 +1464,7 @@ internal fun ThemeDesignerScreenContent(
                                     title = "?123 Key Corner Radius",
                                     valueLabel = "${state.symbolsCornerRadiusDp.roundToInt()} dp",
                                     value = state.symbolsCornerRadiusDp,
-                                    valueRange = 0f..24f,
+                                    valueRange = 0f..32f,
                                     pos = ItemPos.BOTTOM,
                                     colors = colors,
                                     onReset = if (abs(state.symbolsCornerRadiusDp - state.keyCornerRadiusDp) > 0.2f) {
@@ -1487,7 +1487,7 @@ internal fun ThemeDesignerScreenContent(
                                     title = "Enter Key Corner Radius",
                                     valueLabel = "${state.actionCornerRadiusDp.roundToInt()} dp",
                                     value = state.actionCornerRadiusDp,
-                                    valueRange = 0f..24f,
+                                    valueRange = 0f..32f,
                                     pos = ItemPos.BOTTOM,
                                     colors = colors,
                                     onReset = if (abs(state.actionCornerRadiusDp - state.keyCornerRadiusDp) > 0.2f) {

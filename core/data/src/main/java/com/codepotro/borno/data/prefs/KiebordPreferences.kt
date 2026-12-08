@@ -14,6 +14,18 @@ data class KiebordPreferences(
     val horizontalMarginLandscapeDp: Float = 0.0f,
     val showNumberRow: Boolean = false,
     val showKeyBorders: Boolean = true,
+    // Liquid theme tint: 0 = more clear, 0.5 = default, 1 = more tinted.
+    val themeTintAmount: Float = 0.5f,
+    // Key corner radius (dp). Default 10 = moderate rounded rectangle (Borno reference), not pill.
+    val keyRoundnessDp: Float = 10f,
+    val keyGapScalePortrait: Float = 0.5f,
+    val keyGapScaleLandscape: Float = 0.5f,
+    val rowHeightScalePortrait: Float = 1.0f,
+    val rowHeightScaleLandscape: Float = 1.0f,
+    val keyboardFontId: String = "default",
+    val emojiFontPath: String = "",
+    val emojiFontName: String = "",
+    val emojiPagerMode: String = "vertical",
     val showKeyShadows: Boolean = true,
     val showKeyPopups: Boolean = true,
     val showSecondaryKeys: Boolean = true,
@@ -79,7 +91,7 @@ data class KiebordPreferences(
     val emojiSuggestions: Boolean = true,
 
     // Toolbar rearrangement persistence
-    val pinnedTools: List<String> = listOf("EMOJI", "TEXT_EDIT", "NUMBER_PAD", "CLIPBOARD", "SETTINGS"),
+    val pinnedTools: List<String> = listOf("EMOJI", "TRANSLATE", "TEXT_EDIT", "CLIPBOARD", "SETTINGS"),
     val drawerTools: List<String> = listOf("RESIZER", "FLOATING", "NUMBER_ROW_TOGGLE", "SECONDARY_KEYS_TOGGLE", "KEY_POPUP_TOGGLE", "ONE_HANDED", "THEME_TOGGLE", "TRADITIONAL_MODE", "UNDO", "REDO", "EMOJI_ROW_TOGGLE"),
 
     // Voice Typing
@@ -88,6 +100,26 @@ data class KiebordPreferences(
 
     val autoDeleteRecentClips: Boolean = false,
     val autoDeleteRecentClipsDurationHours: Int = 24,
+    // Show the latest screenshot (last 60 min) as a tappable thumbnail above the keyboard.
+    // Opt-in, local-only; requires the Photos permission. Default off.
+    val showRecentScreenshot: Boolean = false,
+    // Screenshot pill stay time in seconds; 0 = until dismissed. Default 15.
+    val screenshotPillDurationSec: Int = 15,
+    // Screenshots shown in clipboard panel. Default 5.
+    val clipboardScreenshotCount: Int = 5,
+    // Translator bar size percent: 70 compact, 85 default, 100 large.
+    val translatorBarSizePercent: Int = 70,
+    // Translator engine: "mlkit" on-device (default) or "gemini"
+    // with the user's own API key (opt-in, translator text only).
+    val translatorEngine: String = "mlkit",
+    // Gemini translation mode: "idiomatic" (default, natural sense-for-sense)
+    // or "literal" (close word-for-word).
+    val translatorMode: String = "idiomatic",
+    // Editable Gemini model name; alias tracks latest stable Flash.
+    val translatorGeminiModel: String = "gemini-3.5-flash-lite",
+    // Keep translator open (with its text) when keyboard closes/reopens.
+    // Default off: keyboard off = translator off, fresh normal keyboard.
+    val translatorKeepOpen: Boolean = false,
 
     // Layout-specific dynamic extra row overrides ("${layoutId}_${rowId}" -> Boolean)
     val extraRowOverrides: Map<String, Boolean> = emptyMap(),
@@ -132,6 +164,8 @@ data class KiebordPreferences(
         const val THEME_NORD = "nord"
         const val THEME_DEFAULT_LIGHT = "default_light"
         const val THEME_ADAPTIVE = "dynamic_adaptive"
+        fun isLiquidTheme(themeId: String): Boolean =
+            themeId == "liquid_auto" || themeId == "liquid_light" || themeId == "liquid_dark"
         const val THEME_ADAPTIVE_STROKED = "dynamic_adaptive_stroked"
 
         fun isAdaptiveTheme(themeId: String): Boolean {

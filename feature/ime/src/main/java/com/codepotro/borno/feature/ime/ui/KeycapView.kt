@@ -105,6 +105,7 @@ fun KeycapView(
     showSecondaryKeys: Boolean = true,
     showKeyPopups: Boolean = true,
     compactGaps: Boolean = false,
+    gapScale: Float = 0.5f,
     rowHeight: Dp = 61.dp,
     scaleFactor: Float = (rowHeight.value / (if (rowHeight.value >= 58f) 61f else 54f)).coerceIn(0.4f, 1.6f),
     onKeyPress: (KeyDef) -> Unit = {},
@@ -185,16 +186,13 @@ fun KeycapView(
 
     // In flat theme (!showKeyBorders), reduce height of Space bar, Sym key, and Enter key
     val isReducedHeightKey = !showKeyBorders && isPillColoredKey
-    val horizontalPadding = if (compactGaps) {
-        (1.5f * fontScaleFactor).coerceIn(0.8f, 2.0f).dp
+    val gapMultiplier = 0.4f + gapScale.coerceIn(0f, 1f) * 1.2f
+    val horizontalPadding = ((if (compactGaps) 1.5f else 2.8f) * fontScaleFactor * gapMultiplier).coerceIn(0.4f, 6.0f).dp
+    val verticalPadding = ((if (compactGaps) {
+        if (isReducedHeightKey) 5.5f else 2.2f
     } else {
-        (2.8f * fontScaleFactor).coerceIn(1.2f, 3.2f).dp
-    }
-    val verticalPadding = if (compactGaps) {
-        if (isReducedHeightKey) (5.5f * scaleFactor).coerceAtLeast(2.0f).dp else (2.2f * scaleFactor).coerceIn(1.0f, 3.2f).dp
-    } else {
-        if (isReducedHeightKey) (8.5f * scaleFactor).coerceAtLeast(2.8f).dp else (4.2f * scaleFactor).coerceIn(1.5f, 6.0f).dp
-    }
+        if (isReducedHeightKey) 8.5f else 4.2f
+    }) * scaleFactor * gapMultiplier).coerceIn(0.8f, 12.0f).dp
 
     // Capture latest parameters in updated states to allow pointerInput without gesture cancellation
     val currentKey = rememberUpdatedState(key)

@@ -33,8 +33,27 @@ data class KeyboardColorScheme(
     val modifierKeyForeground: Color = Color.Unspecified,
     val modifierKeyBackground: Color = Color.Unspecified,
     val accentForeground: Color = Color.Unspecified,
-    val isAdaptive: Boolean = false
+    val isAdaptive: Boolean = false,
+    val keyCornerRadiusDp: Float? = null,
+    val isLiquid: Boolean = false,
+    /** User Key Roundness override (dp); wins over theme/spec radius when set. */
+    val keyRoundnessOverrideDp: Float? = null
 ) {
+    fun withKeyRoundness(dp: Float): KeyboardColorScheme =
+        copy(keyRoundnessOverrideDp = dp.coerceIn(0f, 32f))
+
+    /** Liquid tint: 0 = more clear (translucent keys), 0.5 default, 1 = more tinted (solid). */
+    fun withLiquidTint(amount: Float): KeyboardColorScheme {
+        if (!isLiquid) return this
+        val a = amount.coerceIn(0f, 1f)
+        val keyAlpha = 0.38f + a * 0.62f
+        return copy(
+            keyBackground = keyBackground.copy(alpha = keyAlpha),
+            actionKeyBackground = actionKeyBackground.copy(alpha = (keyAlpha + 0.12f).coerceAtMost(1f)),
+            moreKeysBackground = moreKeysBackground.copy(alpha = (keyAlpha + 0.25f).coerceAtMost(1f)),
+            keyBorder = keyBorder.copy(alpha = 0.25f + a * 0.55f)
+        )
+    }
     val effectiveActiveOptionHighlight: Color
         get() {
             if (activeOptionHighlightColor != Color.Unspecified) return activeOptionHighlightColor
@@ -178,8 +197,8 @@ data class KeyboardColorScheme(
                 0.dp
             }
 
-            val isPill = style.isPill ?: (style.cornerRadiusDp == null && (key.type == KeyType.ACTION || key.type == KeyType.SYMBOLS || (!showKeyBorders && key.type == KeyType.SPACE)))
-            val cornerRadius = style.cornerRadiusDp?.dp
+            val isPill = if (keyRoundnessOverrideDp != null) false else style.isPill ?: (style.cornerRadiusDp == null && (key.type == KeyType.ACTION || key.type == KeyType.SYMBOLS || (!showKeyBorders && key.type == KeyType.SPACE)))
+            val cornerRadius = (keyRoundnessOverrideDp ?: style.cornerRadiusDp)?.dp
 
             val brush = if (!isPressed && (showKeyBorders || key.type == KeyType.ACTION || key.type == KeyType.SPACE)) {
                 style.gradient?.toBrush(size)
@@ -257,8 +276,8 @@ data class KeyboardColorScheme(
             strokeWidthDp = strokeWidth,
             shadowColor = shadowCol,
             shadowElevationDp = shadowElevation,
-            cornerRadiusDp = null,
-            isPill = isPillShape,
+            cornerRadiusDp = (keyRoundnessOverrideDp ?: keyCornerRadiusDp)?.dp,
+            isPill = isPillShape && keyRoundnessOverrideDp == null && keyCornerRadiusDp == null,
             skin = null,
             alpha = 1.0f
         )
@@ -394,6 +413,167 @@ data class KeyboardColorScheme(
             guidelineColor = Color(0xFF88C0D0),
             suggestionBackground = Color(0xFF2E3440),
             suggestionForeground = Color(0xFFECEFF4)
+        )
+        // --- Original modern themes (v2) ---
+        val CleanLight = KeyboardColorScheme(
+            containerBackground = Color(0xFFF2F4F7), keyBackground = Color(0xFFFFFFFF),
+            keyForeground = Color(0xFF1A1C1E), keyBorder = Color(0xFFE1E4EA), keyShadow = Color(0x1A000000),
+            actionKeyBackground = Color(0xFFE4E8EF), actionKeyForeground = Color(0xFF1A1C1E),
+            shiftActiveColor = Color(0xFF2563EB), accentColor = Color(0xFF2563EB),
+            moreKeysBackground = Color(0xFFFFFFFF), guidelineColor = Color(0xFF2563EB),
+            suggestionBackground = Color(0xFFF2F4F7), suggestionForeground = Color(0xFF3A3F47),
+            keyPressedBackground = Color(0xFFDCE6F7), keyPressedForeground = Color(0xFF1A1C1E),
+            keyCornerRadiusDp = 10f
+        )
+        val SoftPastel = KeyboardColorScheme(
+            containerBackground = Color(0xFFF7EEF5), keyBackground = Color(0xFFFFFFFF),
+            keyForeground = Color(0xFF4A3548), keyBorder = Color(0xFFF0DCEB), keyShadow = Color(0x1AC48BB8),
+            actionKeyBackground = Color(0xFFF3DFF0), actionKeyForeground = Color(0xFF4A3548),
+            shiftActiveColor = Color(0xFFC257A8), accentColor = Color(0xFFC257A8),
+            moreKeysBackground = Color(0xFFFFF7FC), guidelineColor = Color(0xFFC257A8),
+            suggestionBackground = Color(0xFFF7EEF5), suggestionForeground = Color(0xFF6B4E68),
+            keyPressedBackground = Color(0xFFF6D7EE), keyPressedForeground = Color(0xFF4A3548),
+            keyCornerRadiusDp = 14f
+        )
+        val MidnightGradient = KeyboardColorScheme(
+            containerBackground = Color(0xFF14102B), keyBackground = Color(0xFF241D47),
+            keyForeground = Color(0xFFEDE9FF), keyBorder = Color(0xFF3A2F6B), keyShadow = Color(0x66000000),
+            actionKeyBackground = Color(0xFF1C1638), actionKeyForeground = Color(0xFFEDE9FF),
+            shiftActiveColor = Color(0xFFA78BFA), accentColor = Color(0xFF8B5CF6),
+            moreKeysBackground = Color(0xFF2B2154), guidelineColor = Color(0xFFA78BFA),
+            suggestionBackground = Color(0xFF14102B), suggestionForeground = Color(0xFFCFC6F5),
+            keyPressedBackground = Color(0xFF3B2A7A), keyPressedForeground = Color(0xFFFFFFFF),
+            keyCornerRadiusDp = 12f
+        )
+        val RoundedMint = KeyboardColorScheme(
+            containerBackground = Color(0xFFE7F4EE), keyBackground = Color(0xFFFFFFFF),
+            keyForeground = Color(0xFF17352A), keyBorder = Color(0xFFCFE8DB), keyShadow = Color(0x1A2E7D5B),
+            actionKeyBackground = Color(0xFFD3EBDF), actionKeyForeground = Color(0xFF17352A),
+            shiftActiveColor = Color(0xFF0E9F6E), accentColor = Color(0xFF0E9F6E),
+            moreKeysBackground = Color(0xFFF4FBF7), guidelineColor = Color(0xFF0E9F6E),
+            suggestionBackground = Color(0xFFE7F4EE), suggestionForeground = Color(0xFF33584A),
+            keyPressedBackground = Color(0xFFC9EBDA), keyPressedForeground = Color(0xFF17352A),
+            keyCornerRadiusDp = 18f
+        )
+        val LiquidLight = KeyboardColorScheme(
+            containerBackground = Color(0xFFDCE8F2), keyBackground = Color(0xFFFFFFFF),
+            keyForeground = Color(0xFF14202E), keyBorder = Color(0xFFFFFFFF), keyShadow = Color(0x14000000),
+            actionKeyBackground = Color(0xFFC9D9EA), actionKeyForeground = Color(0xFF14202E),
+            shiftActiveColor = Color(0xFF2F7FE0), accentColor = Color(0xFF2F7FE0),
+            moreKeysBackground = Color(0xFFF4F9FD), guidelineColor = Color(0xFF2F7FE0),
+            suggestionBackground = Color(0xFFDCE8F2), suggestionForeground = Color(0xFF2C4258),
+            keyPressedBackground = Color(0xFFBFD9F2), keyPressedForeground = Color(0xFF14202E),
+            keyCornerRadiusDp = 10f, isLiquid = true
+        )
+        val LiquidDark = KeyboardColorScheme(
+            containerBackground = Color(0xFF10161F), keyBackground = Color(0xFF5A6B7E),
+            keyForeground = Color(0xFFF2F7FC), keyBorder = Color(0xFFB9CCDE), keyShadow = Color(0x40000000),
+            actionKeyBackground = Color(0xFF39485A), actionKeyForeground = Color(0xFFF2F7FC),
+            shiftActiveColor = Color(0xFF6FB3F2), accentColor = Color(0xFF4A9BE8),
+            moreKeysBackground = Color(0xFF232F3D), guidelineColor = Color(0xFF6FB3F2),
+            suggestionBackground = Color(0xFF10161F), suggestionForeground = Color(0xFFC7D6E6),
+            keyPressedBackground = Color(0xFF2E4A68), keyPressedForeground = Color(0xFFFFFFFF),
+            keyCornerRadiusDp = 10f, isLiquid = true
+        )
+        val RgbWave = KeyboardColorScheme(
+            containerBackground = Color(0xFF0B0B18), keyBackground = Color(0xFF1B1B33),
+            keyForeground = Color(0xFFF2F2FF), keyBorder = Color(0xFFFF3EA5), keyShadow = Color(0x40000000),
+            actionKeyBackground = Color(0xFF1B1B33), actionKeyForeground = Color(0xFFF2F2FF),
+            shiftActiveColor = Color(0xFF00E5FF), accentColor = Color(0xFFFF3EA5),
+            moreKeysBackground = Color(0xFF1B1B33), guidelineColor = Color(0xFFFF3EA5),
+            suggestionBackground = Color(0xFF0B0B18), suggestionForeground = Color(0xFFF2F2FF),
+            keyPressedBackground = Color(0xFFFF3EA5), keyPressedForeground = Color(0xFFFFFFFF),
+            keyCornerRadiusDp = 12f
+        )
+        val RgbAmoled = KeyboardColorScheme(
+            containerBackground = Color(0xFF000000), keyBackground = Color(0xFF0A0A0A),
+            keyForeground = Color(0xFFFFFFFF), keyBorder = Color(0xFFFF3EA5), keyShadow = Color(0x40000000),
+            actionKeyBackground = Color(0xFF0A0A0A), actionKeyForeground = Color(0xFFFFFFFF),
+            shiftActiveColor = Color(0xFF00E5FF), accentColor = Color(0xFFFF3EA5),
+            moreKeysBackground = Color(0xFF0A0A0A), guidelineColor = Color(0xFFFF3EA5),
+            suggestionBackground = Color(0xFF000000), suggestionForeground = Color(0xFFFFFFFF),
+            keyPressedBackground = Color(0xFFFF3EA5), keyPressedForeground = Color(0xFFFFFFFF),
+            keyCornerRadiusDp = 12f
+        )
+        val TapWaveLight = KeyboardColorScheme(
+            containerBackground = Color(0xFFF4F7FB), keyBackground = Color(0xFFFFFFFF),
+            keyForeground = Color(0xFF16202E), keyBorder = Color(0xFF2F7FE0), keyShadow = Color(0x40000000),
+            actionKeyBackground = Color(0xFFFFFFFF), actionKeyForeground = Color(0xFF16202E),
+            shiftActiveColor = Color(0xFF2F7FE0), accentColor = Color(0xFF2F7FE0),
+            moreKeysBackground = Color(0xFFFFFFFF), guidelineColor = Color(0xFF2F7FE0),
+            suggestionBackground = Color(0xFFF4F7FB), suggestionForeground = Color(0xFF16202E),
+            keyPressedBackground = Color(0xFF2F7FE0), keyPressedForeground = Color(0xFFFFFFFF),
+            keyCornerRadiusDp = 14f
+        )
+        val TapWaveDark = KeyboardColorScheme(
+            containerBackground = Color(0xFF0E141D), keyBackground = Color(0xFF1C2836),
+            keyForeground = Color(0xFFEAF3FC), keyBorder = Color(0xFF4A9BE8), keyShadow = Color(0x40000000),
+            actionKeyBackground = Color(0xFF1C2836), actionKeyForeground = Color(0xFFEAF3FC),
+            shiftActiveColor = Color(0xFF4A9BE8), accentColor = Color(0xFF4A9BE8),
+            moreKeysBackground = Color(0xFF1C2836), guidelineColor = Color(0xFF4A9BE8),
+            suggestionBackground = Color(0xFF0E141D), suggestionForeground = Color(0xFFEAF3FC),
+            keyPressedBackground = Color(0xFF4A9BE8), keyPressedForeground = Color(0xFFFFFFFF),
+            keyCornerRadiusDp = 14f
+        )
+        val KiebordTrail = KeyboardColorScheme(
+            containerBackground = Color(0xFF10131F), keyBackground = Color(0xFF1E2438),
+            keyForeground = Color(0xFFE8ECFF), keyBorder = Color(0xFF7C6CFF), keyShadow = Color(0x40000000),
+            actionKeyBackground = Color(0xFF1E2438), actionKeyForeground = Color(0xFFE8ECFF),
+            shiftActiveColor = Color(0xFF7C6CFF), accentColor = Color(0xFF7C6CFF),
+            moreKeysBackground = Color(0xFF1E2438), guidelineColor = Color(0xFF7C6CFF),
+            suggestionBackground = Color(0xFF10131F), suggestionForeground = Color(0xFFE8ECFF),
+            keyPressedBackground = Color(0xFF7C6CFF), keyPressedForeground = Color(0xFFFFFFFF),
+            keyCornerRadiusDp = 14f
+        )
+        val KiebordAurora = KeyboardColorScheme(
+            containerBackground = Color(0xFF07181C), keyBackground = Color(0xFF12333A),
+            keyForeground = Color(0xFFE2FFF7), keyBorder = Color(0xFF2EE6A8), keyShadow = Color(0x40000000),
+            actionKeyBackground = Color(0xFF12333A), actionKeyForeground = Color(0xFFE2FFF7),
+            shiftActiveColor = Color(0xFF2EE6A8), accentColor = Color(0xFF2EE6A8),
+            moreKeysBackground = Color(0xFF12333A), guidelineColor = Color(0xFF2EE6A8),
+            suggestionBackground = Color(0xFF07181C), suggestionForeground = Color(0xFFE2FFF7),
+            keyPressedBackground = Color(0xFF2EE6A8), keyPressedForeground = Color(0xFFFFFFFF),
+            keyCornerRadiusDp = 14f
+        )
+        val KiebordTrace = KeyboardColorScheme(
+            containerBackground = Color(0xFF141414), keyBackground = Color(0xFF232323),
+            keyForeground = Color(0xFFF5F5F5), keyBorder = Color(0xFFFFC24B), keyShadow = Color(0x40000000),
+            actionKeyBackground = Color(0xFF232323), actionKeyForeground = Color(0xFFF5F5F5),
+            shiftActiveColor = Color(0xFFFFC24B), accentColor = Color(0xFFFFC24B),
+            moreKeysBackground = Color(0xFF232323), guidelineColor = Color(0xFFFFC24B),
+            suggestionBackground = Color(0xFF141414), suggestionForeground = Color(0xFFF5F5F5),
+            keyPressedBackground = Color(0xFFFFC24B), keyPressedForeground = Color(0xFFFFFFFF),
+            keyCornerRadiusDp = 10f
+        )
+        val KiebordFlame = KeyboardColorScheme(
+            containerBackground = Color(0xFF1C0E08), keyBackground = Color(0xFF33200F),
+            keyForeground = Color(0xFFFFF1E2), keyBorder = Color(0xFFFF7A29), keyShadow = Color(0x40000000),
+            actionKeyBackground = Color(0xFF33200F), actionKeyForeground = Color(0xFFFFF1E2),
+            shiftActiveColor = Color(0xFFFF7A29), accentColor = Color(0xFFFF7A29),
+            moreKeysBackground = Color(0xFF33200F), guidelineColor = Color(0xFFFF7A29),
+            suggestionBackground = Color(0xFF1C0E08), suggestionForeground = Color(0xFFFFF1E2),
+            keyPressedBackground = Color(0xFFFF7A29), keyPressedForeground = Color(0xFFFFFFFF),
+            keyCornerRadiusDp = 14f
+        )
+        val ReactiveStrokeDark = KeyboardColorScheme(
+            containerBackground = Color(0xFF0A0A0C), keyBackground = Color(0xFF141418),
+            keyForeground = Color(0xFFF2F2F5), keyBorder = Color(0xFF00E5FF), keyShadow = Color(0x40000000),
+            actionKeyBackground = Color(0xFF141418), actionKeyForeground = Color(0xFFF2F2F5),
+            shiftActiveColor = Color(0xFF00E5FF), accentColor = Color(0xFF00E5FF),
+            moreKeysBackground = Color(0xFF141418), guidelineColor = Color(0xFF00E5FF),
+            suggestionBackground = Color(0xFF0A0A0C), suggestionForeground = Color(0xFFF2F2F5),
+            keyPressedBackground = Color(0xFF00E5FF), keyPressedForeground = Color(0xFFFFFFFF),
+            keyCornerRadiusDp = 10f
+        )
+        val ReactiveStrokeLight = KeyboardColorScheme(
+            containerBackground = Color(0xFFF7F7F9), keyBackground = Color(0xFFFFFFFF),
+            keyForeground = Color(0xFF17171C), keyBorder = Color(0xFF2563EB), keyShadow = Color(0x40000000),
+            actionKeyBackground = Color(0xFFFFFFFF), actionKeyForeground = Color(0xFF17171C),
+            shiftActiveColor = Color(0xFF2563EB), accentColor = Color(0xFF2563EB),
+            moreKeysBackground = Color(0xFFFFFFFF), guidelineColor = Color(0xFF2563EB),
+            suggestionBackground = Color(0xFFF7F7F9), suggestionForeground = Color(0xFF17171C),
+            keyPressedBackground = Color(0xFF2563EB), keyPressedForeground = Color(0xFFFFFFFF),
+            keyCornerRadiusDp = 10f
         )
     }
 }

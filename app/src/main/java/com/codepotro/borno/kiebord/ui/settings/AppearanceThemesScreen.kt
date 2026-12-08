@@ -49,6 +49,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -99,6 +101,8 @@ fun AppearanceThemesScreen(
     onUpdateHeightScale: (Float) -> Unit = {},
     onUpdateShowKeyBorders: (Boolean) -> Unit,
     onUpdateShowKeyShadows: (Boolean) -> Unit = {},
+    onUpdateThemeTint: (Float) -> Unit = {},
+    onUpdateKeyRoundness: (Float) -> Unit = {},
     pendingImportUri: Uri? = null,
     onClearPendingImportUri: () -> Unit = {},
     onOpenThemeDesigner: (editingThemeId: String?) -> Unit = {},
@@ -285,6 +289,45 @@ fun AppearanceThemesScreen(
             }
         }
 
+        // Exclusive section (Liquid / RGB / Tap Wave / Trail / Aurora / Trace / Reactive / Flame)
+        val exclusiveThemes = allThemes.filter { it.category == ThemeCategory.EXCLUSIVE }
+        if (exclusiveThemes.isNotEmpty()) {
+            Text(
+                text = "Exclusive",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = colors.textPrimary,
+                modifier = Modifier.padding(start = 18.dp, top = 22.dp, bottom = 14.dp)
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                exclusiveThemes.chunked(3).forEach { rowThemes ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        rowThemes.forEach { themeOption ->
+                            AbstractThemeCard(
+                                themeOption = themeOption,
+                                isSelected = preferences.theme == themeOption.id,
+                                showKeyBorders = preferences.showKeyBorders,
+                                showKeyShadows = preferences.showKeyShadows,
+                                modifier = Modifier.weight(1f),
+                                onSelect = { previewThemeOption = themeOption }
+                            )
+                        }
+                        repeat(3 - rowThemes.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
         val adaptiveThemes = allThemes.filter { it.category == ThemeCategory.ADAPTIVE }
         if (adaptiveThemes.isNotEmpty()) {
             Text(
@@ -371,10 +414,20 @@ fun AppearanceThemesScreen(
 
     previewThemeOption?.let { currentPreview ->
         var previewShowKeyBorders by remember(currentPreview.id, preferences.showKeyBorders) {
-            mutableStateOf(preferences.showKeyBorders)
+            // Borno Liquid sheet: Show Borders off by default for a fresh Liquid pick.
+            mutableStateOf(
+                if (KiebordPreferences.isLiquidTheme(currentPreview.id) && preferences.theme != currentPreview.id) false
+                else preferences.showKeyBorders
+            )
         }
         var previewShowKeyShadows by remember(currentPreview.id, preferences.showKeyShadows) {
             mutableStateOf(preferences.showKeyShadows)
+        }
+        var previewTint by remember(currentPreview.id, preferences.themeTintAmount) {
+            mutableStateOf(preferences.themeTintAmount)
+        }
+        var previewRoundness by remember(currentPreview.id, preferences.keyRoundnessDp) {
+            mutableStateOf(preferences.keyRoundnessDp)
         }
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -384,14 +437,13 @@ fun AppearanceThemesScreen(
             containerColor = colors.cardBackground,
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
         ) {
-            val isAdaptive = KiebordPreferences.isAdaptiveTheme(currentPreview.id)
-            val resolvedPreview = if (isAdaptive) {
-                val freshScheme = themeRepo.getColorScheme(currentPreview.id, context, isDark = isSystemDark)
-                remember(currentPreview.id, freshScheme, isSystemDark) {
+            val resolvedPreview = run {
+                val freshScheme = themeRepo.getColorScheme(
+                    currentPreview.id, context, isDark = isSystemDark, tintAmount = previewTint, keyRoundnessDp = previewRoundness
+                )
+                remember(currentPreview.id, freshScheme, isSystemDark, previewTint, previewRoundness) {
                     currentPreview.copy(scheme = freshScheme)
                 }
-            } else {
-                currentPreview
             }
 
             ThemePreviewBottomSheetContent(
@@ -401,10 +453,16 @@ fun AppearanceThemesScreen(
                 showKeyShadows = previewShowKeyShadows,
                 onToggleKeyBorders = { previewShowKeyBorders = it },
                 onToggleKeyShadows = { previewShowKeyShadows = it },
+                tintAmount = previewTint,
+                onTintChange = { previewTint = it },
+                keyRoundnessDp = previewRoundness,
+                onKeyRoundnessChange = { previewRoundness = it },
                 onApplyTheme = {
                     onUpdateTheme(currentPreview.id)
                     onUpdateShowKeyBorders(previewShowKeyBorders)
                     onUpdateShowKeyShadows(previewShowKeyShadows)
+                    onUpdateThemeTint(previewTint)
+                    onUpdateKeyRoundness(previewRoundness)
                     previewThemeOption = null
                 },
                 onEditTheme = if (currentPreview.isCustom && com.codepotro.borno.theme.designer.ThemeDesignerRegistry.isAvailable) {
@@ -721,11 +779,7 @@ private fun AbstractThemeCard(
     }
 
     val cardShape = RoundedCornerShape(20.dp)
-    val cardBorderColor by animateColorAsState(
-        targetValue = if (isSelected) colors.accent else if (colors.isDark) Color(0x18FFFFFF) else Color(0x0E000000),
-        animationSpec = tween(durationMillis = 200),
-        label = "themeBorder"
-    )
+    val cardBorderColor = if (isSelected) colors.accent else if (colors.isDark) Color(0x18FFFFFF) else Color(0x0E000000)
 
     BoxWithConstraints(
         modifier = modifier
@@ -874,6 +928,18 @@ private fun AbstractThemeCard(
 }
 
 @Composable
+private fun OvalSliderThumb() {
+    Box(
+        modifier = Modifier
+            .size(width = 38.dp, height = 26.dp)
+            .shadow(4.dp, CircleShape)
+            .clip(CircleShape)
+            .background(Color.White)
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun ThemePreviewBottomSheetContent(
     themeOption: ThemeOptionItem,
     preferences: KiebordPreferences,
@@ -881,6 +947,10 @@ private fun ThemePreviewBottomSheetContent(
     showKeyShadows: Boolean,
     onToggleKeyBorders: (Boolean) -> Unit,
     onToggleKeyShadows: (Boolean) -> Unit,
+    tintAmount: Float = 0.5f,
+    onTintChange: (Float) -> Unit = {},
+    keyRoundnessDp: Float = 10f,
+    onKeyRoundnessChange: (Float) -> Unit = {},
     onApplyTheme: () -> Unit,
     onEditTheme: (() -> Unit)? = null,
     onShareTheme: (() -> Unit)? = null,
@@ -970,9 +1040,108 @@ private fun ThemePreviewBottomSheetContent(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
         ) {
+            // Borno sheet order: Tint Amount first, then Key Roundness, then toggles.
+            if (KiebordPreferences.isLiquidTheme(themeOption.id)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Tint Amount",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .border(1.dp, colors.cardBorder, CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = when {
+                                tintAmount < 0.35f -> "Clear"
+                                tintAmount > 0.65f -> "Tinted"
+                                else -> "Default"
+                            },
+                            fontSize = 12.sp,
+                            color = colors.textSecondary
+                        )
+                    }
+                }
+                Slider(
+                    value = tintAmount,
+                    onValueChange = onTintChange,
+                    valueRange = 0f..1f,
+                    steps = 20,
+                    thumb = { OvalSliderThumb() },
+                    colors = SliderDefaults.colors(
+                        activeTrackColor = colors.accent,
+                        inactiveTrackColor = colors.cardBorder
+                    )
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("More Clear", fontSize = 12.sp, color = colors.textSecondary)
+                    Text("Default", fontSize = 12.sp, color = colors.textSecondary)
+                    Text("More Tinted", fontSize = 12.sp, color = colors.textSecondary)
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+            }
+
+            if (!isImportMode) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Key Roundness",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .border(1.dp, colors.cardBorder, CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "${keyRoundnessDp.toInt()} dp",
+                            fontSize = 12.sp,
+                            color = colors.textSecondary
+                        )
+                    }
+                }
+                Slider(
+                    value = keyRoundnessDp,
+                    onValueChange = onKeyRoundnessChange,
+                    valueRange = 0f..32f,
+                    steps = 31,
+                    thumb = { OvalSliderThumb() },
+                    colors = SliderDefaults.colors(
+                        activeTrackColor = colors.accent,
+                        inactiveTrackColor = colors.cardBorder
+                    )
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Square", fontSize = 12.sp, color = colors.textSecondary)
+                    Text("Default 10", fontSize = 12.sp, color = colors.textSecondary)
+                    Text("Pill", fontSize = 12.sp, color = colors.textSecondary)
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+            }
+
             SettingsGroup(spacing = 2.dp) {
                 SettingsToggleItem(
-                    title = "Key Borders",
+                    title = "Show Borders",
                     checked = showKeyBorders,
                     position = if (themeHasShadow) GroupPosition.TOP else GroupPosition.ALONE,
                     verticalPadding = 6.dp,

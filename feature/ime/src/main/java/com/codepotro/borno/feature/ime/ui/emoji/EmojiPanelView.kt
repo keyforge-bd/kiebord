@@ -9,6 +9,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -217,7 +218,9 @@ fun EmojiPanelView(
     onOpenSearch: () -> Unit,
     modifier: Modifier = Modifier,
     height: Dp = 290.dp,
-    showKeyBorders: Boolean = true
+    showKeyBorders: Boolean = true,
+    pagerMode: String = "vertical",
+    emojiFontPath: String = ""
 ) {
     val colorScheme = KiebordTheme.colorScheme
     val context = LocalContext.current
@@ -235,8 +238,32 @@ fun EmojiPanelView(
             .height(height)
             .background(colorScheme.containerBackground)
     ) {
-        // 1. AndroidX EmojiPicker View (smooth 120fps RecyclerView with official category icons)
-        BoxWithConstraints(
+        if (pagerMode == "horizontal") {
+            val customFont = remember(emojiFontPath) {
+                if (emojiFontPath.isBlank()) null else try {
+                    androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(java.io.File(emojiFontPath)))
+                } catch (_: Exception) { null }
+            }
+            val allEmojis = remember { EmojiSearchCatalog.allEmojis() }
+            androidx.compose.foundation.lazy.grid.LazyHorizontalGrid(
+                rows = androidx.compose.foundation.lazy.grid.GridCells.Fixed(5),
+                modifier = Modifier.fillMaxWidth().weight(1f).padding(6.dp),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)
+            ) {
+                items(allEmojis.size) { idx ->
+                    val emoji = allEmojis[idx]
+                    Box(
+                        modifier = Modifier.size(44.dp)
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                            .clickable { onEmojiSelected(emoji) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(emoji, fontSize = 24.sp, fontFamily = customFont)
+                    }
+                }
+            }
+        } else BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)

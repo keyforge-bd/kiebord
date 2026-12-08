@@ -52,12 +52,10 @@ val buildRustCore = tasks.register<Exec>("buildRustCore") {
 
     workingDir = rustProjectDir
 
-    // Use cargo-ndk to compile for 64-bit and 32-bit ARM & x86_64
+    // arm64 only (optimized build for CMF Phone 1)
     commandLine(
         cargoExecutable, "ndk",
         "-t", "arm64-v8a",
-        "-t", "armeabi-v7a",
-        "-t", "x86_64",
         "-o", jniLibsDir.absolutePath,
         "build", "--release"
     )
@@ -115,6 +113,8 @@ dependencies {
     implementation(libs.androidx.compose.material.icons)
     implementation(libs.androidx.emoji2.emojipicker)
     implementation(libs.androidx.emoji2)
+    // On-device translation only (ML Kit); language packs download on demand.
+    implementation("com.google.mlkit:translate:17.0.3")
 
     testImplementation(libs.junit)
 }

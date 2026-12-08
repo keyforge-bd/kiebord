@@ -26,9 +26,21 @@ import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Vibration
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.codepotro.borno.data.GeminiKeyStore
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +80,13 @@ fun PreferencesScreen(
     onUpdateHardwareEnglishCompose: (Boolean) -> Unit = {},
     onUpdateHardwareCandidateSelection: (Boolean) -> Unit = {},
     onUpdateHardwareDoubleSpacePeriod: (Boolean) -> Unit = {},
+    onUpdateEmojiPagerMode: (String) -> Unit = {},
+    onUpdateKeyRoundness: (Float) -> Unit = {},
+    onUpdateTranslatorBarSize: (Int) -> Unit = {},
+    onUpdateTranslatorEngine: (String) -> Unit = {},
+    onUpdateTranslatorMode: (String) -> Unit = {},
+    onUpdateTranslatorGeminiModel: (String) -> Unit = {},
+    onUpdateTranslatorKeepOpen: (Boolean) -> Unit = {},
     onBack: () -> Unit = {}
 ) {
     val scrollState = rememberScrollState()
@@ -171,7 +190,7 @@ fun PreferencesScreen(
                     }
                 }
 
-                if (preferences.vibrationType == KiebordPreferences.VIBRATION_TYPE_VIBRATION) {
+                run {
                     val strength = preferences.vibrationStrength
                     val strengthLabel = when {
                         strength <= 25 -> "Light ($strength%)"
@@ -266,8 +285,19 @@ fun PreferencesScreen(
                 title = "Popup on Keypress",
                 subtitle = "Show circular character preview popup when touching keys",
                 checked = preferences.showKeyPopups,
-                position = GroupPosition.BOTTOM,
+                position = GroupPosition.MIDDLE,
                 onCheckedChange = onUpdateShowKeyPopups
+            )
+
+            SettingsSliderItem(
+                title = "Key Roundness",
+                subtitle = "Corner radius of keys (10 dp = Borno-style default)",
+                value = preferences.keyRoundnessDp,
+                valueRange = 0f..32f,
+                steps = 31,
+                valueLabel = "${preferences.keyRoundnessDp.toInt()} dp",
+                position = GroupPosition.BOTTOM,
+                onValueChange = onUpdateKeyRoundness
             )
         }
 
@@ -463,6 +493,242 @@ fun PreferencesScreen(
                     )
                 }
             }
+        }
+
+        SettingsCategoryHeader(title = "Translator Bar Size")
+        SettingsGroup(modifier = Modifier.padding(horizontal = 16.dp)) {
+            SettingsRadioOption(
+                title = "Compact",
+                subtitle = "Smaller translator bar (70%)",
+                selected = preferences.translatorBarSizePercent <= 70,
+                position = GroupPosition.TOP,
+                onSelect = { onUpdateTranslatorBarSize(70) }
+            )
+            SettingsRadioOption(
+                title = "Default",
+                subtitle = "Balanced translator bar (85%)",
+                selected = preferences.translatorBarSizePercent in 71..99,
+                position = GroupPosition.MIDDLE,
+                onSelect = { onUpdateTranslatorBarSize(85) }
+            )
+            SettingsRadioOption(
+                title = "Large",
+                subtitle = "Bigger translator bar (100%)",
+                selected = preferences.translatorBarSizePercent >= 100,
+                position = GroupPosition.BOTTOM,
+                onSelect = { onUpdateTranslatorBarSize(100) }
+            )
+        }
+
+        SettingsCategoryHeader(title = "Translator")
+        SettingsGroup(modifier = Modifier.padding(horizontal = 16.dp)) {
+            SettingsToggleItem(
+                title = "Keep Translator Open",
+                subtitle = "Reopen the translator with its text after the keyboard closes",
+                checked = preferences.translatorKeepOpen,
+                position = GroupPosition.ALONE,
+                onCheckedChange = onUpdateTranslatorKeepOpen
+            )
+        }
+
+        SettingsCategoryHeader(title = "Translator Engine")
+        SettingsGroup(modifier = Modifier.padding(horizontal = 16.dp)) {
+            SettingsRadioOption(
+                title = "On-device (ML Kit)",
+                subtitle = "Offline — typing stays on this phone",
+                selected = preferences.translatorEngine != "gemini",
+                position = GroupPosition.TOP,
+                onSelect = { onUpdateTranslatorEngine("mlkit") }
+            )
+            SettingsRadioOption(
+                title = "Gemini",
+                subtitle = "Natural translation with your own API key. Only translator text is sent to Gemini — never regular typing or passwords",
+                selected = preferences.translatorEngine == "gemini",
+                position = GroupPosition.BOTTOM,
+                onSelect = { onUpdateTranslatorEngine("gemini") }
+            )
+        }
+        SettingsCategoryHeader(title = "Translation Mode")
+        SettingsGroup(modifier = Modifier.padding(horizontal = 16.dp)) {
+            SettingsRadioOption(
+                title = "Idiomatic",
+                subtitle = "Natural, sense-for-sense translation (Gemini)",
+                selected = preferences.translatorMode != "literal",
+                position = GroupPosition.TOP,
+                onSelect = { onUpdateTranslatorMode("idiomatic") }
+            )
+            SettingsRadioOption(
+                title = "Literal",
+                subtitle = "Close, word-for-word translation (Gemini)",
+                selected = preferences.translatorMode == "literal",
+                position = GroupPosition.BOTTOM,
+                onSelect = { onUpdateTranslatorMode("literal") }
+            )
+        }
+        if (preferences.translatorEngine == "gemini") {
+            val ctx = LocalContext.current
+            var keyInput by remember { mutableStateOf("") }
+            var hasKey by remember { mutableStateOf(GeminiKeyStore.hasKey(ctx)) }
+            var keyError by remember { mutableStateOf("") }
+            var modelInput by remember(preferences.translatorGeminiModel) {
+                mutableStateOf(preferences.translatorGeminiModel)
+            }
+            SettingsGroup(modifier = Modifier.padding(horizontal = 16.dp)) {
+                CompositionLocalProvider(
+                    LocalTextSelectionColors provides TextSelectionColors(
+                        handleColor = MaterialTheme.colorScheme.primary,
+                        backgroundColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                    )
+                ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        if (hasKey) "Gemini API key saved (encrypted, on this phone only)" else "Enter your Gemini API key (free from Google AI Studio)",
+                        fontSize = 14.sp, fontWeight = FontWeight.Medium
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    BasicTextField(
+                        value = keyInput,
+                        onValueChange = { keyInput = it },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 12.dp)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.primary)
+                                .clickable {
+                                    if (keyInput.isNotBlank()) {
+                                        if (GeminiKeyStore.save(ctx, keyInput)) {
+                                            keyInput = ""; hasKey = true; keyError = ""
+                                        } else {
+                                            keyError = "Could not save the key — please try again"
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 18.dp, vertical = 9.dp)
+                        ) { Text("Save key", color = MaterialTheme.colorScheme.onPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                        if (hasKey) {
+                            Box(
+                                modifier = Modifier.clip(RoundedCornerShape(50))
+                                    .border(1.dp, Color.Gray.copy(alpha = 0.5f), RoundedCornerShape(50))
+                                    .clickable { GeminiKeyStore.clear(ctx); hasKey = false }
+                                    .padding(horizontal = 18.dp, vertical = 9.dp)
+                            ) { Text("Remove key", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                        }
+                    }
+                    if (keyError.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(keyError, fontSize = 12.sp, color = Color(0xFFFF8A80))
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text("Gemini model", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(8.dp))
+                    var modelMenuOpen by remember { mutableStateOf(false) }
+                    val geminiModels = listOf(
+                        "gemini-3.5-flash-lite", "gemini-3.8-flash",
+                        "gemini-3.6-flash", "gemini-3.1-flash-lite",
+                        "gemini-4-hydrogen"
+                    )
+                    Box {
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                                .clickable { modelMenuOpen = !modelMenuOpen }
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (modelInput in geminiModels) modelInput else "Custom: $modelInput",
+                                color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp
+                            )
+                            Text("▾", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp)
+                        }
+                        androidx.compose.material3.DropdownMenu(
+                            expanded = modelMenuOpen,
+                            onDismissRequest = { modelMenuOpen = false }
+                        ) {
+                            geminiModels.forEach { m ->
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(if (m == "gemini-3.5-flash-lite") "$m (fast)" else m, color = MaterialTheme.colorScheme.onSurface) },
+                                    onClick = {
+                                        modelInput = m
+                                        onUpdateTranslatorGeminiModel(m)
+                                        modelMenuOpen = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("Custom model (optional)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    BasicTextField(
+                        value = modelInput,
+                        onValueChange = { modelInput = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 12.dp)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.primary)
+                                .clickable { onUpdateTranslatorGeminiModel(modelInput) }
+                                .padding(horizontal = 18.dp, vertical = 9.dp)
+                        ) { Text("Save model", color = MaterialTheme.colorScheme.onPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(50))
+                                .border(1.dp, Color.Gray.copy(alpha = 0.5f), RoundedCornerShape(50))
+                                .clickable {
+                                    modelInput = "gemini-3.5-flash-lite"
+                                    onUpdateTranslatorGeminiModel("gemini-3.5-flash-lite")
+                                }
+                                .padding(horizontal = 18.dp, vertical = 9.dp)
+                        ) { Text("Fast (Flash-Lite)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Without a key, or if Gemini returns an error, on-device ML Kit is used instead.",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                }
+            }
+        }
+
+        SettingsCategoryHeader(title = "Emoji Pager")
+        SettingsGroup(modifier = Modifier.padding(horizontal = 16.dp)) {
+            SettingsRadioOption(
+                title = "Vertical",
+                subtitle = "Scroll emojis up and down (system picker)",
+                selected = preferences.emojiPagerMode != "horizontal",
+                position = GroupPosition.TOP,
+                onSelect = { onUpdateEmojiPagerMode("vertical") }
+            )
+            SettingsRadioOption(
+                title = "Horizontal",
+                subtitle = "Swipe emojis left and right in pages",
+                selected = preferences.emojiPagerMode == "horizontal",
+                position = GroupPosition.BOTTOM,
+                onSelect = { onUpdateEmojiPagerMode("horizontal") }
+            )
         }
     }
 }

@@ -1,0 +1,16 @@
+beforeSettings { settings ->
+    settings.pluginManagement {
+        repositories {
+            maven { url 'file:///home/hatch/workspace/tools/maven-cache/plugin-portal/' }
+            maven { url 'file:///home/hatch/workspace/tools/maven-cache/google/' }
+            maven { url 'file:///home/hatch/workspace/tools/maven-cache/central/' }
+        }
+    }
+    settings.dependencyResolutionManagement {
+        repositories {
+            maven { url 'file:///home/hatch/workspace/tools/maven-cache/google/' }
+            maven { url 'file:///home/hatch/workspace/tools/maven-cache/central/' }
+            maven { url 'file:///home/hatch/workspace/tools/maven-cache/plugin-portal/' }
+        }
+    }
+}

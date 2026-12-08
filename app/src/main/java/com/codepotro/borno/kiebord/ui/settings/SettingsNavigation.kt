@@ -19,4 +19,6 @@ sealed class SettingsScreen {
     data object BackupRestore : SettingsScreen()
     data object About : SettingsScreen()
     data object Onboarding : SettingsScreen()
+    data object KeyboardHeight : SettingsScreen()
+    data object FontEmojiManager : SettingsScreen()
 }

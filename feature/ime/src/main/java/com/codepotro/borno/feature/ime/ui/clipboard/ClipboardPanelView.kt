@@ -14,9 +14,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -36,6 +36,8 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ToggleOff
+import androidx.compose.material.icons.outlined.ToggleOn
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,7 +62,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codepotro.borno.feature.ime.clipboard.ClipboardEntry
 import com.codepotro.borno.theme.KiebordTheme
-import com.codepotro.borno.theme.ThemeColorUtils
 
 private enum class ClipboardFilter {
     ALL,
@@ -78,7 +80,9 @@ fun ClipboardPanelView(
     onClose: () -> Unit,
     height: Dp,
     modifier: Modifier = Modifier,
-    onSyncRequest: (() -> Unit)? = null
+    onSyncRequest: (() -> Unit)? = null,
+    screenshots: List<com.codepotro.borno.feature.ime.screenshot.RecentScreenshot> = emptyList(),
+    onScreenshotClick: (com.codepotro.borno.feature.ime.screenshot.RecentScreenshot) -> Unit = {}
 ) {
     LaunchedEffect(Unit) {
         onSyncRequest?.invoke()
@@ -106,8 +110,6 @@ fun ClipboardPanelView(
         val headerBackSize = if (isCompact) 30.dp else 34.dp
         val headerEditSize = if (isCompact) 32.dp else 36.dp
         val headerTitleSize = if (isVeryCompact) 13.sp else if (isCompact) 14.sp else 16.sp
-        val pillHorizontalPadding = if (isVeryCompact) 6.dp else if (isCompact) 7.dp else 10.dp
-        val pillFontSize = if (isCompact) 11.sp else 12.sp
         val gridSpacing = if (isCompact) 6.dp else 8.dp
 
         Column(
@@ -154,72 +156,32 @@ fun ClipboardPanelView(
 
                 Spacer(modifier = Modifier.width(if (isCompact) 4.dp else 8.dp))
 
-                val activeSegmentFg = if (ThemeColorUtils.isColorDark(colorScheme.accentColor)) Color.White else colorScheme.actionKeyForeground
-
-                // Pin / Recent toggle group button (fully rounded pill)
-                Row(
+                // Gboard-style toggle button: switches All <-> Pinned.
+                // Filled pin state is shown by the accent background +
+                // toggle-on icon; section headers below name the filter.
+                Box(
                     modifier = Modifier
-                        .height(32.dp)
+                        .size(headerEditSize)
                         .clip(CircleShape)
-                        .background(colorScheme.keyBackground)
-                        .border(BorderStroke(1.dp, colorScheme.keyForeground.copy(alpha = 0.15f)), CircleShape)
-                        .padding(2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // All segment
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                if (currentFilter == ClipboardFilter.ALL) colorScheme.accentColor else Color.Transparent
-                            )
-                            .clickable { currentFilter = ClipboardFilter.ALL }
-                            .padding(horizontal = pillHorizontalPadding, vertical = 4.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "All",
-                            fontSize = pillFontSize,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            color = if (currentFilter == ClipboardFilter.ALL) activeSegmentFg else colorScheme.keyForeground.copy(alpha = 0.75f)
+                        .background(
+                            if (currentFilter == ClipboardFilter.PINNED) colorScheme.accentColor
+                            else Color(0x22FFFFFF)
                         )
-                    }
-
-                    // Pinned segment
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                if (currentFilter == ClipboardFilter.PINNED) colorScheme.accentColor else Color.Transparent
-                            )
-                            .clickable { currentFilter = ClipboardFilter.PINNED }
-                            .padding(horizontal = pillHorizontalPadding, vertical = 4.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            if (!isVeryCompact) {
-                                Icon(
-                                    imageVector = Icons.Outlined.PushPin,
-                                    contentDescription = null,
-                                    tint = if (currentFilter == ClipboardFilter.PINNED) activeSegmentFg else colorScheme.keyForeground.copy(alpha = 0.75f),
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            }
-                            Text(
-                                text = "Pinned",
-                                fontSize = pillFontSize,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false,
-                                color = if (currentFilter == ClipboardFilter.PINNED) activeSegmentFg else colorScheme.keyForeground.copy(alpha = 0.75f)
-                            )
-                        }
-                    }
+                        .clickable {
+                            currentFilter = if (currentFilter == ClipboardFilter.ALL)
+                                ClipboardFilter.PINNED else ClipboardFilter.ALL
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (currentFilter == ClipboardFilter.PINNED)
+                            Icons.Outlined.ToggleOn else Icons.Outlined.ToggleOff,
+                        contentDescription = if (currentFilter == ClipboardFilter.PINNED)
+                            "Showing pinned clips, tap to show all" else "Showing all clips, tap to show pinned",
+                        tint = if (currentFilter == ClipboardFilter.PINNED)
+                            colorScheme.actionKeyForeground else colorScheme.keyForeground,
+                        modifier = Modifier.size(if (isCompact) 20.dp else 22.dp)
+                    )
                 }
 
                 Spacer(modifier = Modifier.width(if (isCompact) 4.dp else 8.dp))
@@ -245,7 +207,7 @@ fun ClipboardPanelView(
             Spacer(modifier = Modifier.height(4.dp))
 
             // 2. Main Content: 2-column Staggered Grid (Recent above Pinned)
-            if (clips.isEmpty()) {
+            if (clips.isEmpty() && screenshots.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -279,8 +241,11 @@ fun ClipboardPanelView(
                     verticalItemSpacing = gridSpacing,
                     contentPadding = PaddingValues(bottom = 8.dp, top = 2.dp)
                 ) {
-                    // Recent section FIRST (above)
-                    if (currentFilter == ClipboardFilter.ALL && recentClips.isNotEmpty()) {
+                    // Recent FIRST: screenshot cards + text clips side by
+                    // side in one grid (Gboard style), all square 1:1.
+                    if (currentFilter == ClipboardFilter.ALL &&
+                        (recentClips.isNotEmpty() || screenshots.isNotEmpty())
+                    ) {
                         item(span = StaggeredGridItemSpan.FullLine) {
                             Text(
                                 text = "Recent",
@@ -289,6 +254,9 @@ fun ClipboardPanelView(
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 2.dp)
                             )
+                        }
+                        items(screenshots, key = { "shot-" + it.mediaId }) { shot ->
+                            ScreenshotCard(shot = shot, onClick = { onScreenshotClick(shot) })
                         }
                         items(recentClips, key = { it.id }) { entry ->
                             ClipboardCard(
@@ -319,6 +287,35 @@ fun ClipboardPanelView(
                                 onLongClick = { previewEntry = entry },
                                 onTogglePin = { onTogglePin(entry) },
                                 isCompact = isCompact
+                            )
+                        }
+                    }
+
+                    // Tips at the bottom (Gboard style), All filter only.
+                    if (currentFilter == ClipboardFilter.ALL) {
+                        item(span = StaggeredGridItemSpan.FullLine) {
+                            Text(
+                                text = "Tips",
+                                color = colorScheme.keyForeground.copy(alpha = 0.6f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp)
+                            )
+                        }
+                        item {
+                            TipCard(
+                                icon = { tint ->
+                                    Icon(Icons.Outlined.ToggleOn, null, tint = tint, modifier = Modifier.size(18.dp))
+                                },
+                                text = "Welcome to Kiebord"
+                            )
+                        }
+                        item {
+                            TipCard(
+                                icon = { tint ->
+                                    Icon(Icons.Outlined.ContentPaste, null, tint = tint, modifier = Modifier.size(18.dp))
+                                },
+                                text = "Tap on a clip to paste it in"
                             )
                         }
                     }
@@ -541,7 +538,7 @@ private fun ClipboardCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 54.dp)
+            .aspectRatio(1f)
             .clip(RoundedCornerShape(14.dp))
             .background(colorScheme.keyBackground)
             .border(BorderStroke(1.dp, Color(0x18FFFFFF)), RoundedCornerShape(14.dp))
@@ -565,7 +562,7 @@ private fun ClipboardCard(
                 color = colorScheme.keyForeground,
                 fontSize = 13.sp,
                 lineHeight = 17.sp,
-                maxLines = 5,
+                maxLines = 8,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -601,5 +598,77 @@ private fun ClipboardCard(
                 modifier = Modifier.size(15.dp)
             )
         }
+    }
+}
+
+/** Square (1:1) screenshot card in the Recent grid, Gboard style. */
+@Composable
+private fun ScreenshotCard(
+    shot: com.codepotro.borno.feature.ime.screenshot.RecentScreenshot,
+    onClick: () -> Unit
+) {
+    val colorScheme = KiebordTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(14.dp))
+            .background(colorScheme.keyBackground)
+            .border(BorderStroke(1.dp, Color(0x18FFFFFF)), RoundedCornerShape(14.dp))
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        val thumb = shot.thumbnail
+        if (thumb != null) {
+            androidx.compose.foundation.Image(
+                bitmap = thumb.asImageBitmap(),
+                contentDescription = "Screenshot, tap to paste",
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Outlined.ContentPaste,
+                contentDescription = "Screenshot, tap to paste",
+                tint = colorScheme.keyForeground.copy(alpha = 0.5f),
+                modifier = Modifier.size(28.dp)
+            )
+        }
+    }
+}
+
+/** Gboard-style tip card at the bottom of the clipboard. */
+@Composable
+private fun TipCard(
+    icon: @Composable (Color) -> Unit,
+    text: String
+) {
+    val colorScheme = KiebordTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(1.6f)
+            .clip(RoundedCornerShape(14.dp))
+            .background(colorScheme.keyBackground)
+            .border(BorderStroke(1.dp, Color(0x18FFFFFF)), RoundedCornerShape(14.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(colorScheme.accentColor.copy(alpha = 0.25f)),
+            contentAlignment = Alignment.Center
+        ) { icon(colorScheme.keyForeground) }
+        Text(
+            text = text,
+            color = colorScheme.keyForeground,
+            fontSize = 14.sp,
+            lineHeight = 18.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

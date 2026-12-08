@@ -1,0 +1,910 @@
+package com.codepotro.borno.feature.ime.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.codepotro.borno.theme.KiebordTheme
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.TranslatorOptions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.codepotro.borno.data.GeminiKeyStore
+import kotlinx.coroutines.launch
+
+/** Language pairs whose ML Kit pack is already downloaded this process. */
+private val readyPairs = mutableSetOf<String>()
+
+private data class LangOption(val code: String, val label: String)
+
+/** Source-only pseudo language: detect from the typed text. */
+private val AUTO_LANGUAGE = LangOption("auto", "Auto")
+
+private val LANGUAGES = listOf(
+    LangOption(TranslateLanguage.BENGALI, "Bangla"),
+    LangOption(TranslateLanguage.ENGLISH, "English"),
+    LangOption(TranslateLanguage.HINDI, "Hindi"),
+    LangOption(TranslateLanguage.ARABIC, "Arabic"),
+    LangOption(TranslateLanguage.URDU, "Urdu"),
+    LangOption(TranslateLanguage.SPANISH, "Spanish"),
+    LangOption(TranslateLanguage.FRENCH, "French"),
+    LangOption(TranslateLanguage.GERMAN, "German")
+)
+
+
+/**
+ * Auto-detect the source language from the typed text: script first
+ * (Bengali/Devanagari/Arabic blocks are unambiguous), then common-word
+ * scoring for Latin-script languages. Returns an ML Kit language code,
+ * or null when there is not enough text to tell.
+ */
+internal fun detectTranslateLanguage(text: String): String? {
+    val t = text.trim()
+    if (t.isEmpty()) return null
+    var bengali = 0; var devanagari = 0; var arabic = 0; var latin = 0
+    for (c in t) {
+        when (c) {
+            in '\u0980'..'\u09FF' -> bengali++
+            in '\u0900'..'\u097F' -> devanagari++
+            in '\u0600'..'\u06FF', in '\u0750'..'\u077F', in '\uFB50'..'\uFDFF' -> arabic++
+            in 'a'..'z', in 'A'..'Z', in '\u00C0'..'\u024F' -> latin++
+        }
+    }
+    val scriptMax = maxOf(bengali, devanagari, arabic)
+    if (scriptMax > 0 && scriptMax >= latin) {
+        return when (scriptMax) {
+            bengali -> TranslateLanguage.BENGALI
+            devanagari -> TranslateLanguage.HINDI
+            // Urdu-specific letters (ٹ ڈ ڑ ے ھ) vs plain Arabic.
+            else -> if (t.any { it in "\u0679\u0688\u0691\u06D2\u06BE" })
+                TranslateLanguage.URDU else TranslateLanguage.ARABIC
+        }
+    }
+    if (latin == 0) return null
+    // Latin script: score stopwords; English is the default.
+    val words = t.lowercase().split(Regex("[^a-z\u00e0-\u024f]+")).filter { it.isNotEmpty() }.toSet()
+    fun score(vararg ws: String) = ws.count { it in words }
+    val es = score("el", "la", "los", "las", "de", "que", "es", "en", "una", "por", "para", "con", "gracias", "hola")
+    val fr = score("le", "la", "les", "de", "est", "je", "tu", "une", "pour", "avec", "merci", "bonjour", "dans")
+    val de = score("der", "die", "das", "und", "ist", "ich", "ein", "eine", "für", "mit", "danke", "nicht", "auf")
+    val best = maxOf(es, fr, de)
+    if (best < 2) return TranslateLanguage.ENGLISH
+    return when (best) {
+        es -> TranslateLanguage.SPANISH
+        fr -> TranslateLanguage.FRENCH
+        else -> TranslateLanguage.GERMAN
+    }
+}
+
+/**
+ * Gboard-style translator header above the keyboard: language bar
+ * (source dropdown | swap | target dropdown), typed source text with live
+ * translated preview. Keyboard typing edits [input] (intercepted by
+ * KeyboardRootView); check / enter inserts, X closes. On-device ML Kit
+ * only — typing never leaves the phone; language pack downloads once.
+ */
+@Composable
+fun TranslateHeaderView(
+    sizePercent: Int = 85,
+    engine: String = "mlkit",
+    translationMode: String = "idiomatic",
+    geminiModel: String = "gemini-3.5-flash-lite",
+    isPasswordField: Boolean = false,
+    input: String,
+    onInputChange: (String) -> Unit,
+    confirmRequest: Int,
+    onClose: () -> Unit,
+    onInsertText: (String) -> Unit,
+    onComposingText: (String) -> Unit = {},
+    onCommitComposing: () -> Unit = {},
+    onCancelComposing: () -> Unit = {},
+    onSourceLanguageChange: (String) -> Unit = {},
+    cursorIndex: Int = input.length,
+    onCursorTap: (Int) -> Unit = {},
+    onReplaceDisplayRange: (Int, Int, String) -> Unit = { _, _, _ -> },
+    onPasteText: (String) -> Unit = {},
+    sessionKey: Int = 0,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = KiebordTheme.colorScheme
+    // Adaptive: follows current keyboard theme accent (Material You dynamic
+    // primary on adaptive themes, theme accent/enter color otherwise).
+    val accent = colorScheme.effectiveActiveOptionHighlight
+    val onAccent = if (colorScheme.accentForeground != Color.Unspecified) colorScheme.accentForeground else colorScheme.actionKeyForeground
+    val scale = sizePercent.coerceIn(60, 110) / 100f
+    var source by remember { mutableStateOf(AUTO_LANGUAGE) }
+    var target by remember { mutableStateOf(LANGUAGES[1]) }
+    // Once the user picks a target explicitly it must stick — Auto
+    // detection must never flip it back (e.g. choosing Bangla while the
+    // empty-input assumption is Bangla flipped the pill to English).
+    var targetExplicit by remember { mutableStateOf(false) }
+    var pickerForSource by remember { mutableStateOf<Boolean?>(null) }
+    var output by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    // Gemini working indicator: Idle (dim) / Working (pulsing sparkle +
+    // shimmer) / Done (green flash) / Error (amber). Overlay only.
+    var geminiState by remember { mutableStateOf(GeminiIndicatorState.Idle) }
+    var geminiWorkingSince by remember { mutableStateOf(0L) }
+    LaunchedEffect(geminiState, geminiWorkingSince) {
+        when (geminiState) {
+            GeminiIndicatorState.Working -> {}
+            GeminiIndicatorState.Done -> { delay(650); geminiState = GeminiIndicatorState.Idle }
+            GeminiIndicatorState.Error -> { delay(1400); geminiState = GeminiIndicatorState.Idle }
+            GeminiIndicatorState.Idle -> {}
+        }
+    }
+    var geminiAppliedFor by remember { mutableStateOf("") }
+    var packRetry by remember { mutableStateOf(0) }
+    // Auto source: detect from typed text; target stays user-selected,
+    // flipped to Bangla/English opposite when it equals the detected
+    // language (Auto must never fall into same-language correction).
+    val isAutoSource = source.code == AUTO_LANGUAGE.code
+    val detectedCode = if (isAutoSource) detectTranslateLanguage(input) else null
+    val effectiveSource = when {
+        !isAutoSource -> source
+        detectedCode != null -> LANGUAGES.firstOrNull { it.code == detectedCode } ?: LANGUAGES[1]
+        else -> LANGUAGES[0]
+    }
+    val effectiveTarget = if (isAutoSource && !targetExplicit && target.code == effectiveSource.code) {
+        if (effectiveSource.code == TranslateLanguage.BENGALI) LANGUAGES[1] else LANGUAGES[0]
+    } else target
+    // Pack state is keyed by the EFFECTIVE pair: with Auto source the raw
+    // source code is "auto", which never matches a downloaded pair and
+    // left the header stuck on "Downloading..." after a language change.
+    val effectivePair = "${effectiveSource.code}-${effectiveTarget.code}"
+    var packReady by remember(effectivePair) {
+        mutableStateOf(effectiveSource.code == effectiveTarget.code || effectivePair in readyPairs)
+    }
+    var packError by remember(effectivePair) { mutableStateOf("") }
+    // ML Kit gives no download progress callback, so progress is estimated
+    // from elapsed time (asymptotic, capped at 95% until success = 100%).
+    var packProgress by remember(effectivePair) { mutableStateOf(if (packReady) 1f else 0f) }
+    var packElapsedSec by remember(effectivePair) { mutableStateOf(0) }
+    val currentPair by rememberUpdatedState(effectivePair)
+    val currentInput by rememberUpdatedState(input)
+    // Keyboard layout must match the source language (Bangla source = Bangla typing).
+    // Auto: never force a layout switch — user types Bangla (Avro display
+    // is Bangla script) or English on whichever layout they are on.
+    LaunchedEffect(source) { if (!isAutoSource) onSourceLanguageChange(source.code) }
+    val currentOutput by rememberUpdatedState(output)
+    var selection by remember { mutableStateOf<IntRange?>(null) }
+    var showActions by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val useGemini = engine == "gemini" && !isPasswordField
+    LaunchedEffect(input) { selection = null }
+
+    val translator = remember(effectiveSource, effectiveTarget) {
+        // ML Kit throws if source == target; never let that crash the IME.
+        if (effectiveSource.code == effectiveTarget.code) null else try {
+            Translation.getClient(
+                TranslatorOptions.Builder()
+                    .setSourceLanguage(effectiveSource.code)
+                    .setTargetLanguage(effectiveTarget.code)
+                    .build()
+            )
+        } catch (_: Throwable) { null }
+    }
+    DisposableEffect(translator) { onDispose { try { translator?.close() } catch (_: Throwable) {} } }
+
+    // Preload the language pack as soon as the header opens / pair changes,
+    // so typing does not wait on a download. Pack downloads once, then the
+    // translator works fully offline.
+    LaunchedEffect(effectivePair, packRetry) {
+        val pair = effectivePair
+        // Language changed: always start from a clean state for this pair.
+        packError = ""; packElapsedSec = 0; busy = false
+        if (pair in readyPairs || effectiveSource.code == effectiveTarget.code) {
+            packReady = true; packProgress = 1f; return@LaunchedEffect
+        }
+        packReady = false; packProgress = 0f
+        val client = translator
+        if (client == null) { packReady = true; packProgress = 1f; return@LaunchedEffect }
+        val startedAt = System.currentTimeMillis()
+        var finished = false
+        val ticker = launch {
+            while (isActive && !finished) {
+                val elapsedMs = System.currentTimeMillis() - startedAt
+                packElapsedSec = (elapsedMs / 1000).toInt()
+                packProgress = (0.95f * (1f - kotlin.math.exp(-elapsedMs / 15000f))).coerceIn(0f, 0.95f)
+                if (elapsedMs > 60_000 && currentPair == pair) {
+                    // No callback for 60s: stop pretending, offer retry.
+                    finished = true
+                    packError = "Language pack download timed out — check internet and retry."
+                    break
+                }
+                delay(250)
+            }
+        }
+        client.downloadModelIfNeeded(DownloadConditions.Builder().build())
+            .addOnSuccessListener {
+                finished = true; ticker.cancel()
+                readyPairs.add(pair)
+                // Ignore stale callbacks from a previous language pair.
+                if (currentPair == pair) { packReady = true; packError = ""; packProgress = 1f }
+            }
+            .addOnFailureListener { e ->
+                finished = true; ticker.cancel()
+                if (currentPair == pair) {
+                    packError = "Language pack download failed — check internet and retry. (${e.message ?: "unknown"})"
+                }
+            }
+    }
+
+    fun mlKitTranslate(text: String, fallbackNote: String = "") {
+        val client = translator
+        if (client == null) {
+            output = text; status = fallbackNote; busy = false; return
+        }
+        try {
+        client.translate(text)
+            .addOnSuccessListener { result ->
+                if (currentInput.trim() == text && geminiAppliedFor != text) {
+                    output = result; status = fallbackNote; busy = false
+                }
+            }
+            .addOnFailureListener { e ->
+                if (currentInput.trim() == text) {
+                    status = "Translation failed: ${e.message ?: "unknown error"}"
+                    busy = false
+                }
+            }
+        } catch (_: Throwable) {
+            if (currentInput.trim() == text) {
+                status = "Translation failed — on-device engine error"; busy = false
+            }
+        }
+    }
+
+    // Pair changed: previous Gemini result must not block ML Kit for the
+    // new pair (e.g. Bangla->Bangla corrected, then target -> English).
+    LaunchedEffect(effectiveSource, effectiveTarget) { geminiAppliedFor = "" }
+
+    LaunchedEffect(input, effectiveSource, effectiveTarget, packReady, engine, translationMode, isPasswordField) {
+        val text = input.trim()
+        if (text.isEmpty()) {
+            output = ""; status = ""; busy = false; geminiAppliedFor = ""
+            geminiState = GeminiIndicatorState.Idle
+            return@LaunchedEffect
+        }
+        // Same language both sides (Bangla->Bangla, English->English) =
+        // spelling/grammar correction mode, no translation. ML Kit cannot
+        // do same-language (client is null), so instant output is the
+        // typed text itself and Gemini corrects it.
+        val correctionMode = !isAutoSource && source.code == target.code
+        // Hybrid: ML Kit instant composing first (realtime feel), then
+        // Gemini translation replaces it when it arrives — only if the
+        // source text is unchanged. Typing again cancels this effect
+        // (stale Gemini request abandoned, result discarded).
+        if (correctionMode) {
+            if (geminiAppliedFor != text) { output = text; status = "" }
+        } else if (packReady) mlKitTranslate(text)
+        if (!useGemini) {
+            geminiState = GeminiIndicatorState.Idle
+            if (correctionMode) status = "Spelling correction needs the Gemini engine"
+            if (!packReady) busy = false
+            return@LaunchedEffect
+        }
+        // Indicator starts at debounce, not only when the request fires,
+        // so the user sees Gemini is on it right after typing stops.
+        geminiWorkingSince = System.currentTimeMillis()
+        geminiState = GeminiIndicatorState.Working
+        // Gemini translation (opt-in, user's own key): ONLY this translator
+        // source text is sent, only in translator mode, never password
+        // fields or general keyboard typing. No key / error -> ML Kit stays.
+        val geminiKey = try {
+            withContext(Dispatchers.IO) { GeminiKeyStore.load(context) }
+        } catch (_: Throwable) { null }
+        if (geminiKey == null) {
+            if (!packReady || correctionMode) { status = "No Gemini API key saved"; busy = false }
+            geminiState = GeminiIndicatorState.Error
+            return@LaunchedEffect
+        }
+        delay(400)
+        if (currentInput.trim() != text) return@LaunchedEffect
+        busy = true
+        val (result, _) = try {
+            geminiTranslate(geminiKey, geminiModel, text, effectiveSource.label, effectiveTarget.label, translationMode)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            null to e.javaClass.simpleName
+        }
+        if (currentInput.trim() != text) return@LaunchedEffect
+        busy = false
+        geminiState = if (result != null) GeminiIndicatorState.Done else GeminiIndicatorState.Error
+        if (result != null) {
+            geminiAppliedFor = text
+            output = result; status = ""
+        } else if (correctionMode) {
+            status = "Gemini is busy — text left unchanged"
+        } else if (!packReady) {
+            status = "Gemini is busy — on-device translation will work once the pack downloads"
+        }
+        // Gemini error with pack ready: ML Kit instant result stays, no noise.
+    }
+
+    // Live translated composing text in the editor/send box (Gboard-style).
+    // sessionKey: kept translator reopening in a new editor must re-send
+    // the composing text even if output did not change.
+    // Composing must REPLACE, never append: send each distinct output
+    // once, and nothing after confirm/close (a late setComposingText("")
+    // after finishComposingText would start a new composing region and
+    // the next output would append beside the committed text).
+    var composingClosed by remember { mutableStateOf(false) }
+    var lastComposingSent by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(output, sessionKey) {
+        if (composingClosed) return@LaunchedEffect
+        if (output == lastComposingSent) return@LaunchedEffect
+        lastComposingSent = output
+        onComposingText(output)
+    }
+
+    fun confirm() {
+        // Enter commits the translated text and clears the source, but the
+        // translator STAYS OPEN for the next line. Only X closes it.
+        val text = currentOutput.trim()
+        if (text.isNotEmpty()) {
+            composingClosed = true
+            onCommitComposing()
+            onInputChange("")
+            output = ""
+            lastComposingSent = ""
+            composingClosed = false
+        }
+    }
+
+    LaunchedEffect(confirmRequest) {
+        if (confirmRequest > 0) confirm()
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(colorScheme.containerBackground)
+            .padding(horizontal = (12 * scale).dp, vertical = (6 * scale).dp)
+    ) {
+        // First-design alignment: full-width language pills left/right,
+        // swap circle center, X close circle right.
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy((10 * scale).dp)) {
+            LangDropdown(if (isAutoSource && detectedCode != null) "Auto \u00b7 ${effectiveSource.label}" else source.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f), scale) {
+                pickerForSource = if (pickerForSource == true) null else true
+            }
+            Box(
+                modifier = Modifier.size((48 * scale).dp).clip(CircleShape)
+                    .background(accent)
+                    .clickable {
+                        // Swap with Auto: source becomes old target, target
+                        // becomes the detected language.
+                        val oldSource = effectiveSource
+                        source = target; target = oldSource; targetExplicit = true
+                        if (output.isNotBlank()) onInputChange(output)
+                        output = ""
+                    },
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Outlined.SwapHoriz, "Swap languages", tint = onAccent, modifier = Modifier.size((24 * scale).dp)) }
+            LangDropdown(effectiveTarget.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f), scale) {
+                pickerForSource = if (pickerForSource == false) null else false
+            }
+            Box(
+                modifier = Modifier.size((48 * scale).dp).clip(CircleShape)
+                    .background(colorScheme.keyBackground)
+                    .clickable { composingClosed = true; onCancelComposing(); onInputChange(""); onClose() },
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Filled.Close, "Close translator", tint = colorScheme.keyForeground, modifier = Modifier.size((24 * scale).dp)) }
+        }
+
+        pickerForSource?.let { forSource ->
+            // Auto is source-only.
+            val options = if (forSource) listOf(AUTO_LANGUAGE) + LANGUAGES else LANGUAGES
+            options.chunked(4).forEach { row ->
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    row.forEach { lang ->
+                        LangPill(lang.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f)) {
+                            if (forSource) source = lang else { target = lang; targetExplicit = true }
+                            pickerForSource = null
+                        }
+                    }
+                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+
+        Spacer(Modifier.height((8 * scale).dp))
+        // Long text: bar grows to max 3 lines, then scrolls internally.
+        // Keyboard keys keep their size; cursor stays visible via scroll.
+        var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+        val lineCount = (textLayout?.lineCount ?: 1).coerceIn(1, 3)
+        val barHeight = (52 + (lineCount - 1) * 22) * scale
+        val scrollState = rememberScrollState()
+        val density = LocalDensity.current
+        LaunchedEffect(cursorIndex, input, textLayout) {
+            val layout = textLayout ?: return@LaunchedEffect
+            if (input.isEmpty()) return@LaunchedEffect
+            val line = try { layout.getLineForOffset(cursorIndex.coerceIn(0, input.length)) } catch (_: Throwable) { return@LaunchedEffect }
+            val top = layout.getLineTop(line).toInt()
+            val bottom = layout.getLineBottom(line).toInt()
+            val viewport = with(density) { barHeight.dp.roundToPx() }
+            when {
+                top < scrollState.value -> scrollState.animateScrollTo(top)
+                bottom > scrollState.value + viewport -> scrollState.animateScrollTo(bottom - viewport)
+            }
+        }
+        Box(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(barHeight.dp).clip(RoundedCornerShape(26.dp))
+                .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.35f), RoundedCornerShape(26.dp))
+                .padding(start = (16 * scale).dp, top = (8 * scale).dp, end = ((if (useGemini) 40 else 16) * scale).dp, bottom = (8 * scale).dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val cursorAlpha by rememberInfiniteTransition(label = "cursor").animateFloat(
+                initialValue = 1f, targetValue = 0f,
+                animationSpec = infiniteRepeatable(tween(530), RepeatMode.Reverse), label = "cursorAlpha"
+            )
+            @Composable
+            fun Cursor() {
+                Box(
+                    Modifier.width(2.dp).height((19 * scale).dp)
+                        .background(accent.copy(alpha = cursorAlpha))
+                )
+            }
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth()
+                    .verticalScroll(scrollState)
+                    .pointerInput(input) {
+                        detectTapGestures(
+                            onTap = { offset ->
+                                selection = null; showActions = false
+                                val layout = textLayout
+                                if (layout != null && input.isNotEmpty()) {
+                                    onCursorTap(try { layout.getOffsetForPosition(androidx.compose.ui.geometry.Offset(offset.x, offset.y + scrollState.value)).coerceIn(0, input.length) } catch (_: Throwable) { input.length })
+                                } else onCursorTap(0)
+                            },
+                            onLongPress = { offset ->
+                                showActions = true
+                                val layout = textLayout
+                                if (layout != null && input.isNotEmpty()) {
+                                    val idx = try { layout.getOffsetForPosition(androidx.compose.ui.geometry.Offset(offset.x, offset.y + scrollState.value)).coerceIn(0, input.length) } catch (_: Throwable) { input.length }
+                                    var a = idx; var b = idx
+                                    while (a > 0 && !input[a - 1].isWhitespace()) a--
+                                    while (b < input.length && !input[b].isWhitespace()) b++
+                                    if (b > a) { selection = a until b; onCursorTap(b) }
+                                }
+                            }
+                        )
+                    },
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (input.isEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Cursor()
+                        Spacer(Modifier.width(2.dp))
+                        Text(
+                            "Type here to translate",
+                            color = colorScheme.keyForeground.copy(alpha = 0.45f),
+                            fontSize = (15 * scale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    val sel = selection
+                    val annotated = buildAnnotatedString {
+                        append(input)
+                        if (sel != null && sel.first >= 0 && sel.last < input.length) {
+                            addStyle(
+                                SpanStyle(background = accent.copy(alpha = 0.35f)),
+                                sel.first, sel.last + 1
+                            )
+                        }
+                    }
+                    Text(
+                        annotated,
+                        color = colorScheme.keyForeground,
+                        fontSize = (15 * scale).sp,
+                        onTextLayout = { textLayout = it }
+                    )
+                    val layout = textLayout
+                    if (layout != null) {
+                        val cur = cursorIndex.coerceIn(0, input.length)
+                        val cursorX = try { layout.getHorizontalPosition(cur, usePrimaryDirection = true) } catch (_: Throwable) { 0f }
+                        val cursorY = try { layout.getLineTop(layout.getLineForOffset(cur)) } catch (_: Throwable) { 0f }
+                        Box(
+                            Modifier
+                                .offset { IntOffset(cursorX.toInt(), cursorY.toInt()) }
+                                .width(2.dp).height((19 * scale).dp)
+                                .background(accent.copy(alpha = cursorAlpha))
+                        )
+                    }
+                }
+            }
+        }
+        if (useGemini) {
+            GeminiIndicator(
+                state = geminiState,
+                fg = colorScheme.keyForeground,
+                modifier = Modifier.align(Alignment.CenterEnd)
+                    .padding(end = (11 * scale).dp)
+            )
+            if (geminiState == GeminiIndicatorState.Working) {
+                GeminiShimmerLine(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .padding(horizontal = 26.dp))
+            }
+        }
+        }
+        if (showActions) {
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                val sel = selection
+                LangPill("Copy", colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f)) {
+                    val text = if (sel != null && sel.first >= 0 && sel.last < input.length) input.substring(sel.first, sel.last + 1) else input
+                    if (text.isNotEmpty()) clipboard.setText(AnnotatedString(text))
+                    showActions = false
+                }
+                LangPill("Copy translation", colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1.4f)) {
+                    if (output.isNotEmpty()) clipboard.setText(AnnotatedString(output))
+                    showActions = false
+                }
+                LangPill("Paste", colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f)) {
+                    val text = clipboard.getText()?.text.orEmpty()
+                    if (text.isNotEmpty()) {
+                        if (sel != null && sel.first >= 0 && sel.last < input.length) {
+                            onReplaceDisplayRange(sel.first, sel.last + 1, text)
+                        } else onPasteText(text)
+                    }
+                    selection = null; showActions = false
+                }
+                LangPill("Select all", colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f)) {
+                    if (input.isNotEmpty()) selection = 0 until input.length
+                }
+                if (sel != null) {
+                    LangPill("Delete", colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f)) {
+                        onReplaceDisplayRange(sel.first, sel.last + 1, "")
+                        selection = null; showActions = false
+                    }
+                }
+            }
+        }
+        // Pack/status messages live below the fixed-height bar so typing
+        // never changes the bar height.
+        if (packError.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Text(packError, color = Color(0xFFFF8A80), fontSize = 12.sp)
+            Spacer(Modifier.height(4.dp))
+            Box(
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(accent)
+                    .clickable { packRetry++ }
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) { Text("Retry download", color = onAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+        } else if (!packReady) {
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Downloading ${effectiveTarget.label} language pack\u2026 (one time, then offline)",
+                    color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Box(
+                Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50))
+                    .background(colorScheme.keyForeground.copy(alpha = 0.15f))
+            ) {
+                Box(
+                    Modifier.fillMaxWidth(packProgress.coerceIn(0f, 1f)).height(4.dp)
+                        .clip(RoundedCornerShape(50)).background(accent)
+                )
+            }
+        } else if (status.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Text(status, color = colorScheme.keyForeground.copy(alpha = 0.7f), fontSize = 12.sp)
+        }
+    }
+}
+
+
+private enum class GeminiIndicatorState { Idle, Working, Done, Error }
+
+/** 4-point Gemini sparkle path inside a [size] square. */
+private fun sparklePath(size: Float): Path {
+    val c = size / 2f
+    val inner = size * 0.16f
+    return Path().apply {
+        moveTo(c, 0f)
+        quadraticBezierTo(c + inner, c - inner, size, c)
+        quadraticBezierTo(c + inner, c + inner, c, size)
+        quadraticBezierTo(c - inner, c + inner, 0f, c)
+        quadraticBezierTo(c - inner, c - inner, c, 0f)
+        close()
+    }
+}
+
+/**
+ * Small Gemini sparkle overlay (top-right of the translator bar).
+ * Idle: dim grey, static, no animation (battery). Working: gradient
+ * sparkle pulsing + slowly rotating. Done: green check flash.
+ * Error: amber sparkle with "!". Pure overlay — never shifts layout.
+ */
+@Composable
+private fun GeminiIndicator(
+    state: GeminiIndicatorState,
+    fg: Color,
+    modifier: Modifier = Modifier
+) {
+        Box(modifier, contentAlignment = Alignment.Center) {
+            when (state) {
+                GeminiIndicatorState.Working -> {
+                    val transition = rememberInfiniteTransition(label = "geminiPulse")
+                    val pulse by transition.animateFloat(
+                        initialValue = 0.85f, targetValue = 1.15f,
+                        animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
+                        label = "geminiScale"
+                    )
+                    val spin by transition.animateFloat(
+                        initialValue = 0f, targetValue = 90f,
+                        animationSpec = infiniteRepeatable(tween(2400), RepeatMode.Restart),
+                        label = "geminiSpin"
+                    )
+                    Canvas(
+                        Modifier.size(18.dp).graphicsLayer {
+                            scaleX = pulse; scaleY = pulse; rotationZ = spin
+                            alpha = 0.65f + (pulse - 0.85f) / 0.30f * 0.35f
+                        }
+                    ) {
+                        drawPath(
+                            sparklePath(size.minDimension),
+                            brush = Brush.linearGradient(
+                                listOf(Color(0xFF4285F4), Color(0xFF9B72CB), Color(0xFFD96570))
+                            )
+                        )
+                    }
+                }
+                GeminiIndicatorState.Done, GeminiIndicatorState.Error -> {
+                    val pop = remember(state) { Animatable(0.6f) }
+                    LaunchedEffect(state) { pop.animateTo(1.15f, tween(180)); pop.animateTo(1f, tween(160)) }
+                    val color = if (state == GeminiIndicatorState.Done) Color(0xFF34A853) else Color(0xFFF9AB00)
+                    Canvas(Modifier.size(18.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }) {
+                        if (state == GeminiIndicatorState.Done) {
+                            val w = size.width; val h = size.height
+                            val check = Path().apply {
+                                moveTo(w * 0.18f, h * 0.55f)
+                                lineTo(w * 0.42f, h * 0.78f)
+                                lineTo(w * 0.84f, h * 0.24f)
+                            }
+                            drawPath(check, color, style = Stroke(width = w * 0.16f, cap = StrokeCap.Round))
+                        } else {
+                            drawPath(sparklePath(size.minDimension), color)
+                        }
+                    }
+                    if (state == GeminiIndicatorState.Error) {
+                        Text("!", color = Color(0xFFF9AB00), fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.offset(x = 7.dp, y = (-5).dp))
+                    }
+                }
+                GeminiIndicatorState.Idle -> {
+                    Canvas(Modifier.size(16.dp).graphicsLayer { alpha = 0.35f }) {
+                        drawPath(sparklePath(size.minDimension), fg)
+                    }
+                }
+            }
+        }
+}
+
+/** Thin shimmer sweeping along the translator bar's bottom edge. */
+@Composable
+private fun GeminiShimmerLine(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "geminiShimmer")
+    val sweep by transition.animateFloat(
+        initialValue = -0.35f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1200), RepeatMode.Restart),
+        label = "geminiSweep"
+    )
+    Box(modifier.height(2.dp).clip(RoundedCornerShape(50))
+        .background(Color(0xFF9B72CB).copy(alpha = 0.18f))) {
+        Box(
+            Modifier.fillMaxWidth(0.35f).height(2.dp)
+                .offset { IntOffset((sweep * 900).toInt(), 0) }
+                .clip(RoundedCornerShape(50))
+                .background(Brush.horizontalGradient(
+                    listOf(Color.Transparent, Color(0xFF4285F4), Color(0xFFD96570), Color.Transparent)
+                ))
+        )
+    }
+}
+
+@Composable
+private fun LangDropdown(label: String, bg: Color, fg: Color, modifier: Modifier = Modifier, scale: Float = 1f, onClick: () -> Unit) {
+    Row(
+        modifier = modifier.clip(RoundedCornerShape(50)).background(bg)
+            .clickable { onClick() }.padding(horizontal = (16 * scale).dp, vertical = (13 * scale).dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = fg, fontSize = (15 * scale).sp, fontWeight = FontWeight.Medium)
+        Icon(Icons.Filled.ArrowDropDown, null, tint = fg, modifier = Modifier.size((20 * scale).dp))
+    }
+}
+
+@Composable
+private fun LangPill(label: String, bg: Color, fg: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier.clip(RoundedCornerShape(50)).background(bg)
+            .clickable { onClick() }.padding(vertical = 9.dp),
+        contentAlignment = Alignment.Center
+    ) { Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
+}
+
+/**
+ * Gemini Flash translation with the user's own API key. Key goes in the
+ * x-goog-api-key header (never URL, never logged). Returns null on any
+ * error so the caller falls back to on-device ML Kit.
+ */
+private suspend fun geminiTranslate(
+    apiKey: String,
+    model: String,
+    text: String,
+    sourceLabel: String,
+    targetLabel: String,
+    translationMode: String = "idiomatic"
+): Pair<String?, String> = withContext(Dispatchers.IO) {
+    val safeKey = apiKey.filter { !it.isWhitespace() }
+    if (safeKey.isEmpty()) return@withContext (null to "empty key")
+    val configured = model.trim().removePrefix("models/")
+        .takeIf { it.matches(Regex("[A-Za-z0-9._-]+")) }
+    // Current stable Flash IDs (Google AI docs, Dec 2026). Never 2.5.
+    // Configured model first; on HTTP 503/404 try the next, once each.
+    val fallbacks = listOf(
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-3.6-flash"
+    )
+    val candidates = buildList {
+        if (configured != null && configured != "gemini-flash-latest" &&
+            !configured.startsWith("gemini-2.5")) add(configured)
+        addAll(fallbacks)
+    }.distinct()
+    val prompt = if (sourceLabel == targetLabel) {
+        // Same language both sides: spelling/grammar correction only.
+        "Correct the spelling and grammar of the following $sourceLabel text. " +
+            "Keep the same language, meaning, tone and intent — do not translate, " +
+            "do not rewrite or add anything. If it is already correct, return it unchanged. " +
+            "Reply with ONLY the corrected text, no explanation, no quotes:\n\n" + text
+    } else if (translationMode == "literal") {
+        // Literal: close word-for-word, keep structure and order.
+        "Translate the following $sourceLabel text into $targetLabel as " +
+            "literally as possible, word for word. Keep the original word " +
+            "order, structure and punctuation wherever the target language " +
+            "allows. Do not rephrase idiomatically, do not add assumptions, " +
+            "details or implications that are not in the text, and do not " +
+            "drop anything. If a phrase is ambiguous and there is no " +
+            "context, choose the most literal, ordinary reading. " +
+            "Reply with ONLY the translation, no explanation, no quotes:\n\n" + text
+    } else {
+        // Idiomatic (default): natural sense-for-sense, but never invent
+        // a meaning the text does not support.
+        "Translate the following $sourceLabel text into natural, idiomatic " +
+            "$targetLabel — sense for sense, the way a native speaker would " +
+            "actually say it, including natural idioms where they fit. " +
+            "Preserve the tone, emotion and intent. But do not add " +
+            "assumptions, details or implications that are not in the text: " +
+            "if a phrase is ambiguous and there is no context, choose the " +
+            "most ordinary reading — for example, Bangla for 'how do you " +
+            "come?' must stay 'How do you come?', never an invented meaning " +
+            "like 'show your face'. " +
+            "Reply with ONLY the translation, no explanation, no quotes:\n\n" + text
+    }
+    val body = org.json.JSONObject()
+        .put("contents", org.json.JSONArray().put(
+            org.json.JSONObject().put("parts",
+                org.json.JSONArray().put(org.json.JSONObject().put("text", prompt)))))
+        .put("generationConfig", org.json.JSONObject().put("temperature", 0.2))
+        .toString()
+    var lastError = "unknown"
+    for (candidate in candidates) {
+        if (!kotlinx.coroutines.currentCoroutineContext().isActive) throw kotlinx.coroutines.CancellationException()
+        try {
+            val url = java.net.URL(
+                "https://generativelanguage.googleapis.com/v1beta/models/" +
+                    java.net.URLEncoder.encode(candidate, "UTF-8") + ":generateContent")
+            val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "POST"; connectTimeout = 15000; readTimeout = 30000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("x-goog-api-key", safeKey)
+            }
+            try {
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    lastError = "HTTP $code"
+                    if (code == 503 || code == 404) continue
+                    return@withContext (null to lastError)
+                }
+                val resp = conn.inputStream.bufferedReader(Charsets.UTF_8)
+                    .use { it.readText().take(200_000) }
+                val parts = org.json.JSONObject(resp).optJSONArray("candidates")
+                    ?.takeIf { it.length() > 0 }?.getJSONObject(0)
+                    ?.optJSONObject("content")?.optJSONArray("parts")
+                if (parts == null) { lastError = "empty"; continue }
+                val sb = StringBuilder()
+                for (i in 0 until parts.length()) sb.append(parts.getJSONObject(i).optString("text"))
+                val out = sb.toString().trim().takeIf { it.isNotEmpty() }
+                if (out != null) return@withContext (out to "")
+                lastError = "empty"
+            } finally {
+                try { conn.disconnect() } catch (_: Throwable) {}
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            lastError = e.javaClass.simpleName
+        }
+    }
+    null to lastError
+}

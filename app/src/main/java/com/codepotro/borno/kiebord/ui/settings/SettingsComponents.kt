@@ -1,7 +1,10 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package com.codepotro.borno.kiebord.ui.settings
 
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.runtime.getValue
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -33,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -45,6 +50,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
@@ -54,6 +60,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codepotro.borno.kiebord.R
 import com.codepotro.borno.kiebord.ui.onboarding.MorphGreetingText
+
+
+/** Normal round slider thumb (Material3 default is a thin vertical bar). */
+@Composable
+fun NormalSliderThumb() {
+    Box(
+        modifier = Modifier
+            .size(22.dp)
+            .shadow(3.dp, CircleShape)
+            .clip(CircleShape)
+            .background(Color.White)
+    )
+}
 
 @Immutable
 data class SettingsColors(
@@ -111,14 +130,14 @@ val DarkSettingsColors = SettingsColors(
     warningSecondaryBtnBg = Color(0x26FFFFFF),
     warningSecondaryBtnText = Color(0xFFFFFFFF),
     warningSecondaryBtnBorder = Color(0x33FFFFFF),
-    activeCardBg = Color(0xFF10281B),
-    activeCardBorder = Color(0x4034D399),
-    activeCardText = Color(0xFFE6F9F0),
-    activeCardSubtext = Color(0xFF86EFAC),
-    activeCardIcon = Color(0xFF34D399),
-    activeBtnBg = Color(0x2634D399),
-    activeBtnText = Color(0xFF86EFAC),
-    activeBtnBorder = Color(0x4D34D399),
+    activeCardBg = Color(0xFF0E1E3A),
+    activeCardBorder = Color(0x404999FD),
+    activeCardText = Color(0xFFEAF2FF),
+    activeCardSubtext = Color(0xFF9FC2F5),
+    activeCardIcon = Color(0xFF4999FD),
+    activeBtnBg = Color(0x264999FD),
+    activeBtnText = Color(0xFFB9D6FF),
+    activeBtnBorder = Color(0x4D4999FD),
     isDark = true
 )
 
@@ -144,14 +163,14 @@ val LightSettingsColors = SettingsColors(
     warningSecondaryBtnBg = Color(0xFFFFFFFF),
     warningSecondaryBtnText = Color(0xFF5A2500),
     warningSecondaryBtnBorder = Color(0xFFFFCC99),
-    activeCardBg = Color(0xFFE8F7EE),
-    activeCardBorder = Color(0xFFA3E7BA),
-    activeCardText = Color(0xFF094E24),
-    activeCardSubtext = Color(0xFF166B38),
-    activeCardIcon = Color(0xFF0D6E34),
+    activeCardBg = Color(0xFFE3EDFB),
+    activeCardBorder = Color(0xFFB9D2F5),
+    activeCardText = Color(0xFF0E2A52),
+    activeCardSubtext = Color(0xFF2C5A9E),
+    activeCardIcon = Color(0xFF1B5FC4),
     activeBtnBg = Color(0xFFFFFFFF),
-    activeBtnText = Color(0xFF094E24),
-    activeBtnBorder = Color(0xFFA3E7BA),
+    activeBtnText = Color(0xFF0E2A52),
+    activeBtnBorder = Color(0xFFB9D2F5),
     isDark = false
 )
 
@@ -179,6 +198,8 @@ fun SettingsUnifiedTopBar(
         is SettingsScreen.BackupRestore -> "Backup & Restore"
         is SettingsScreen.About -> "About Kiebord"
         is SettingsScreen.Onboarding -> "Setup Wizard"
+        is SettingsScreen.KeyboardHeight -> "Keyboard Height"
+        is SettingsScreen.FontEmojiManager -> "Font & Emoji Manager"
     }
 
     val subtitle: String? = when (screen) {
@@ -197,6 +218,8 @@ fun SettingsUnifiedTopBar(
         is SettingsScreen.BackupRestore -> "Import, export & data migration"
         is SettingsScreen.About -> null
         is SettingsScreen.Onboarding -> "Welcome to Kiebord"
+        is SettingsScreen.KeyboardHeight -> "Size, padding, gaps & row height"
+        is SettingsScreen.FontEmojiManager -> "Keyboard and emoji fonts"
     }
 
     val isMain = screen == SettingsScreen.Main
@@ -901,6 +924,7 @@ fun SettingsSliderItem(
                     onValueChange = onValueChange,
                     valueRange = valueRange,
                     steps = steps,
+                    thumb = { NormalSliderThumb() },
                     colors = SliderDefaults.colors(
                         thumbColor = colors.accent,
                         activeTrackColor = colors.accent,
@@ -970,6 +994,7 @@ fun SettingsSliderItem(
                     onValueChange = onValueChange,
                     valueRange = valueRange,
                     steps = steps,
+                    thumb = { NormalSliderThumb() },
                     colors = SliderDefaults.colors(
                         thumbColor = colors.accent,
                         activeTrackColor = colors.accent,

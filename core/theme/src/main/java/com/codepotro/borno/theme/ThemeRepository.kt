@@ -22,7 +22,8 @@ enum class ThemeCategory(val title: String) {
     BORNO_AMOLED("Dark & AMOLED"),
     BORNO_AESTHETIC("Aesthetic"),
     BORNO_COLORS("Colors"),
-    CUSTOM("Custom Themes")
+    CUSTOM("Custom Themes"),
+    EXCLUSIVE("Exclusive")
 }
 
 data class ThemeOptionItem(
@@ -65,7 +66,25 @@ class ThemeRepository private constructor(private val context: Context) {
             description = "Velvet graphite dark keycaps with vibrant indigo-blue accents",
             scheme = KeyboardColorScheme.DefaultDark,
             category = ThemeCategory.ORIGINALS
-        )
+        ),
+        "liquid_auto" to ThemeOptionItem("liquid_auto", "Liquid Auto", "Glass keys that follow system light/dark", KeyboardColorScheme.LiquidLight, category = ThemeCategory.EXCLUSIVE),
+        "liquid_light" to ThemeOptionItem("liquid_light", "Liquid Light", "Clear glass keys, rounded, tint adjustable", KeyboardColorScheme.LiquidLight, category = ThemeCategory.EXCLUSIVE),
+        "liquid_dark" to ThemeOptionItem("liquid_dark", "Liquid Dark", "Dark glass keys, rounded, tint adjustable", KeyboardColorScheme.LiquidDark, category = ThemeCategory.EXCLUSIVE),
+        "clean_light" to ThemeOptionItem("clean_light", "Clean Light", "Soft white keys, blue accent", KeyboardColorScheme.CleanLight, category = ThemeCategory.BORNO_COLORS),
+        "soft_pastel" to ThemeOptionItem("soft_pastel", "Soft Pastel", "Pink-lavender pastel, rounded keys", KeyboardColorScheme.SoftPastel, category = ThemeCategory.BORNO_COLORS),
+        "amoled_black" to ThemeOptionItem("amoled_black", "AMOLED Black", "True black, battery friendly", KeyboardColorScheme.AmoledBlack, category = ThemeCategory.BORNO_COLORS),
+        "midnight_gradient" to ThemeOptionItem("midnight_gradient", "Midnight Violet", "Deep violet night with gradient accent", KeyboardColorScheme.MidnightGradient, category = ThemeCategory.BORNO_COLORS),
+        "rounded_mint" to ThemeOptionItem("rounded_mint", "Rounded Mint", "Fresh mint, extra rounded keys", KeyboardColorScheme.RoundedMint, category = ThemeCategory.BORNO_COLORS),
+        "rgb_wave" to ThemeOptionItem("rgb_wave", "RGB Wave", "Neon pink/cyan on deep indigo", KeyboardColorScheme.RgbWave, category = ThemeCategory.EXCLUSIVE),
+        "rgb_amoled" to ThemeOptionItem("rgb_amoled", "RGB AMOLED", "Neon accents on true black", KeyboardColorScheme.RgbAmoled, category = ThemeCategory.EXCLUSIVE),
+        "tap_wave_light" to ThemeOptionItem("tap_wave_light", "Tap Wave Light", "Light keys, blue press wave", KeyboardColorScheme.TapWaveLight, category = ThemeCategory.EXCLUSIVE),
+        "tap_wave_dark" to ThemeOptionItem("tap_wave_dark", "Tap Wave Dark", "Dark keys, blue press wave", KeyboardColorScheme.TapWaveDark, category = ThemeCategory.EXCLUSIVE),
+        "kiebord_trail" to ThemeOptionItem("kiebord_trail", "Kiebord Trail", "Violet trail accent", KeyboardColorScheme.KiebordTrail, category = ThemeCategory.EXCLUSIVE),
+        "kiebord_aurora" to ThemeOptionItem("kiebord_aurora", "Kiebord Aurora", "Aurora green on deep teal", KeyboardColorScheme.KiebordAurora, category = ThemeCategory.EXCLUSIVE),
+        "kiebord_trace" to ThemeOptionItem("kiebord_trace", "Kiebord Trace", "Amber trace on graphite", KeyboardColorScheme.KiebordTrace, category = ThemeCategory.EXCLUSIVE),
+        "kiebord_flame" to ThemeOptionItem("kiebord_flame", "Kiebord Flame", "Flame orange on warm dark", KeyboardColorScheme.KiebordFlame, category = ThemeCategory.EXCLUSIVE),
+        "reactive_stroke_dark" to ThemeOptionItem("reactive_stroke_dark", "Reactive Stroke Dark", "Glowing cyan key stroke", KeyboardColorScheme.ReactiveStrokeDark, category = ThemeCategory.EXCLUSIVE),
+        "reactive_stroke_light" to ThemeOptionItem("reactive_stroke_light", "Reactive Stroke Light", "Blue key stroke on white", KeyboardColorScheme.ReactiveStrokeLight, category = ThemeCategory.EXCLUSIVE)
     )
 
     private val bundledThemes = ConcurrentHashMap<String, CustomThemeDef>()
@@ -137,7 +156,12 @@ class ThemeRepository private constructor(private val context: Context) {
 
     fun isAdaptiveSupported(): Boolean = DynamicKeyboardTheme.isSupported()
 
-    fun getColorScheme(id: String, context: Context? = null, isDark: Boolean? = null): KeyboardColorScheme {
+    fun getColorScheme(id: String, context: Context? = null, isDark: Boolean? = null, tintAmount: Float = 0.5f, keyRoundnessDp: Float? = null): KeyboardColorScheme {
+        val scheme = resolveColorScheme(id, context, isDark, tintAmount)
+        return if (keyRoundnessDp != null) scheme.withKeyRoundness(keyRoundnessDp) else scheme
+    }
+
+    private fun resolveColorScheme(id: String, context: Context? = null, isDark: Boolean? = null, tintAmount: Float = 0.5f): KeyboardColorScheme {
         val cid = canonicalId(id)
         if (cid == DynamicKeyboardTheme.THEME_ADAPTIVE_ID) {
             val targetContext = context ?: this.context
@@ -149,7 +173,11 @@ class ThemeRepository private constructor(private val context: Context) {
             val dark = isDark ?: DynamicKeyboardTheme.isSystemDarkTheme(targetContext)
             return DynamicKeyboardTheme.createColorScheme(targetContext, dark, isStroked = true)
         }
-        originalThemes[cid]?.let { return it.scheme }
+        if (cid == "liquid_auto") {
+            val dark = isDark ?: DynamicKeyboardTheme.isSystemDarkTheme(context ?: this.context)
+            return (if (dark) KeyboardColorScheme.LiquidDark else KeyboardColorScheme.LiquidLight).withLiquidTint(tintAmount)
+        }
+        originalThemes[cid]?.let { return it.scheme.withLiquidTint(tintAmount) }
         schemeCache[cid]?.let { return it }
         val resolved = richThemes[cid]?.toKeyboardColorScheme()
             ?: bundledThemes[cid]?.toKeyboardColorScheme()
