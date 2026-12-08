@@ -547,21 +547,21 @@ fun PreferencesScreen(
             )
             SettingsRadioOption(
                 title = "Auto (recommended)",
-                subtitle = "Groq first, Gemini fallback on quota limit. Needs at least one API key below",
+                subtitle = "Groq first, Gemini backup. Needs at least one API key below",
                 selected = preferences.translatorEngine == "auto",
                 position = GroupPosition.MIDDLE,
                 onSelect = { onUpdateTranslatorEngine("auto") }
             )
             SettingsRadioOption(
                 title = "Gemini only",
-                subtitle = "Natural translation with your own API key. Only translator text is sent to Gemini — never regular typing or passwords",
+                subtitle = "Best Bangla quality. Only translator text is sent — never regular typing or passwords",
                 selected = preferences.translatorEngine == "gemini",
                 position = GroupPosition.MIDDLE,
                 onSelect = { onUpdateTranslatorEngine("gemini") }
             )
             SettingsRadioOption(
                 title = "Groq only",
-                subtitle = "Very fast Llama translation with your own Groq API key. Only translator text is sent — never regular typing or passwords",
+                subtitle = "Fastest, bigger free quota. Only translator text is sent — never regular typing or passwords",
                 selected = preferences.translatorEngine == "groq",
                 position = GroupPosition.BOTTOM,
                 onSelect = { onUpdateTranslatorEngine("groq") }
