@@ -207,6 +207,7 @@ fun TranslateHeaderView(
     var geminiState by remember { mutableStateOf(GeminiIndicatorState.Idle) }
     // Quota saver: same text+mode+pair never re-requests Gemini.
     val geminiCache = remember { mutableMapOf<String, String>() }
+    var activeProvider by remember(engine) { mutableStateOf(engine) }
     var geminiWorkingSince by remember { mutableStateOf(0L) }
     LaunchedEffect(geminiState, geminiWorkingSince) {
         when (geminiState) {
@@ -376,6 +377,7 @@ fun TranslateHeaderView(
         // Indicator starts at debounce, not only when the request fires,
         // so the user sees Gemini is on it right after typing stops.
         geminiWorkingSince = System.currentTimeMillis()
+        activeProvider = engine
         geminiState = GeminiIndicatorState.Working
         // Gemini translation (opt-in, user's own key): ONLY this translator
         // source text is sent, only in translator mode, never password
@@ -420,6 +422,8 @@ fun TranslateHeaderView(
                     else com.codepotro.borno.data.GroqKeyStore.load(context)
                 }
                 if (!otherKey.isNullOrBlank() && currentInput.trim() == text) {
+                    activeProvider = if (engine == "groq") "gemini" else "groq"
+                    geminiState = GeminiIndicatorState.Working
                     val fb = if (engine == "groq")
                         geminiTranslate(otherKey, "gemini-3.5-flash-lite", text, effectiveSource.label, effectiveTarget.label, translationMode)
                     else groqTranslate(otherKey, "llama-3.1-8b-instant", text, effectiveSource.label, effectiveTarget.label, translationMode)
@@ -678,6 +682,7 @@ fun TranslateHeaderView(
         if (useGemini) {
             GeminiIndicator(
                 state = geminiState,
+                provider = activeProvider,
                 fg = colorScheme.keyForeground,
                 modifier = Modifier.align(Alignment.CenterEnd)
                     .padding(end = (11 * scale).dp)
@@ -784,6 +789,7 @@ private fun sparklePath(size: Float): Path {
 private fun GeminiIndicator(
     state: GeminiIndicatorState,
     fg: Color,
+    provider: String = "gemini",
     modifier: Modifier = Modifier
 ) {
         Box(modifier, contentAlignment = Alignment.Center) {
@@ -806,7 +812,8 @@ private fun GeminiIndicator(
                             alpha = 0.65f + (pulse - 0.85f) / 0.30f * 0.35f
                         }
                     ) {
-                        drawPath(
+                        if (provider == "groq") drawGroqSwirl(Color(0xFFF55036))
+                        else drawPath(
                             sparklePath(size.minDimension),
                             brush = Brush.linearGradient(
                                 listOf(Color(0xFF4285F4), Color(0xFF9B72CB), Color(0xFFD96570))
@@ -819,9 +826,10 @@ private fun GeminiIndicator(
                     LaunchedEffect(state) { pop.animateTo(1.15f, tween(180)); pop.animateTo(1f, tween(160)) }
                     val color = if (state == GeminiIndicatorState.Done) Color(0xFF34A853) else Color(0xFFF9AB00)
                     Canvas(Modifier.size(20.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }) {
-                        // Done: the Gemini sparkle itself flashes green
+                        // Done: provider logo itself flashes green
                         // (user preference over a separate tick mark).
-                        drawPath(sparklePath(size.minDimension), color)
+                        if (provider == "groq") drawGroqSwirl(color)
+                        else drawPath(sparklePath(size.minDimension), color)
                     }
                     if (state == GeminiIndicatorState.Error) {
                         Text("!", color = Color(0xFFF9AB00), fontSize = 9.sp,
@@ -831,11 +839,29 @@ private fun GeminiIndicator(
                 }
                 GeminiIndicatorState.Idle -> {
                     Canvas(Modifier.size(16.dp).graphicsLayer { alpha = 0.35f }) {
-                        drawPath(sparklePath(size.minDimension), fg)
+                        if (provider == "groq") drawGroqSwirl(fg)
+                        else drawPath(sparklePath(size.minDimension), fg)
                     }
                 }
             }
         }
+}
+
+/** Groq-style orange circular swirl drawn as vector arcs. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawGroqSwirl(color: Color) {
+    val r = size.minDimension / 2f
+    val c = center
+    // outer broken ring
+    drawArc(color, startAngle = -40f, sweepAngle = 300f, useCenter = false,
+        topLeft = androidx.compose.ui.geometry.Offset(c.x - r * 0.92f, c.y - r * 0.92f),
+        size = androidx.compose.ui.geometry.Size(r * 1.84f, r * 1.84f),
+        style = Stroke(width = r * 0.34f, cap = StrokeCap.Round))
+    // inner swirl arc
+    drawArc(color, startAngle = 120f, sweepAngle = 260f, useCenter = false,
+        topLeft = androidx.compose.ui.geometry.Offset(c.x - r * 0.48f, c.y - r * 0.48f),
+        size = androidx.compose.ui.geometry.Size(r * 0.96f, r * 0.96f),
+        style = Stroke(width = r * 0.30f, cap = StrokeCap.Round))
+    drawCircle(color, radius = r * 0.18f, center = c)
 }
 
 /** Thin shimmer sweeping along the translator bar's bottom edge. */
