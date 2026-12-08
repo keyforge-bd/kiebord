@@ -1,0 +1,304 @@
+package com.codepotro.borno.kiebord.update
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private sealed interface UpdateState {
+    data object Idle : UpdateState
+    data object Checking : UpdateState
+    data object UpToDate : UpdateState
+    data class Available(val release: UpdateChecker.ReleaseInfo) : UpdateState
+    data class Downloading(val release: UpdateChecker.ReleaseInfo, val percent: Int) : UpdateState
+    data class Ready(val release: UpdateChecker.ReleaseInfo, val file: File) : UpdateState
+    data class Failed(val message: String) : UpdateState
+}
+
+private fun formatSize(bytes: Long): String =
+    if (bytes <= 0) "" else " • %.1f MB".format(bytes / 1_000_000.0)
+
+/**
+ * "Check for updates" card for Settings → About.
+ * Manual check always; also auto-checks once when the card first shows
+ * if the daily throttle allows.
+ */
+@Composable
+fun UpdateCheckCard(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var state by remember { mutableStateOf<UpdateState>(UpdateState.Idle) }
+    var downloadPercent by remember { mutableIntStateOf(0) }
+
+    fun check() {
+        if (state is UpdateState.Checking || state is UpdateState.Downloading) return
+        state = UpdateState.Checking
+        scope.launch {
+            try {
+                val release = withContext(Dispatchers.IO) {
+                    UpdateChecker.fetchLatestRelease(context)
+                }
+                val current = UpdateChecker.currentVersionCode(context)
+                state = if (release != null &&
+                    UpdateChecker.isUpdateAvailable(current, release.versionCode)
+                ) {
+                    UpdateState.Available(release)
+                } else {
+                    UpdateState.UpToDate
+                }
+            } catch (e: Exception) {
+                state = UpdateState.Failed(e.message ?: "Update check failed")
+            }
+        }
+    }
+
+    fun download(release: UpdateChecker.ReleaseInfo) {
+        downloadPercent = 0
+        state = UpdateState.Downloading(release, 0)
+        scope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    UpdateChecker.downloadApk(context, release) { percent ->
+                        if (percent >= 0) downloadPercent = percent
+                    }
+                }
+                state = UpdateState.Ready(release, file)
+                if (UpdateChecker.canInstallPackages(context)) {
+                    UpdateChecker.installApk(context, file)
+                }
+            } catch (e: Exception) {
+                state = UpdateState.Failed(e.message ?: "Download failed")
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (UpdateChecker.shouldAutoCheck(
+                System.currentTimeMillis(), UpdateChecker.lastCheckMs(context)
+            )
+        ) {
+            check()
+        }
+    }
+
+    Card(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "App updates",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Current version ${UpdateChecker.currentVersionName(context)}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(12.dp))
+
+            when (val s = state) {
+                UpdateState.Idle -> {
+                    Button(onClick = { check() }) { Text("Check for updates") }
+                }
+                UpdateState.Checking -> {
+                    Text("Checking for updates…", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                UpdateState.UpToDate -> {
+                    Text(
+                        "You're on the latest version ✓",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = { check() }) { Text("Check again") }
+                }
+                is UpdateState.Available -> {
+                    Text(
+                        "New version ${s.release.versionName} available" +
+                            formatSize(s.release.sizeBytes),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(onClick = { download(s.release) }) {
+                        Text("Download & install")
+                    }
+                }
+                is UpdateState.Downloading -> {
+                    Text(
+                        "Downloading ${s.release.versionName}… $downloadPercent%",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { downloadPercent / 100f },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                is UpdateState.Ready -> {
+                    if (UpdateChecker.canInstallPackages(context)) {
+                        Text(
+                            "Downloaded ${s.release.versionName}. If the installer " +
+                                "didn't open, tap Install.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(onClick = { UpdateChecker.installApk(context, s.file) }) {
+                            Text("Install update")
+                        }
+                    } else {
+                        Text(
+                            "Downloaded ${s.release.versionName}. Allow Kiebord to " +
+                                "install apps, then tap Install.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(onClick = {
+                            UpdateChecker.openInstallPermissionSettings(context)
+                        }) { Text("Allow install permission") }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(onClick = { UpdateChecker.installApk(context, s.file) }) {
+                            Text("Install update")
+                        }
+                    }
+                }
+                is UpdateState.Failed -> {
+                    Text(
+                        "Update check failed: ${s.message}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = { check() }) { Text("Retry") }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Silent auto-check when Settings opens (throttled to once a day).
+ * Shows a dialog only when a newer version exists; errors stay silent.
+ * Place once near the settings root.
+ */
+@Composable
+fun UpdateAutoCheckDialog() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var available by remember { mutableStateOf<UpdateChecker.ReleaseInfo?>(null) }
+    var downloading by remember { mutableStateOf(false) }
+    var downloadPercent by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        if (!UpdateChecker.shouldAutoCheck(
+                System.currentTimeMillis(), UpdateChecker.lastCheckMs(context)
+            )
+        ) {
+            return@LaunchedEffect
+        }
+        try {
+            val release = withContext(Dispatchers.IO) {
+                UpdateChecker.fetchLatestRelease(context)
+            }
+            if (release != null && UpdateChecker.isUpdateAvailable(
+                    UpdateChecker.currentVersionCode(context), release.versionCode
+                )
+            ) {
+                available = release
+            }
+        } catch (_: Exception) {
+            // Silent: auto-check must never nag on network errors.
+        }
+    }
+
+    val release = available ?: return
+    AlertDialog(
+        onDismissRequest = { if (!downloading) available = null },
+        title = { Text("Update available") },
+        text = {
+            Column {
+                Text(
+                    "Kiebord ${release.versionName} is available" +
+                        formatSize(release.sizeBytes) +
+                        ". Settings and clipboard stay as they are."
+                )
+                if (downloading) {
+                    Spacer(Modifier.height(12.dp))
+                    Text("Downloading… $downloadPercent%")
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { downloadPercent / 100f },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                error?.let {
+                    Spacer(Modifier.height(12.dp))
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !downloading,
+                onClick = {
+                    downloading = true
+                    error = null
+                    downloadPercent = 0
+                    scope.launch {
+                        try {
+                            val file = withContext(Dispatchers.IO) {
+                                UpdateChecker.downloadApk(context, release) { percent ->
+                                    if (percent >= 0) downloadPercent = percent
+                                }
+                            }
+                            downloading = false
+                            available = null
+                            if (UpdateChecker.canInstallPackages(context)) {
+                                UpdateChecker.installApk(context, file)
+                            } else {
+                                UpdateChecker.openInstallPermissionSettings(context)
+                            }
+                        } catch (e: Exception) {
+                            downloading = false
+                            error = "Download failed: ${e.message ?: "unknown error"}"
+                        }
+                    }
+                }
+            ) { Text("Download & install") }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !downloading,
+                onClick = { available = null }
+            ) { Text("Later") }
+        }
+    )
+}

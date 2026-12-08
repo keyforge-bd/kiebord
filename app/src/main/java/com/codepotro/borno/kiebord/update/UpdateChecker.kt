@@ -1,0 +1,201 @@
+package com.codepotro.borno.kiebord.update
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import org.json.JSONObject
+
+/**
+ * In-app update check against the PUBLIC releases repo (APK only, no source).
+ * No token in the app: the GitHub API for a public repo needs no auth.
+ * Privacy: the only request is "latest release?" — no user data is sent.
+ *
+ * Release tag format (set by CI): v<versionCode>-<versionName>
+ * e.g. v48-0.3.6-screenshot.19
+ */
+object UpdateChecker {
+
+    const val RELEASES_REPO = "dhrubo5001/kiebord-releases"
+    private const val LATEST_RELEASE_API =
+        "https://api.github.com/repos/$RELEASES_REPO/releases/latest"
+    const val AUTO_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000 // once a day
+    private const val PREFS = "update_check"
+    private const val KEY_LAST_CHECK = "last_check_ms"
+
+    data class ReleaseInfo(
+        val versionCode: Int,
+        val versionName: String,
+        val apkUrl: String,
+        val apkName: String,
+        val sizeBytes: Long,
+        val notes: String
+    )
+
+    // ---- Pure logic (unit-tested) ----
+
+    /** Parses "v48-0.3.6-screenshot.19" -> (48, "0.3.6-screenshot.19"). */
+    fun parseTag(tag: String): Pair<Int, String>? {
+        val match = Regex("""^v(\d+)-(.+)$""").matchEntire(tag.trim()) ?: return null
+        val code = match.groupValues[1].toIntOrNull() ?: return null
+        return code to match.groupValues[2]
+    }
+
+    fun isUpdateAvailable(currentVersionCode: Int, releaseVersionCode: Int): Boolean =
+        releaseVersionCode > currentVersionCode
+
+    fun shouldAutoCheck(nowMs: Long, lastCheckMs: Long, intervalMs: Long = AUTO_CHECK_INTERVAL_MS): Boolean =
+        lastCheckMs <= 0L || nowMs - lastCheckMs >= intervalMs
+
+    /** Picks the .apk asset out of a GitHub release JSON payload. */
+    fun parseReleaseJson(json: String): ReleaseInfo? {
+        val root = JSONObject(json)
+        val tag = root.optString("tag_name")
+        val (code, name) = parseTag(tag) ?: return null
+        val assets = root.optJSONArray("assets") ?: return null
+        for (i in 0 until assets.length()) {
+            val asset = assets.optJSONObject(i) ?: continue
+            val assetName = asset.optString("name")
+            if (assetName.endsWith(".apk", ignoreCase = true)) {
+                val url = asset.optString("browser_download_url")
+                if (url.isBlank()) continue
+                return ReleaseInfo(
+                    versionCode = code,
+                    versionName = name,
+                    apkUrl = url,
+                    apkName = assetName,
+                    sizeBytes = asset.optLong("size", -1L),
+                    notes = root.optString("body")
+                )
+            }
+        }
+        return null
+    }
+
+    // ---- Android side ----
+
+    fun currentVersionCode(context: Context): Int {
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode.toInt()
+        } else {
+            @Suppress("DEPRECATION") info.versionCode
+        }
+    }
+
+    fun currentVersionName(context: Context): String =
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
+
+    fun lastCheckMs(context: Context): Long =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_LAST_CHECK, 0L)
+
+    private fun markChecked(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
+    }
+
+    /**
+     * Fetches the latest release. Blocking — call from IO dispatcher.
+     * Returns null when there is no release yet (404) or no APK asset.
+     * Throws on network/HTTP errors so UI can show a retry message.
+     */
+    fun fetchLatestRelease(context: Context): ReleaseInfo? {
+        val connection = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 15_000
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "Kiebord-UpdateCheck")
+        }
+        try {
+            when (connection.responseCode) {
+                HttpURLConnection.HTTP_OK -> {
+                    val body = connection.inputStream.bufferedReader().use { it.readText() }
+                    markChecked(context)
+                    return parseReleaseJson(body)
+                }
+                HttpURLConnection.HTTP_NOT_FOUND -> {
+                    markChecked(context)
+                    return null // no release published yet
+                }
+                else -> throw IllegalStateException("GitHub HTTP ${connection.responseCode}")
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /**
+     * Downloads the APK into cacheDir/updates/. Blocking — call from IO.
+     * onProgress receives 0..100, or -1 when size is unknown.
+     */
+    fun downloadApk(context: Context, release: ReleaseInfo, onProgress: (Int) -> Unit): File {
+        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val target = File(dir, release.apkName)
+        val temp = File(dir, release.apkName + ".part")
+        val connection = (URL(release.apkUrl).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20_000
+            readTimeout = 60_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Kiebord-UpdateCheck")
+        }
+        try {
+            if (connection.responseCode !in 200..299) {
+                throw IllegalStateException("Download HTTP ${connection.responseCode}")
+            }
+            val total = if (release.sizeBytes > 0) release.sizeBytes else connection.contentLengthLong
+            var downloaded = 0L
+            connection.inputStream.use { input ->
+                temp.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        onProgress(if (total > 0) ((downloaded * 100) / total).toInt() else -1)
+                    }
+                }
+            }
+            if (total > 0 && downloaded != total) {
+                temp.delete()
+                throw IllegalStateException("Download incomplete ($downloaded/$total bytes)")
+            }
+        } finally {
+            connection.disconnect()
+        }
+        if (target.exists()) target.delete()
+        check(temp.renameTo(target)) { "Could not finalize downloaded APK" }
+        onProgress(100)
+        return target
+    }
+
+    fun canInstallPackages(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            context.packageManager.canRequestPackageInstalls()
+
+    /** Opens the system "install unknown apps" toggle for this app. */
+    fun openInstallPermissionSettings(context: Context) {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    }
+
+    /** Hands the downloaded APK to the system installer. */
+    fun installApk(context: Context, apkFile: File) {
+        val uri = FileProvider.getUriForFile(
+            context, "${context.packageName}.fileprovider", apkFile
+        )
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+}

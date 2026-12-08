@@ -55,6 +55,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.codepotro.borno.kiebord.ui.settings.AboutScreen
+import com.codepotro.borno.kiebord.update.UpdateAutoCheckDialog
 import com.codepotro.borno.kiebord.ui.settings.AppearanceThemesScreen
 import com.codepotro.borno.kiebord.ui.settings.BackupRestoreScreen
 import com.codepotro.borno.kiebord.ui.settings.ClipboardSettingsScreen
@@ -174,6 +175,8 @@ class MainActivity : ComponentActivity() {
                                 delay(300L)
                             }
                         }
+
+                        UpdateAutoCheckDialog()
 
                         KiebordSettingsApp(
                             preferences = preferences,

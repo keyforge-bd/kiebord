@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.codepotro.borno.kiebord.R
+import com.codepotro.borno.kiebord.update.UpdateCheckCard
 
 private const val GITHUB_REPO_URL = "https://github.com/JayedAhsan/Kiebord"
 private const val GITHUB_ISSUES_URL = "https://github.com/JayedAhsan/Kiebord/issues"
@@ -360,6 +361,10 @@ fun AboutScreen(
                 modifier = Modifier.padding(horizontal = 12.dp)
             )
         }
+
+        Spacer(modifier = Modifier.height(28.dp))
+
+        UpdateCheckCard()
 
         Spacer(modifier = Modifier.height(28.dp))
 
