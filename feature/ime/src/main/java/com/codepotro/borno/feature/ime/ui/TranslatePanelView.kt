@@ -788,18 +788,9 @@ private fun GeminiIndicator(
                     LaunchedEffect(state) { pop.animateTo(1.15f, tween(180)); pop.animateTo(1f, tween(160)) }
                     val color = if (state == GeminiIndicatorState.Done) Color(0xFF34A853) else Color(0xFFF9AB00)
                     Canvas(Modifier.size(20.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }) {
-                        if (state == GeminiIndicatorState.Done) {
-                            drawCircle(color, radius = size.minDimension / 2f)
-                            val w = size.width; val h = size.height
-                            val check = Path().apply {
-                                moveTo(w * 0.18f, h * 0.55f)
-                                lineTo(w * 0.42f, h * 0.78f)
-                                lineTo(w * 0.84f, h * 0.24f)
-                            }
-                            drawPath(check, Color.White, style = Stroke(width = w * 0.16f, cap = StrokeCap.Round))
-                        } else {
-                            drawPath(sparklePath(size.minDimension), color)
-                        }
+                        // Done: the Gemini sparkle itself flashes green
+                        // (user preference over a separate tick mark).
+                        drawPath(sparklePath(size.minDimension), color)
                     }
                     if (state == GeminiIndicatorState.Error) {
                         Text("!", color = Color(0xFFF9AB00), fontSize = 9.sp,
