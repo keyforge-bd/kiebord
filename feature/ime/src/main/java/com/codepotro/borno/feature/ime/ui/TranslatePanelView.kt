@@ -255,7 +255,7 @@ fun TranslateHeaderView(
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val useGemini = engine == "gemini" && !isPasswordField
+    val useGemini = (engine == "gemini" || engine == "groq") && !isPasswordField
     LaunchedEffect(input) { selection = null }
 
     val translator = remember(effectiveSource, effectiveTarget) {
@@ -381,10 +381,13 @@ fun TranslateHeaderView(
         // source text is sent, only in translator mode, never password
         // fields or general keyboard typing. No key / error -> ML Kit stays.
         val geminiKey = try {
-            withContext(Dispatchers.IO) { GeminiKeyStore.load(context) }
+            withContext(Dispatchers.IO) {
+                if (engine == "groq") com.codepotro.borno.data.GroqKeyStore.load(context)
+                else GeminiKeyStore.load(context)
+            }
         } catch (_: Throwable) { null }
         if (geminiKey == null) {
-            if (!packReady || correctionMode) { status = "No Gemini API key saved"; busy = false }
+            if (!packReady || correctionMode) { status = "No ${engine.replaceFirstChar { it.uppercase() }} API key saved"; busy = false }
             geminiState = GeminiIndicatorState.Error
             return@LaunchedEffect
         }
@@ -401,12 +404,28 @@ fun TranslateHeaderView(
         if (currentInput.trim() != text) return@LaunchedEffect
         busy = true
         val geminiT0 = System.currentTimeMillis()
-        val (result, geminiError) = try {
-            geminiTranslate(geminiKey, geminiModel, text, effectiveSource.label, effectiveTarget.label, translationMode)
+        var (result, geminiError) = try {
+            if (engine == "groq") groqTranslate(geminiKey, geminiModel, text, effectiveSource.label, effectiveTarget.label, translationMode)
+            else geminiTranslate(geminiKey, geminiModel, text, effectiveSource.label, effectiveTarget.label, translationMode)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Throwable) {
             null to e.javaClass.simpleName
+        }
+        if (result == null && geminiError.contains("429")) {
+            // Quota fallback: try the other provider once if its key exists.
+            try {
+                val otherKey = withContext(Dispatchers.IO) {
+                    if (engine == "groq") GeminiKeyStore.load(context)
+                    else com.codepotro.borno.data.GroqKeyStore.load(context)
+                }
+                if (!otherKey.isNullOrBlank() && currentInput.trim() == text) {
+                    val fb = if (engine == "groq")
+                        geminiTranslate(otherKey, "gemini-3.5-flash-lite", text, effectiveSource.label, effectiveTarget.label, translationMode)
+                    else groqTranslate(otherKey, "llama-3.1-8b-instant", text, effectiveSource.label, effectiveTarget.label, translationMode)
+                    if (fb.first != null) { result = fb.first; geminiError = "" }
+                }
+            } catch (_: Throwable) {}
         }
         if (currentInput.trim() != text) return@LaunchedEffect
         busy = false
@@ -989,4 +1008,44 @@ private suspend fun geminiTranslate(
         }
     }
     null to lastError
+}
+
+/** Groq OpenAI-compatible chat API, user's own key in Authorization header. */
+private suspend fun groqTranslate(
+    apiKey: String, model: String, text: String,
+    sourceLabel: String, targetLabel: String,
+    translationMode: String = "idiomatic"
+): Pair<String?, String> = withContext(Dispatchers.IO) {
+    val safeKey = apiKey.filter { !it.isWhitespace() }
+    if (safeKey.isEmpty()) return@withContext (null to "empty key")
+    val useModel = model.trim().takeIf { it.isNotBlank() && !it.startsWith("gemini") }
+        ?: "llama-3.1-8b-instant"
+    val prompt = geminiPrompt(text, sourceLabel, targetLabel, translationMode)
+    val body = org.json.JSONObject()
+        .put("model", useModel)
+        .put("messages", org.json.JSONArray().put(
+            org.json.JSONObject().put("role", "user").put("content", prompt)))
+        .put("temperature", if (translationMode == "literal") 0.1 else 0.7)
+        .put("max_tokens", 1024)
+        .toString()
+    try {
+        val conn = (java.net.URL("https://api.groq.com/openai/v1/chat/completions")
+            .openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "POST"; connectTimeout = 8000; readTimeout = 15000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Authorization", "Bearer $safeKey")
+        }
+        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val code = conn.responseCode
+        if (code !in 200..299) { conn.disconnect(); return@withContext (null to "HTTP $code") }
+        val resp = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText().take(200_000) }
+        conn.disconnect()
+        val out = org.json.JSONObject(resp).optJSONArray("choices")
+            ?.takeIf { it.length() > 0 }?.getJSONObject(0)
+            ?.optJSONObject("message")?.optString("content")?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        if (out != null) out to "" else null to "empty"
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+    catch (e: Throwable) { null to e.javaClass.simpleName }
 }

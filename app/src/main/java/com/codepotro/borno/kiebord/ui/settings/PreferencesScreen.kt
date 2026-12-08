@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.codepotro.borno.data.GeminiKeyStore
+import com.codepotro.borno.data.GroqKeyStore
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -540,7 +541,7 @@ fun PreferencesScreen(
             SettingsRadioOption(
                 title = "On-device (ML Kit)",
                 subtitle = "Offline — typing stays on this phone",
-                selected = preferences.translatorEngine != "gemini",
+                selected = preferences.translatorEngine != "gemini" && preferences.translatorEngine != "groq",
                 position = GroupPosition.TOP,
                 onSelect = { onUpdateTranslatorEngine("mlkit") }
             )
@@ -548,8 +549,15 @@ fun PreferencesScreen(
                 title = "Gemini",
                 subtitle = "Natural translation with your own API key. Only translator text is sent to Gemini — never regular typing or passwords",
                 selected = preferences.translatorEngine == "gemini",
-                position = GroupPosition.BOTTOM,
+                position = GroupPosition.MIDDLE,
                 onSelect = { onUpdateTranslatorEngine("gemini") }
+            )
+            SettingsRadioOption(
+                title = "Groq",
+                subtitle = "Very fast Llama translation with your own Groq API key. Only translator text is sent — never regular typing or passwords",
+                selected = preferences.translatorEngine == "groq",
+                position = GroupPosition.BOTTOM,
+                onSelect = { onUpdateTranslatorEngine("groq") }
             )
         }
         SettingsCategoryHeader(title = "Translation Mode")
@@ -569,10 +577,12 @@ fun PreferencesScreen(
                 onSelect = { onUpdateTranslatorMode("literal") }
             )
         }
-        if (preferences.translatorEngine == "gemini") {
+        if (preferences.translatorEngine == "gemini" || preferences.translatorEngine == "groq") {
+            val isGroq = preferences.translatorEngine == "groq"
+            val providerName = if (isGroq) "Groq" else "Gemini"
             val ctx = LocalContext.current
             var keyInput by remember { mutableStateOf("") }
-            var hasKey by remember { mutableStateOf(GeminiKeyStore.hasKey(ctx)) }
+            var hasKey by remember(preferences.translatorEngine) { mutableStateOf(if (isGroq) GroqKeyStore.hasKey(ctx) else GeminiKeyStore.hasKey(ctx)) }
             var keyError by remember { mutableStateOf("") }
             var modelInput by remember(preferences.translatorGeminiModel) {
                 mutableStateOf(preferences.translatorGeminiModel)
@@ -586,7 +596,7 @@ fun PreferencesScreen(
                 ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        if (hasKey) "Gemini API key saved (encrypted, on this phone only)" else "Enter your Gemini API key (free from Google AI Studio)",
+                        if (hasKey) "$providerName API key saved (encrypted, on this phone only)" else "Enter your $providerName API key",
                         fontSize = 14.sp, fontWeight = FontWeight.Medium
                     )
                     Spacer(Modifier.height(10.dp))
@@ -610,7 +620,7 @@ fun PreferencesScreen(
                                 .background(MaterialTheme.colorScheme.primary)
                                 .clickable {
                                     if (keyInput.isNotBlank()) {
-                                        if (GeminiKeyStore.save(ctx, keyInput)) {
+                                        if (if (isGroq) GroqKeyStore.save(ctx, keyInput) else GeminiKeyStore.save(ctx, keyInput)) {
                                             keyInput = ""; hasKey = true; keyError = ""
                                         } else {
                                             keyError = "Could not save the key — please try again"
@@ -623,7 +633,7 @@ fun PreferencesScreen(
                             Box(
                                 modifier = Modifier.clip(RoundedCornerShape(50))
                                     .border(1.dp, Color.Gray.copy(alpha = 0.5f), RoundedCornerShape(50))
-                                    .clickable { GeminiKeyStore.clear(ctx); hasKey = false }
+                                    .clickable { if (isGroq) GroqKeyStore.clear(ctx) else GeminiKeyStore.clear(ctx); hasKey = false }
                                     .padding(horizontal = 18.dp, vertical = 9.dp)
                             ) { Text("Remove key", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
                         }
@@ -633,10 +643,13 @@ fun PreferencesScreen(
                         Text(keyError, fontSize = 12.sp, color = Color(0xFFFF8A80))
                     }
                     Spacer(Modifier.height(14.dp))
-                    Text("Gemini model", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text("$providerName model", fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(8.dp))
                     var modelMenuOpen by remember { mutableStateOf(false) }
-                    val geminiModels = listOf(
+                    val geminiModels = if (isGroq) listOf(
+                        "llama-3.1-8b-instant", "llama-3.3-70b-versatile",
+                        "openai/gpt-oss-20b", "openai/gpt-oss-120b"
+                    ) else listOf(
                         "gemini-3.5-flash-lite", "gemini-3.8-flash",
                         "gemini-3.6-flash", "gemini-3.1-flash-lite"
                     )
@@ -718,23 +731,28 @@ fun PreferencesScreen(
                                 testing = true; testResult = "Testing…"
                                 testScope.launch {
                                     testResult = withContext(Dispatchers.IO) {
-                                        val key = GeminiKeyStore.load(ctx)
+                                        val key = if (isGroq) GroqKeyStore.load(ctx) else GeminiKeyStore.load(ctx)
                                         if (key.isNullOrBlank()) "No API key saved"
                                         else try {
                                             val t0 = System.currentTimeMillis()
                                             val model = preferences.translatorGeminiModel.trim()
-                                                .removePrefix("models/").ifBlank { "gemini-3.5-flash-lite" }
+                                                .removePrefix("models/")
+                                                .takeIf { it.isNotBlank() && (isGroq != it.startsWith("gemini")) }
+                                                ?: if (isGroq) "llama-3.1-8b-instant" else "gemini-3.5-flash-lite"
                                             val conn = (java.net.URL(
-                                                "https://generativelanguage.googleapis.com/v1beta/models/" +
-                                                java.net.URLEncoder.encode(model, "UTF-8") + ":generateContent")
+                                                if (isGroq) "https://api.groq.com/openai/v1/chat/completions"
+                                                else "https://generativelanguage.googleapis.com/v1beta/models/" +
+                                                    java.net.URLEncoder.encode(model, "UTF-8") + ":generateContent")
                                                 .openConnection() as java.net.HttpURLConnection).apply {
                                                 requestMethod = "POST"; connectTimeout = 8000; readTimeout = 15000
                                                 doOutput = true
                                                 setRequestProperty("Content-Type", "application/json")
-                                                setRequestProperty("x-goog-api-key", key.filter { !it.isWhitespace() })
+                                                if (isGroq) setRequestProperty("Authorization", "Bearer " + key.filter { !it.isWhitespace() })
+                                                else setRequestProperty("x-goog-api-key", key.filter { !it.isWhitespace() })
                                             }
                                             conn.outputStream.use { it.write(
-                                                "{\"contents\":[{\"parts\":[{\"text\":\"Reply with OK\"}]}],\"generationConfig\":{\"maxOutputTokens\":8}}"
+                                                (if (isGroq) "{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with OK\"}],\"max_tokens\":8}"
+                                                 else "{\"contents\":[{\"parts\":[{\"text\":\"Reply with OK\"}]}],\"generationConfig\":{\"maxOutputTokens\":8}}")
                                                     .toByteArray(Charsets.UTF_8)) }
                                             val code = conn.responseCode
                                             val ms = System.currentTimeMillis() - t0
@@ -743,8 +761,8 @@ fun PreferencesScreen(
                                                     ?.replace(Regex("\\s+"), " ")?.take(160) ?: ""
                                             } catch (_: Throwable) { "" }
                                             conn.disconnect()
-                                            if (code in 200..299) "Gemini OK — $model, ${ms}ms"
-                                            else "Gemini error HTTP $code — " + (if (errBody.isNotBlank()) errBody else when (code) {
+                                            if (code in 200..299) "$providerName OK — $model, ${ms}ms"
+                                            else "$providerName error HTTP $code — " + (if (errBody.isNotBlank()) errBody else when (code) {
                                                 400, 403 -> "key or model rejected"
                                                 404 -> "model not found"
                                                 429 -> "limit/quota reached"
@@ -757,7 +775,7 @@ fun PreferencesScreen(
                                 }
                             }
                             .padding(horizontal = 18.dp, vertical = 9.dp)
-                    ) { Text(if (testing) "Testing…" else "Test Gemini", color = MaterialTheme.colorScheme.onPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                    ) { Text(if (testing) "Testing…" else "Test $providerName", color = MaterialTheme.colorScheme.onPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
                     if (testResult.isNotEmpty()) {
                         Spacer(Modifier.height(6.dp))
                         Text(testResult, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
