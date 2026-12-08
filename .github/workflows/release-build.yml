@@ -96,10 +96,13 @@ jobs:
           APK=app/build/outputs/apk/release/app-release.apk
           ls -lh "$APK"
           unzip -l "$APK" | grep -E 'lib/arm64-v8a/.*\.so' || { echo "arm64 .so missing in APK"; exit 1; }
-          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          "$APKSIGNER" verify --print-certs "$APK" | grep -E 'Signer #1 certificate (DN|SHA-256)'
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+          echo "apksigner: $APKSIGNER"
+          "$APKSIGNER" verify --print-certs "$APK"
           VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          CODE=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
           mkdir -p artifacts
           cp "$APK" "artifacts/Kiebord-$VERSION.apk"
           ls -lh artifacts/
@@ -110,3 +113,23 @@ jobs:
           name: kiebord-release-${{ steps.apk.outputs.version }}
           path: artifacts/*.apk
           if-no-files-found: error
+
+      # Publish APK to the PUBLIC releases repo (APK only, no source).
+      # The app's in-app updater checks that repo's latest release.
+      # Tag format v<versionCode>-<versionName> is parsed by the app.
+      - name: Publish APK to kiebord-releases (public)
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          VERSION: ${{ steps.apk.outputs.version }}
+          CODE: ${{ steps.apk.outputs.code }}
+        run: |
+          TAG="v${CODE}-${VERSION}"
+          APK="artifacts/Kiebord-${VERSION}.apk"
+          NOTES="Kiebord ${VERSION} (versionCode ${CODE}) — signed arm64 APK. Install over the previous version; settings and clipboard stay."
+          if gh release view "$TAG" --repo dhrubo5001/kiebord-releases > /dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --repo dhrubo5001/kiebord-releases --clobber
+          else
+            gh release create "$TAG" "$APK" --repo dhrubo5001/kiebord-releases \
+              --title "Kiebord ${VERSION}" --notes "$NOTES" --latest
+          fi
+          echo "Published $TAG to dhrubo5001/kiebord-releases"
