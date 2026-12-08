@@ -32,6 +32,11 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.draw.shadow
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
@@ -488,32 +493,48 @@ fun TranslateHeaderView(
             ) { Icon(Icons.Filled.Close, "Close translator", tint = colorScheme.keyForeground, modifier = Modifier.size((24 * scale).dp)) }
         }
 
-        AnimatedVisibility(
-            visible = pickerForSource != null,
-            // Single height animation, no fade: chips open below the
-            // pills and above the typing bar, which stays put — fade made
-            // chips ghost over the bar and the bar looked replaced.
-            enter = expandVertically(tween(240, easing = FastOutSlowInEasing), expandFrom = Alignment.Top),
-            exit = shrinkVertically(tween(220, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top)
-        ) {
-        Column {
-        run { val forSource = lastPickerForSource
-            // Auto is source-only.
-            val options = if (forSource) listOf(AUTO_LANGUAGE) + LANGUAGES else LANGUAGES
-            options.chunked(4).forEach { row ->
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    row.forEach { lang ->
-                        LangPill(lang.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f)) {
-                            if (forSource) source = lang else { target = lang; targetExplicit = true }
-                            pickerForSource = null
+        // Gboard-style floating language popup: overlays the keyboard,
+        // panel/typing-bar height never changes, outside tap dismisses.
+        if (pickerForSource != null) {
+            Popup(
+                alignment = Alignment.TopCenter,
+                offset = IntOffset(0, with(LocalDensity.current) { (58 * scale).dp.roundToPx() }),
+                onDismissRequest = { pickerForSource = null },
+                properties = PopupProperties(focusable = false)
+            ) {
+                AnimatedVisibility(
+                    visible = true,
+                    enter = fadeIn(tween(160, easing = FastOutSlowInEasing)) +
+                        scaleIn(tween(200, easing = FastOutSlowInEasing), initialScale = 0.92f),
+                    exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = 0.94f)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth(0.94f)
+                            .shadow(12.dp, RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(colorScheme.containerBackground)
+                            .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.18f), RoundedCornerShape(20.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        val forSource = lastPickerForSource
+                        val options = if (forSource) listOf(AUTO_LANGUAGE) + LANGUAGES else LANGUAGES
+                        options.chunked(4).forEach { row ->
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                row.forEach { lang ->
+                                    LangPill(lang.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f)) {
+                                        if (forSource) source = lang else { target = lang; targetExplicit = true }
+                                        pickerForSource = null
+                                    }
+                                }
+                                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
                         }
+                        Spacer(Modifier.height(6.dp))
                     }
-                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
-        }
-        }
         }
 
         Spacer(Modifier.height((8 * scale).dp))
