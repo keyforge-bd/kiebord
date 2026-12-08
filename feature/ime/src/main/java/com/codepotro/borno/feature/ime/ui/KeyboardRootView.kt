@@ -2,6 +2,7 @@ package com.codepotro.borno.feature.ime.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -16,6 +17,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -1553,13 +1555,15 @@ fun KeyboardRootView(
         AnimatedContent(
             targetState = activePanel,
             transitionSpec = {
-                // No crossfade: fading opaque panels over each other caused
-                // ghosting (old + new panel semi-transparent together).
-                // Entering panel slides in fully opaque and covers the old
-                // one; size transform is clipped so height animates in sync
-                // with the IME window instead of jumping.
-                slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 8 } togetherWith
-                    slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 8 } using
+                // Single-panel transition: panels are transparent over a
+                // gradient/image backdrop, so keeping the old panel composed
+                // during the slide showed both panels at once (ghost/double
+                // rows on device). The old panel leaves immediately; only
+                // the entering panel slides over the backdrop. Size
+                // transform is clipped so height animates in sync with the
+                // IME window instead of jumping.
+                slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 6 } togetherWith
+                    ExitTransition.None using
                     SizeTransform(clip = true) { _, _ -> tween(240, easing = FastOutSlowInEasing) }
             },
             label = "panelTransition"
@@ -1691,8 +1695,13 @@ fun KeyboardRootView(
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 )
             }
-            if (isEmojiSearchOpen) {
-              PanelSlideIn(slideDistance = 16.dp, durationMillis = 200) {
+            // Expand/shrink animates layout height in sync with the IME
+            // window; a plain if + slide transform jumped the height.
+            AnimatedVisibility(
+                visible = isEmojiSearchOpen,
+                enter = expandVertically(tween(220, easing = FastOutSlowInEasing), expandFrom = Alignment.Top),
+                exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top)
+            ) {
                 EmojiSearchCardView(
                     query = emojiSearchQuery,
                     onQueryChange = { emojiSearchQuery = it },
@@ -1713,9 +1722,12 @@ fun KeyboardRootView(
                         .fillMaxWidth()
                         .padding(start = topBarStartInset, end = topBarEndInset)
                 )
-              }
-            } else if (showEmojiRow) {
-              PanelSlideIn(slideDistance = 16.dp, durationMillis = 200) {
+            }
+            AnimatedVisibility(
+                visible = showEmojiRow && !isEmojiSearchOpen,
+                enter = expandVertically(tween(220, easing = FastOutSlowInEasing), expandFrom = Alignment.Top),
+                exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top)
+            ) {
                 EmojiRowBar(
                     recentEmojis = recentEmojis,
                     onEmojiClick = { emoji ->
@@ -1734,7 +1746,6 @@ fun KeyboardRootView(
                         .fillMaxWidth()
                         .padding(start = topBarStartInset, end = topBarEndInset)
                 )
-              }
             }
 
             if (voiceInputState is VoiceInputState.Listening) {
@@ -2216,9 +2227,16 @@ fun KeyboardRootView(
                     }
 
                     // 1. Keyboard rows (ALWAYS retained in the composition tree for instant zero-lag collapse!)
+                    // Hidden while an overlay panel (tools drawer / expanded
+                    // suggestions) is open: those panels are transparent over
+                    // a gradient backdrop, so retained keys showed through
+                    // them as a ghost/double-row overlay on device.
+                    val overlayPanelOpen = isToolsDrawerOpen ||
+                        (isSuggestionsExpanded && suggestions.isNotEmpty())
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
+                            .graphicsLayer { alpha = if (overlayPanelOpen) 0f else 1f }
                             .onGloballyPositioned { keyboardColumnCoords = it }
                             .pointerInput(areKeysInteractive) {
                                 if (!areKeysInteractive) return@pointerInput
@@ -3071,13 +3089,19 @@ fun KeyboardRootView(
                         modifier = Modifier.matchParentSize()
                     )
                 }
+                // Slight top gap so toolbar/panels don't hug the rounded
+                // top border (+6dp), except Large translator open: v21
+                // height/padding exactly, no extra thickness.
+                val topGap by animateDpAsState(
+                    targetValue = if (isTranslateOpen && translatorBarSizePercent > 70) 0.dp else 6.dp,
+                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                    label = "keyboardTopGap"
+                )
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        // Slight top gap so toolbar/panels don't hug the
-                        // rounded top border (user-approved, +6dp only).
-                        .padding(top = 6.dp, bottom = totalBottomPadding)
+                        .padding(top = topGap, bottom = totalBottomPadding)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         KeyboardInnerContent()

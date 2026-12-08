@@ -360,8 +360,8 @@ fun CorrectionsSuggestionsScreen(
 
                     AnimatedVisibility(
                         visible = preferences.autoSpaceAfterSuggestion,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
+                        enter = expandVertically(),
+                        exit = shrinkVertically()
                     ) {
                         Column(
                             modifier = Modifier

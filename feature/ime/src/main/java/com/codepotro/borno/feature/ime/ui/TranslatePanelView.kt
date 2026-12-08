@@ -509,7 +509,14 @@ fun TranslateHeaderView(
         // First-design alignment: full-width language pills left/right,
         // swap circle center, X close circle right.
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy((10 * scale).dp)) {
-            LangDropdown(if (isAutoSource && detectedCode != null) "Auto \u00b7 ${effectiveSource.label}" else source.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(if (compactBar) 0.5f else 1f), scale) {
+            // Compact: fixed short chip (Auto / EN / BN) so detection never
+            // widens it and typing keeps the flexible space. Detected
+            // language is shown inside the picker popup instead.
+            LangDropdown(
+                if (compactBar && isAutoSource) "Auto"
+                else if (isAutoSource && detectedCode != null) "Auto \u00b7 ${effectiveSource.label}" else source.label,
+                colorScheme.keyBackground, colorScheme.keyForeground,
+                Modifier.weight(if (compactBar) 0.5f else 1f), scale) {
                 pickerForSource = if (pickerForSource == true) null else true
             }
             Box(
@@ -650,12 +657,16 @@ fun TranslateHeaderView(
         }
         }
             }
-            Box(
-                modifier = Modifier.size((48 * scale).dp).clip(CircleShape)
-                    .background(colorScheme.keyBackground)
-                    .clickable { composingClosed = true; onCancelComposing(); onInputChange(""); onClose() },
-                contentAlignment = Alignment.Center
-            ) { Icon(Icons.Filled.Close, "Close translator", tint = colorScheme.keyForeground, modifier = Modifier.size((24 * scale).dp)) }
+            // Compact has no X: the toolbar translator icon toggles it
+            // closed, and typing keeps the extra space. Large keeps X.
+            if (!compactBar) {
+                Box(
+                    modifier = Modifier.size((48 * scale).dp).clip(CircleShape)
+                        .background(colorScheme.keyBackground)
+                        .clickable { composingClosed = true; onCancelComposing(); onInputChange(""); onClose() },
+                    contentAlignment = Alignment.Center
+                ) { Icon(Icons.Filled.Close, "Close translator", tint = colorScheme.keyForeground, modifier = Modifier.size((24 * scale).dp)) }
+            }
         }
 
         // Gboard-style floating language popup: overlays the keyboard,
@@ -683,6 +694,14 @@ fun TranslateHeaderView(
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         val forSource = lastPickerForSource
+                        if (forSource && isAutoSource && detectedCode != null) {
+                            Text(
+                                "Detected: ${effectiveSource.label}",
+                                color = colorScheme.keyForeground.copy(alpha = 0.7f),
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(start = 6.dp, top = 4.dp)
+                            )
+                        }
                         val options = if (forSource) listOf(AUTO_LANGUAGE) + LANGUAGES else LANGUAGES
                         options.chunked(4).forEach { row ->
                             Spacer(Modifier.height(6.dp))

@@ -302,8 +302,8 @@ fun ClipboardSettingsScreen(
 
                 AnimatedVisibility(
                     visible = autoDeleteEnabled,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
+                    enter = expandVertically(),
+                    exit = shrinkVertically()
                 ) {
                     Column(
                         modifier = Modifier
@@ -896,8 +896,8 @@ fun ClipboardManagerScreen(
 
         AnimatedVisibility(
             visible = filteredClips.isNotEmpty() || isSelectionMode,
-            enter = slideInVertically { it / 2 } + fadeIn(),
-            exit = slideOutVertically { it / 2 } + fadeOut(),
+            enter = slideInVertically { it / 2 },
+            exit = slideOutVertically { it / 2 },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 16.dp, start = 16.dp, end = 16.dp)

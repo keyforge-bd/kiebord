@@ -17,6 +17,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
@@ -502,16 +503,25 @@ fun KiebordSettingsApp(
             AnimatedContent(
                 targetState = currentScreen,
                 transitionSpec = {
+                    // Opaque slide only, no crossfade: fading two settings
+                    // screens over each other ghosted text during scroll/
+                    // navigation. Each screen also paints an opaque
+                    // background below so nothing shows through.
                     if (targetState == SettingsScreen.Main) {
-                        (slideInHorizontally { -it / 3 } + fadeIn(tween(220))) togetherWith
-                                (slideOutHorizontally { it } + fadeOut(tween(180)))
+                        slideInHorizontally(tween(220)) { -it / 3 } togetherWith
+                                slideOutHorizontally(tween(220)) { it }
                     } else {
-                        (slideInHorizontally { it } + fadeIn(tween(220))) togetherWith
-                                (slideOutHorizontally { -it / 3 } + fadeOut(tween(180)))
+                        slideInHorizontally(tween(220)) { it } togetherWith
+                                slideOutHorizontally(tween(220)) { -it / 3 }
                     }
                 },
                 label = "SettingsInnerContentTransition"
             ) { screen ->
+              Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(LocalSettingsColors.current.background)
+              ) {
                 when (screen) {
                     is SettingsScreen.Main -> {
                         SettingsMainScreen(
@@ -919,6 +929,7 @@ fun KiebordSettingsApp(
                         )
                     }
                 }
+              }
             }
         }
     }

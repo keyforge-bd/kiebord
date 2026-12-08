@@ -226,8 +226,8 @@ fun PreferencesScreen(
 
             AnimatedVisibility(
                 visible = preferences.soundOnKeypress,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
+                enter = expandVertically(),
+                exit = shrinkVertically()
             ) {
                 val volume = preferences.soundVolume
                 val volumeLabel = "$volume%"
@@ -267,8 +267,8 @@ fun PreferencesScreen(
 
             AnimatedVisibility(
                 visible = preferences.showGlobeKey,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
+                enter = expandVertically(),
+                exit = shrinkVertically()
             ) {
                 SettingsToggleItem(
                     title = "Replace with Emoji Key",
@@ -334,8 +334,8 @@ fun PreferencesScreen(
 
             AnimatedVisibility(
                 visible = preferences.longPressPrimaryShortcutsEnabled,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
+                enter = expandVertically(),
+                exit = shrinkVertically()
             ) {
                 SettingsToggleItem(
                     title = "Make Shortcuts Secondary",
@@ -397,8 +397,8 @@ fun PreferencesScreen(
 
             AnimatedVisibility(
                 visible = preferences.hardwareKeyboardEnabled,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
+                enter = expandVertically(),
+                exit = shrinkVertically()
             ) {
                 Column {
                     SettingsToggleItem(
@@ -560,27 +560,10 @@ fun PreferencesScreen(
                 onSelect = { onUpdateTranslatorEngine("groq") }
             )
         }
-        SettingsCategoryHeader(title = "Translation Mode")
-        SettingsGroup(modifier = Modifier.padding(horizontal = 16.dp)) {
-            SettingsRadioOption(
-                title = "Idiomatic",
-                subtitle = "Natural, sense-for-sense translation (Gemini)",
-                selected = preferences.translatorMode != "literal",
-                position = GroupPosition.TOP,
-                onSelect = { onUpdateTranslatorMode("idiomatic") }
-            )
-            SettingsRadioOption(
-                title = "Literal",
-                subtitle = "Close, word-for-word translation (Gemini)",
-                selected = preferences.translatorMode == "literal",
-                position = GroupPosition.BOTTOM,
-                onSelect = { onUpdateTranslatorMode("literal") }
-            )
-        }
-        if (preferences.translatorEngine == "gemini" || preferences.translatorEngine == "groq" || preferences.translatorEngine == "auto") {
+        run { // guide + key fields always visible right under provider radio (mockup order)
             var autoKeyProvider by remember { mutableStateOf("groq") }
             val isGroq = preferences.translatorEngine == "groq" ||
-                (preferences.translatorEngine == "auto" && autoKeyProvider == "groq")
+                ((preferences.translatorEngine == "auto" || preferences.translatorEngine == "mlkit") && autoKeyProvider == "groq")
             val providerName = if (isGroq) "Groq" else "Gemini"
             val ctx = LocalContext.current
             var keyInput by remember { mutableStateOf("") }
@@ -621,7 +604,7 @@ fun PreferencesScreen(
                         }.padding(vertical = 4.dp)
                     )
                     Spacer(Modifier.height(12.dp))
-                    if (preferences.translatorEngine == "auto") {
+                    if (preferences.translatorEngine == "auto" || preferences.translatorEngine == "mlkit") {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("groq" to "Groq key", "gemini" to "Gemini key").forEach { (id, label) ->
                                 Box(
@@ -834,6 +817,23 @@ fun PreferencesScreen(
             }
         }
 
+        SettingsCategoryHeader(title = "Translation Mode")
+        SettingsGroup(modifier = Modifier.padding(horizontal = 16.dp)) {
+            SettingsRadioOption(
+                title = "Idiomatic",
+                subtitle = "Natural, sense-for-sense translation (Gemini)",
+                selected = preferences.translatorMode != "literal",
+                position = GroupPosition.TOP,
+                onSelect = { onUpdateTranslatorMode("idiomatic") }
+            )
+            SettingsRadioOption(
+                title = "Literal",
+                subtitle = "Close, word-for-word translation (Gemini)",
+                selected = preferences.translatorMode == "literal",
+                position = GroupPosition.BOTTOM,
+                onSelect = { onUpdateTranslatorMode("literal") }
+            )
+        }
         SettingsCategoryHeader(title = "Emoji Pager")
         SettingsGroup(modifier = Modifier.padding(horizontal = 16.dp)) {
             SettingsRadioOption(

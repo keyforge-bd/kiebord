@@ -441,28 +441,57 @@ fun AboutScreen(
                         bugScope.launch {
                             bugReportId = withContext(Dispatchers.IO) {
                                 try {
+                                    val log = DebugLog.read(context).takeLast(3000)
+                                    // Primary relay. Phone got HTTP 405 while VM
+                                    // curl passed (Cloudflare/UA filtering), so
+                                    // use a browser UA + fixed-length body, and
+                                    // fall back to paste.rs plain-text upload.
+                                    fun post(url: String, body: ByteArray, contentType: String): Pair<Int, String> {
+                                        val conn = (java.net.URL(url)
+                                            .openConnection() as java.net.HttpURLConnection).apply {
+                                            requestMethod = "POST"; connectTimeout = 8000; readTimeout = 15000
+                                            doOutput = true
+                                            instanceFollowRedirects = false
+                                            setFixedLengthStreamingMode(body.size)
+                                            setRequestProperty("Content-Type", contentType)
+                                            setRequestProperty("Accept", "application/json, text/plain")
+                                            setRequestProperty("User-Agent",
+                                                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
+                                        }
+                                        conn.outputStream.use { it.write(body) }
+                                        val code = conn.responseCode
+                                        val resp = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                                            ?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
+                                        conn.disconnect()
+                                        return code to resp
+                                    }
                                     val payload = org.json.JSONObject()
                                         .put("name", "kiebord-bug-report")
                                         .put("data", org.json.JSONObject()
-                                            .put("log", DebugLog.read(context).takeLast(3000))
+                                            .put("log", log)
                                             .put("ts", System.currentTimeMillis()))
                                         .toString()
-                                    val conn = (java.net.URL("https://api.restful-api.dev/objects")
-                                        .openConnection() as java.net.HttpURLConnection).apply {
-                                        requestMethod = "POST"; connectTimeout = 8000; readTimeout = 15000
-                                        doOutput = true
-                                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                                        setRequestProperty("Accept", "application/json")
-                                        setRequestProperty("User-Agent", "Kiebord-BugReport/1.0 (Android)")
+                                    val (code, resp) = post(
+                                        "https://api.restful-api.dev/objects",
+                                        payload.toByteArray(Charsets.UTF_8),
+                                        "application/json; charset=utf-8"
+                                    )
+                                    val id = try { org.json.JSONObject(resp).optString("id") } catch (_: Throwable) { "" }
+                                    if (id.isNotBlank()) {
+                                        "Report ID: $id — chat-e ei ID-ta pathao"
+                                    } else {
+                                        val (code2, resp2) = post(
+                                            "https://paste.rs/",
+                                            ("kiebord-bug-report\n" + log).toByteArray(Charsets.UTF_8),
+                                            "text/plain; charset=utf-8"
+                                        )
+                                        val url = resp2.trim()
+                                        if (code2 in 200..299 && url.startsWith("http")) {
+                                            "Report ID: $url — chat-e ei link-ta pathao"
+                                        } else {
+                                            "Upload failed (HTTP $code / $code2)"
+                                        }
                                     }
-                                    conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-                                    val code = conn.responseCode
-                                    val resp = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                                        ?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
-                                    conn.disconnect()
-                                    val id = org.json.JSONObject(resp).optString("id")
-                                    if (id.isNotBlank()) "Report ID: $id — chat-e ei ID-ta pathao"
-                                    else "Upload failed (HTTP $code)"
                                 } catch (e: Throwable) { "Upload failed: ${e.javaClass.simpleName}" }
                             }
                         }

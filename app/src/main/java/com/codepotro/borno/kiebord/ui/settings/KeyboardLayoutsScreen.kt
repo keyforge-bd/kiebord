@@ -548,8 +548,8 @@ fun KeyboardLayoutsScreen(
 
                     AnimatedVisibility(
                         visible = isEnglishExpanded,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
+                        enter = expandVertically(),
+                        exit = shrinkVertically()
                     ) {
                         if (isSingle) {
                             Box(
@@ -616,8 +616,8 @@ fun KeyboardLayoutsScreen(
 
                     AnimatedVisibility(
                         visible = isBanglaExpanded,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
+                        enter = expandVertically(),
+                        exit = shrinkVertically()
                     ) {
                         Box(
                             modifier = Modifier
@@ -669,8 +669,8 @@ fun KeyboardLayoutsScreen(
 
                     AnimatedVisibility(
                         visible = isArabicExpanded,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
+                        enter = expandVertically(),
+                        exit = shrinkVertically()
                     ) {
                         Column(
                             modifier = Modifier
@@ -742,8 +742,8 @@ fun KeyboardLayoutsScreen(
 
                             AnimatedVisibility(
                                 visible = isExpanded,
-                                enter = expandVertically() + fadeIn(),
-                                exit = shrinkVertically() + fadeOut()
+                                enter = expandVertically(),
+                                exit = shrinkVertically()
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -810,8 +810,8 @@ fun KeyboardLayoutsScreen(
                                     val activeCustomSettingsCard = groupCards.find { it.id == selectedCustomSettingsId }
                                     AnimatedVisibility(
                                         visible = activeCustomSettingsCard != null && activeCustomSettingsCard.layoutDef.extraRows.isNotEmpty(),
-                                        enter = expandVertically() + fadeIn(),
-                                        exit = shrinkVertically() + fadeOut()
+                                        enter = expandVertically(),
+                                        exit = shrinkVertically()
                                     ) {
                                         if (activeCustomSettingsCard != null) {
                                             Column(
@@ -965,8 +965,8 @@ private fun ExtraRowsOptionsSection(
 
         AnimatedVisibility(
             visible = isOpen,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
+            enter = expandVertically(),
+            exit = shrinkVertically()
         ) {
             Column(
                 modifier = Modifier
@@ -1053,8 +1053,8 @@ private fun BundledLayoutSectionItem(
 
             AnimatedVisibility(
                 visible = isExpanded,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
+                enter = expandVertically(),
+                exit = shrinkVertically()
             ) {
                 Column(
                     modifier = Modifier
