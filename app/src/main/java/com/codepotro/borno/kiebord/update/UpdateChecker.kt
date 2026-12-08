@@ -22,8 +22,9 @@ import org.json.JSONObject
 object UpdateChecker {
 
     const val RELEASES_REPO = "keyforge-bd/kiebord-releases"
-    private const val LATEST_RELEASE_API =
-        "https://api.github.com/repos/$RELEASES_REPO/releases/latest"
+    // Atom feed instead of api.github.com: no unauthenticated rate limit.
+    private const val LATEST_RELEASE_FEED =
+        "https://github.com/$RELEASES_REPO/releases.atom"
     const val AUTO_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000 // once a day
     private const val PREFS = "update_check"
     private const val KEY_LAST_CHECK = "last_check_ms"
@@ -105,28 +106,51 @@ object UpdateChecker {
      * Throws on network/HTTP errors so UI can show a retry message.
      */
     fun fetchLatestRelease(context: Context): ReleaseInfo? {
-        val connection = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 15_000
-            setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "Kiebord-UpdateCheck")
-        }
-        try {
-            when (connection.responseCode) {
-                HttpURLConnection.HTTP_OK -> {
-                    val body = connection.inputStream.bufferedReader().use { it.readText() }
-                    markChecked(context)
-                    return parseReleaseJson(body)
+        var lastError: Exception? = null
+        repeat(2) { attempt ->
+            try {
+                val connection = (URL(LATEST_RELEASE_FEED).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15_000
+                    readTimeout = 15_000
+                    instanceFollowRedirects = true
+                    setRequestProperty("Accept", "application/atom+xml")
+                    setRequestProperty("User-Agent", "Kiebord-UpdateCheck/1.0 (Android)")
                 }
-                HttpURLConnection.HTTP_NOT_FOUND -> {
-                    markChecked(context)
-                    return null // no release published yet
-                }
-                else -> throw IllegalStateException("GitHub HTTP ${connection.responseCode}")
+                try {
+                    when (connection.responseCode) {
+                        HttpURLConnection.HTTP_OK -> {
+                            val body = connection.inputStream.bufferedReader().use { it.readText() }
+                            markChecked(context)
+                            return parseReleaseAtom(body)
+                        }
+                        HttpURLConnection.HTTP_NOT_FOUND -> {
+                            markChecked(context)
+                            return null
+                        }
+                        403, 429 -> throw IllegalStateException(
+                            "GitHub is rate-limiting right now — please try again in a few minutes")
+                        else -> throw IllegalStateException("GitHub HTTP ${connection.responseCode}")
+                    }
+                } finally { connection.disconnect() }
+            } catch (e: Exception) {
+                lastError = e
+                if (attempt == 0) Thread.sleep(1500)
             }
-        } finally {
-            connection.disconnect()
         }
+        throw lastError ?: IllegalStateException("Update check failed")
+    }
+
+    /** First atom entry tag -> ReleaseInfo with constructed APK URL. */
+    fun parseReleaseAtom(xml: String): ReleaseInfo? {
+        val tag = Regex("""releases/tag/([^"<\s]+)""").find(xml)?.groupValues?.get(1)
+            ?: return null
+        val (code, name) = parseTag(tag) ?: return null
+        val apkName = "Kiebord-$name.apk"
+        return ReleaseInfo(
+            versionCode = code, versionName = name,
+            apkUrl = "https://github.com/$RELEASES_REPO/releases/download/$tag/$apkName",
+            apkName = apkName, sizeBytes = -1L, notes = ""
+        )
     }
 
     /**
