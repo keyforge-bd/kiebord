@@ -604,6 +604,30 @@ fun PreferencesScreen(
                     )
                 ) {
                 Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        "How to get a free API key:\n1. Tap a link below and log in\n2. Tap Create API key\n3. Copy it, paste here and Save\n4. Tap the Test button",
+                        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Get a free Gemini API key ↗",
+                        fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable {
+                            try { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse("https://aistudio.google.com/apikey"))) } catch (_: Exception) {}
+                        }.padding(vertical = 4.dp)
+                    )
+                    Text(
+                        "Get a free Groq API key ↗",
+                        fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable {
+                            try { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse("https://console.groq.com/keys"))) } catch (_: Exception) {}
+                        }.padding(vertical = 4.dp)
+                    )
+                    Spacer(Modifier.height(12.dp))
                     if (preferences.translatorEngine == "auto") {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("groq" to "Groq key", "gemini" to "Gemini key").forEach { (id, label) ->
