@@ -509,7 +509,7 @@ fun TranslateHeaderView(
         // First-design alignment: full-width language pills left/right,
         // swap circle center, X close circle right.
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy((10 * scale).dp)) {
-            LangDropdown(if (isAutoSource && detectedCode != null) "Auto \u00b7 ${effectiveSource.label}" else source.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(0.5f), scale) {
+            LangDropdown(if (isAutoSource && detectedCode != null) "Auto \u00b7 ${effectiveSource.label}" else source.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(if (compactBar) 0.5f else 1f), scale) {
                 pickerForSource = if (pickerForSource == true) null else true
             }
             Box(
@@ -525,7 +525,7 @@ fun TranslateHeaderView(
                     },
                 contentAlignment = Alignment.Center
             ) { Icon(Icons.Outlined.SwapHoriz, "Swap languages", tint = onAccent, modifier = Modifier.size((24 * scale).dp)) }
-            LangDropdown(effectiveTarget.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(0.5f), scale) {
+            LangDropdown(effectiveTarget.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(if (compactBar) 0.5f else 1f), scale) {
                 pickerForSource = if (pickerForSource == false) null else false
             }
             if (compactBar) {
