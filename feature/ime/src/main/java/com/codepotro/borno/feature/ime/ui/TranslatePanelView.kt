@@ -377,7 +377,7 @@ fun TranslateHeaderView(
         // Indicator starts at debounce, not only when the request fires,
         // so the user sees Gemini is on it right after typing stops.
         geminiWorkingSince = System.currentTimeMillis()
-        activeProvider = effectiveEngine
+        activeProvider = if (engine == "auto") "groq" else engine
         geminiState = GeminiIndicatorState.Working
         // Gemini translation (opt-in, user's own key): ONLY this translator
         // source text is sent, only in translator mode, never password
@@ -394,6 +394,7 @@ fun TranslateHeaderView(
             else -> engine
         }
         val geminiKey = if (effectiveEngine == "groq") groqKey else geminiOnlyKey
+        activeProvider = effectiveEngine
         if (geminiKey == null) {
             if (!packReady || correctionMode) { status = "No ${engine.replaceFirstChar { it.uppercase() }} API key saved"; busy = false }
             geminiState = GeminiIndicatorState.Error
