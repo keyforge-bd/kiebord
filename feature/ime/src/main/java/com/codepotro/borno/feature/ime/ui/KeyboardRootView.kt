@@ -2,6 +2,9 @@ package com.codepotro.borno.feature.ime.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -231,7 +234,7 @@ fun KeyboardRootView(
     translatorBarSizePercent: Int = 85,
     translatorEngine: String = "mlkit",
     translatorMode: String = "idiomatic",
-    translatorGeminiModel: String = "gemini-3.8-flash",
+    translatorGeminiModel: String = "gemini-3.5-flash-lite",
     translatorKeepOpen: Boolean = false,
     phoneticAutoCorrect: Boolean = true,
     suggestionChoiceFor: (String) -> String? = { null },
@@ -1526,7 +1529,7 @@ fun KeyboardRootView(
 
     val moreKeysOverlayAlpha by animateFloatAsState(
         targetValue = if (moreKeysState != null) 1f else 0f,
-        animationSpec = tween(durationMillis = 150),
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
         label = "moreKeysOverlayAlpha"
     )
 
@@ -1542,11 +1545,22 @@ fun KeyboardRootView(
             isEmojiOpen -> "emoji"
             else -> "keyboard"
         }
+        val panelLogContext = LocalContext.current
+        LaunchedEffect(activePanel, isTranslateOpen, isToolsDrawerOpen) {
+            com.codepotro.borno.data.DebugLog.log(panelLogContext,
+                "panel=$activePanel translator=$isTranslateOpen tools=$isToolsDrawerOpen")
+        }
         AnimatedContent(
             targetState = activePanel,
             transitionSpec = {
-                (slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 6 } + fadeIn(tween(180))) togetherWith
-                    (slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 6 } + fadeOut(tween(150)))
+                // No crossfade: fading opaque panels over each other caused
+                // ghosting (old + new panel semi-transparent together).
+                // Entering panel slides in fully opaque and covers the old
+                // one; size transform is clipped so height animates in sync
+                // with the IME window instead of jumping.
+                slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 8 } togetherWith
+                    slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 8 } using
+                    SizeTransform(clip = true) { _, _ -> tween(240, easing = FastOutSlowInEasing) }
             },
             label = "panelTransition"
         ) { panel ->
@@ -1620,8 +1634,13 @@ fun KeyboardRootView(
           Column(modifier = Modifier.fillMaxWidth()) {
             AnimatedVisibility(
                 visible = isTranslateOpen,
-                enter = slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 3 } + fadeIn(tween(180)),
-                exit = slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 3 } + fadeOut(tween(150))
+                // expand/shrink animates layout height frame-by-frame so the
+                // IME window (and chat above) moves smoothly, no height jump.
+                // ONE animation for card + background together: slide/fade
+                // on top of shrink made the card leave first and the
+                // background panel close later (glitch look).
+                enter = expandVertically(tween(240, easing = FastOutSlowInEasing), expandFrom = Alignment.Top),
+                exit = shrinkVertically(tween(220, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top)
             ) {
                 TranslateHeaderView(
                     sizePercent = translatorBarSizePercent,
@@ -1721,8 +1740,9 @@ fun KeyboardRootView(
             if (voiceInputState is VoiceInputState.Listening) {
               AnimatedVisibility(
                 visible = true,
-                enter = slideInVertically(tween(200, easing = FastOutSlowInEasing)) { it / 2 } + fadeIn(tween(160)),
-                exit = fadeOut(tween(120))
+                enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) +
+                    slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 3 },
+                exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing))
               ) {
                 SpeakNowBar(
                     statusText = voiceInputState.statusText,
@@ -2124,7 +2144,7 @@ fun KeyboardRootView(
                     // 3. Right edge key: Voice key with filled mic icon
                     if (voiceTypingEnabled) {
                         val isVoiceActive = voiceInputState is VoiceInputState.Listening
-                        val micIconSize = (22.5f * scaleFactor).coerceAtLeast(17f).dp
+                        val micIconSize = (20f * scaleFactor).coerceAtLeast(16f).dp
 
                         val activeAlpha = if (isVoiceActive) {
                             val infiniteTransition = rememberInfiniteTransition(label = "VoicePulse")
@@ -2149,6 +2169,7 @@ fun KeyboardRootView(
                         }
                         Box(
                             modifier = Modifier
+                                .padding(end = 4.dp)
                                 .size(micButtonSize)
                                 .clip(CircleShape)
                                 .background(micBgColor)
@@ -3054,7 +3075,9 @@ fun KeyboardRootView(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(bottom = totalBottomPadding)
+                        // Slight top gap so toolbar/panels don't hug the
+                        // rounded top border (user-approved, +6dp only).
+                        .padding(top = 6.dp, bottom = totalBottomPadding)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         KeyboardInnerContent()
@@ -3866,7 +3889,7 @@ private fun SpeakNowBar(
             modifier = Modifier.weight(1f), textAlign = TextAlign.Center
         )
         Box(
-            Modifier.size(42.dp).clip(CircleShape)
+            Modifier.padding(end = 4.dp).size(34.dp).clip(CircleShape)
                 .background(colorScheme.accentColor)
                 .clickable { onMic() },
             contentAlignment = Alignment.Center
@@ -3874,7 +3897,7 @@ private fun SpeakNowBar(
             Icon(
                 painter = painterResource(R.drawable.ic_mic),
                 contentDescription = "Pause voice typing",
-                tint = Color.White, modifier = Modifier.size(23.dp)
+                tint = Color.White, modifier = Modifier.size(20.dp)
             )
         }
     }

@@ -35,7 +35,8 @@ fun PanelSlideIn(
     val slidePx = with(LocalDensity.current) { slideDistance.toPx() }
     Box(
         modifier = modifier.graphicsLayer {
-            alpha = progress.value
+            // Opaque slide only: alpha fade over the keys made panels look
+            // semi-transparent/ghosted during the transition.
             translationY = (1f - progress.value) * slidePx
         }
     ) {

@@ -39,6 +39,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.codepotro.borno.kiebord.R
 import com.codepotro.borno.kiebord.update.UpdateCheckCard
+import com.codepotro.borno.data.DebugLog
 
 private const val GITHUB_REPO_URL = "https://github.com/JayedAhsan/Kiebord"
 private const val GITHUB_ISSUES_URL = "https://github.com/JayedAhsan/Kiebord/issues"
@@ -365,6 +370,116 @@ fun AboutScreen(
         Spacer(modifier = Modifier.height(28.dp))
 
         UpdateCheckCard()
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Debug log: event/error/timing only, no typed text or API key.
+        var debugLogText by remember { mutableStateOf("") }
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Text("Debug log", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+            Text("Gemini result, panel events, crashes. No typed text or API key is logged.",
+                fontSize = 12.sp, color = colors.textSecondary)
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(colors.accent)
+                    .clickable { debugLogText = DebugLog.read(context) }
+                    .padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("Show log", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(colors.accent)
+                    .clickable {
+                        val log = DebugLog.read(context); debugLogText = log
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Kiebord debug log", log))
+                        Toast.makeText(context, "Debug log copied", Toast.LENGTH_SHORT).show()
+                    }
+                    .padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("Copy log", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(colors.accent)
+                    .clickable {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "Kiebord debug log")
+                            putExtra(Intent.EXTRA_TEXT, DebugLog.read(context))
+                        }
+                        context.startActivity(Intent.createChooser(send, "Share debug log"))
+                    }
+                    .padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("Share", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            // Opt-in bug upload (default OFF): only on explicit tap.
+            val bugPrefs = remember { context.getSharedPreferences("kiebord_debug", Context.MODE_PRIVATE) }
+            var bugUploadOn by remember { mutableStateOf(bugPrefs.getBoolean("bug_upload", false)) }
+            var bugReportId by remember { mutableStateOf("") }
+            val bugScope = rememberCoroutineScope()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Bug report upload", fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary, modifier = Modifier.weight(1f))
+                Box(modifier = Modifier.clip(RoundedCornerShape(50))
+                    .background(if (bugUploadOn) colors.accent else colors.accent.copy(alpha = 0.25f))
+                    .clickable {
+                        bugUploadOn = !bugUploadOn
+                        bugPrefs.edit().putBoolean("bug_upload", bugUploadOn).apply()
+                    }
+                    .padding(horizontal = 14.dp, vertical = 7.dp)) {
+                    Text(if (bugUploadOn) "ON" else "OFF", color = Color.White,
+                        fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Text("Off by default. If ON and you tap Send, only the debug log above " +
+                "(events, error codes, timings) is uploaded to a free relay so Muse can check it. " +
+                "Typed text and your API key are NEVER included.",
+                fontSize = 12.sp, color = colors.textSecondary)
+            if (bugUploadOn) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(colors.accent)
+                    .clickable {
+                        bugReportId = "Sending…"
+                        bugScope.launch {
+                            bugReportId = withContext(Dispatchers.IO) {
+                                try {
+                                    val payload = org.json.JSONObject()
+                                        .put("name", "kiebord-bug-report")
+                                        .put("data", org.json.JSONObject()
+                                            .put("log", DebugLog.read(context).takeLast(6000))
+                                            .put("ts", System.currentTimeMillis()))
+                                        .toString()
+                                    val conn = (java.net.URL("https://api.restful-api.dev/objects")
+                                        .openConnection() as java.net.HttpURLConnection).apply {
+                                        requestMethod = "POST"; connectTimeout = 8000; readTimeout = 15000
+                                        doOutput = true
+                                        setRequestProperty("Content-Type", "application/json")
+                                    }
+                                    conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                                    val code = conn.responseCode
+                                    val resp = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                                        ?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
+                                    conn.disconnect()
+                                    val id = org.json.JSONObject(resp).optString("id")
+                                    if (id.isNotBlank()) "Report ID: $id — chat-e ei ID-ta pathao"
+                                    else "Upload failed (HTTP $code)"
+                                } catch (e: Throwable) { "Upload failed: ${e.javaClass.simpleName}" }
+                            }
+                        }
+                    }
+                    .padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("Send bug report", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (bugReportId.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(bugReportId, fontSize = 12.sp, color = colors.textSecondary)
+                }
+            }
+            if (debugLogText.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(debugLogText, fontSize = 11.sp, color = colors.textSecondary,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(colors.accent.copy(alpha = 0.08f)).padding(10.dp))
+            }
+        }
 
         Spacer(modifier = Modifier.height(28.dp))
 

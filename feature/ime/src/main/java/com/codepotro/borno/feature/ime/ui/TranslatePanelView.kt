@@ -204,7 +204,7 @@ fun TranslateHeaderView(
     LaunchedEffect(geminiState, geminiWorkingSince) {
         when (geminiState) {
             GeminiIndicatorState.Working -> {}
-            GeminiIndicatorState.Done -> { delay(650); geminiState = GeminiIndicatorState.Idle }
+            GeminiIndicatorState.Done -> { delay(800); geminiState = GeminiIndicatorState.Idle }
             GeminiIndicatorState.Error -> { delay(1400); geminiState = GeminiIndicatorState.Idle }
             GeminiIndicatorState.Idle -> {}
         }
@@ -384,7 +384,8 @@ fun TranslateHeaderView(
         delay(400)
         if (currentInput.trim() != text) return@LaunchedEffect
         busy = true
-        val (result, _) = try {
+        val geminiT0 = System.currentTimeMillis()
+        val (result, geminiError) = try {
             geminiTranslate(geminiKey, geminiModel, text, effectiveSource.label, effectiveTarget.label, translationMode)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -393,16 +394,26 @@ fun TranslateHeaderView(
         }
         if (currentInput.trim() != text) return@LaunchedEffect
         busy = false
+        com.codepotro.borno.data.DebugLog.log(context,
+            "gemini model=$geminiModel mode=$translationMode " +
+            if (result != null) "OK ${System.currentTimeMillis() - geminiT0}ms"
+            else "FAIL $geminiError ${System.currentTimeMillis() - geminiT0}ms")
         geminiState = if (result != null) GeminiIndicatorState.Done else GeminiIndicatorState.Error
         if (result != null) {
             geminiAppliedFor = geminiAppliedKey
             output = result; status = ""
-        } else if (correctionMode) {
-            status = "Gemini is busy — text left unchanged"
-        } else if (!packReady) {
-            status = "Gemini is busy — on-device translation will work once the pack downloads"
+        } else {
+            // Always show WHY amber: error reason was discarded before, so
+            // user saw yellow -> grey with no explanation.
+            status = when {
+                geminiError.contains("429") -> "Gemini limit reached (429) — on-device result shown"
+                geminiError.contains("400") || geminiError.contains("403") ->
+                    "Gemini key/model rejected ($geminiError) — check Settings > Gemini test"
+                geminiError.contains("404") -> "Gemini model not found — check Settings > Gemini test"
+                correctionMode -> "Gemini failed ($geminiError) — text left unchanged"
+                else -> "Gemini failed ($geminiError) — on-device result shown"
+            }
         }
-        // Gemini error with pack ready: ML Kit instant result stays, no noise.
     }
 
     // Live translated composing text in the editor/send box (Gboard-style).
@@ -442,7 +453,9 @@ fun TranslateHeaderView(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .animateContentSize(tween(220, easing = FastOutSlowInEasing))
+            // No animateContentSize: it ran on its own timing, so the card
+            // background closed after the content. Outer expand/shrink is
+            // the single animation for card + background together.
             .padding(horizontal = (12 * scale).dp, vertical = (6 * scale).dp)
     ) {
         // First-design alignment: full-width language pills left/right,
@@ -477,8 +490,11 @@ fun TranslateHeaderView(
 
         AnimatedVisibility(
             visible = pickerForSource != null,
-            enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
-            exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+            // Single height animation, no fade: chips open below the
+            // pills and above the typing bar, which stays put — fade made
+            // chips ghost over the bar and the bar looked replaced.
+            enter = expandVertically(tween(240, easing = FastOutSlowInEasing), expandFrom = Alignment.Top),
+            exit = shrinkVertically(tween(220, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top)
         ) {
         Column {
         run { val forSource = lastPickerForSource
@@ -750,15 +766,16 @@ private fun GeminiIndicator(
                     val pop = remember(state) { Animatable(0.6f) }
                     LaunchedEffect(state) { pop.animateTo(1.15f, tween(180)); pop.animateTo(1f, tween(160)) }
                     val color = if (state == GeminiIndicatorState.Done) Color(0xFF34A853) else Color(0xFFF9AB00)
-                    Canvas(Modifier.size(18.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }) {
+                    Canvas(Modifier.size(20.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }) {
                         if (state == GeminiIndicatorState.Done) {
+                            drawCircle(color, radius = size.minDimension / 2f)
                             val w = size.width; val h = size.height
                             val check = Path().apply {
                                 moveTo(w * 0.18f, h * 0.55f)
                                 lineTo(w * 0.42f, h * 0.78f)
                                 lineTo(w * 0.84f, h * 0.24f)
                             }
-                            drawPath(check, color, style = Stroke(width = w * 0.16f, cap = StrokeCap.Round))
+                            drawPath(check, Color.White, style = Stroke(width = w * 0.16f, cap = StrokeCap.Round))
                         } else {
                             drawPath(sparklePath(size.minDimension), color)
                         }

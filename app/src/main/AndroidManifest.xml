@@ -158,6 +158,7 @@
             android:directBootAware="true"
             android:icon="@mipmap/ic_launcher"
             android:label="@string/ime_name"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:permission="android.permission.BIND_INPUT_METHOD">
             <intent-filter>
                 <action android:name="android.view.InputMethod" />

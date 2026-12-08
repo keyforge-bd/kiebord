@@ -462,6 +462,8 @@ class KiebordService : InputMethodService() {
 
     override fun onCreate() {
         super.onCreate()
+        com.codepotro.borno.data.DebugLog.installCrashHandler(this)
+        com.codepotro.borno.data.DebugLog.log(this, "service onCreate")
         preferencesRepo = KiebordPreferencesRepository.getInstance(this)
         layoutRepo = LayoutRepository.getInstance(this)
         languagePackRepo = LanguagePackRepository.getInstance(this)
@@ -670,6 +672,14 @@ class KiebordService : InputMethodService() {
 
     override fun onConfigureWindow(win: Window, isFullscreen: Boolean, isCandidatesOnly: Boolean) {
         super.onConfigureWindow(win, false, isCandidatesOnly)
+        // Single background surface: the app Material theme's default teal
+        // window background flashed through on panel height changes.
+        // Transparent window bg lets only the keyboard container draw.
+        try {
+            win.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+            win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            win.decorView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        } catch (_: Exception) {}
         lifecycleOwner.attachToView(win.decorView)
         updateWindowLayoutForFloating(preferencesState.isFloatingMode)
         syncNavigationBarAppearance(win)

@@ -37,6 +37,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -634,8 +638,7 @@ fun PreferencesScreen(
                     var modelMenuOpen by remember { mutableStateOf(false) }
                     val geminiModels = listOf(
                         "gemini-3.5-flash-lite", "gemini-3.8-flash",
-                        "gemini-3.6-flash", "gemini-3.1-flash-lite",
-                        "gemini-4-hydrogen"
+                        "gemini-3.6-flash", "gemini-3.1-flash-lite"
                     )
                     Box {
                         Row(
@@ -702,6 +705,62 @@ fun PreferencesScreen(
                                 }
                                 .padding(horizontal = 18.dp, vertical = 9.dp)
                         ) { Text("Fast (Flash-Lite)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    // Gemini test: key/model/latency check user can run.
+                    var testResult by remember { mutableStateOf("") }
+                    var testing by remember { mutableStateOf(false) }
+                    val testScope = rememberCoroutineScope()
+                    Box(
+                        modifier = Modifier.clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.primary)
+                            .clickable(enabled = !testing) {
+                                testing = true; testResult = "Testing…"
+                                testScope.launch {
+                                    testResult = withContext(Dispatchers.IO) {
+                                        val key = GeminiKeyStore.load(ctx)
+                                        if (key.isNullOrBlank()) "No API key saved"
+                                        else try {
+                                            val t0 = System.currentTimeMillis()
+                                            val model = preferences.translatorGeminiModel.trim()
+                                                .removePrefix("models/").ifBlank { "gemini-3.5-flash-lite" }
+                                            val conn = (java.net.URL(
+                                                "https://generativelanguage.googleapis.com/v1beta/models/" +
+                                                java.net.URLEncoder.encode(model, "UTF-8") + ":generateContent")
+                                                .openConnection() as java.net.HttpURLConnection).apply {
+                                                requestMethod = "POST"; connectTimeout = 8000; readTimeout = 15000
+                                                doOutput = true
+                                                setRequestProperty("Content-Type", "application/json")
+                                                setRequestProperty("x-goog-api-key", key.filter { !it.isWhitespace() })
+                                            }
+                                            conn.outputStream.use { it.write(
+                                                "{\"contents\":[{\"parts\":[{\"text\":\"Reply with OK\"}]}],\"generationConfig\":{\"maxOutputTokens\":8}}"
+                                                    .toByteArray(Charsets.UTF_8)) }
+                                            val code = conn.responseCode
+                                            val ms = System.currentTimeMillis() - t0
+                                            val errBody = if (code in 200..299) "" else try {
+                                                conn.errorStream?.bufferedReader(Charsets.UTF_8)?.readText()
+                                                    ?.replace(Regex("\\s+"), " ")?.take(160) ?: ""
+                                            } catch (_: Throwable) { "" }
+                                            conn.disconnect()
+                                            if (code in 200..299) "Gemini OK — $model, ${ms}ms"
+                                            else "Gemini error HTTP $code — " + (if (errBody.isNotBlank()) errBody else when (code) {
+                                                400, 403 -> "key or model rejected"
+                                                404 -> "model not found"
+                                                429 -> "limit/quota reached"
+                                                503 -> "Gemini busy, try again"
+                                                else -> "see Google AI Studio"
+                                            })
+                                        } catch (e: Throwable) { "Gemini test failed: ${e.javaClass.simpleName}" }
+                                    }
+                                    testing = false
+                                }
+                            }
+                            .padding(horizontal = 18.dp, vertical = 9.dp)
+                    ) { Text(if (testing) "Testing…" else "Test Gemini", color = MaterialTheme.colorScheme.onPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                    if (testResult.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(testResult, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
