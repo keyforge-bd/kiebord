@@ -772,6 +772,9 @@ fun TranslateHeaderView(
                 // Smooth popup enter (v27): content slide/fade inside
                 // final bounds, opaque card, no height change.
                 PanelSlideIn(slideDistance = 8.dp, durationMillis = 180) {
+                  val popupScroll = rememberScrollState()
+                  var popupHeightPx by remember { mutableStateOf(0) }
+                  Box {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth(0.96f)
@@ -780,7 +783,8 @@ fun TranslateHeaderView(
                             .clip(RoundedCornerShape(20.dp))
                             .background(colorScheme.containerBackground.copy(alpha = 1f))
                             .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.18f), RoundedCornerShape(20.dp))
-                            .verticalScroll(rememberScrollState())
+                            .onSizeChanged { popupHeightPx = it.height }
+                            .verticalScroll(popupScroll)
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         val forSource = lastPickerForSource
@@ -845,6 +849,22 @@ fun TranslateHeaderView(
                         }
                         Spacer(Modifier.height(6.dp))
                     }
+                    // Thin scroll indicator on the right edge.
+                    if (popupScroll.maxValue > 0 && popupHeightPx > 0) {
+                        val density = LocalDensity.current
+                        val total = popupHeightPx + popupScroll.maxValue
+                        val thumbH = with(density) { (popupHeightPx.toFloat() * popupHeightPx / total).toDp() }
+                        val thumbY = with(density) { ((popupHeightPx - popupHeightPx.toFloat() * popupHeightPx / total) * popupScroll.value / popupScroll.maxValue).toDp() }
+                        Box(
+                            Modifier.align(Alignment.TopEnd)
+                                .padding(end = 3.dp)
+                                .offset(y = thumbY)
+                                .width(3.dp).height(thumbH)
+                                .clip(RoundedCornerShape(50))
+                                .background(colorScheme.keyForeground.copy(alpha = 0.35f))
+                        )
+                    }
+                  }
                 }
             }
         }
