@@ -851,7 +851,7 @@ fun PreferencesScreen(
             )
             SettingsRadioOption(
                 title = "Literal",
-                subtitle = "Close, word-for-word translation",
+                subtitle = "Close, word-for-word translation (on-device)",
                 selected = preferences.translatorMode == "literal",
                 position = GroupPosition.BOTTOM,
                 onSelect = { onUpdateTranslatorMode("literal") }

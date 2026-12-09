@@ -356,7 +356,13 @@ fun TranslateHeaderView(
     var offlineErrorShown by remember { mutableStateOf(false) }
     // Incognito fields promise no personalized learning: on-device only,
     // same as password fields. Source text must not go to Gemini/Groq.
-    val useGemini = (engine == "gemini" || engine == "groq" || engine == "auto") && !isPasswordField && !isIncognitoMode
+    // Literal mode is on-device ML Kit only (user 2026-12-10: cloud
+    // word-for-word output was worse than the phone's own result), so no
+    // Gemini/Groq request in Literal; Idiomatic keeps the cloud path.
+    // cloudEngine (logo/padding) stays true in Literal so the logo tap
+    // can still apply Idiomatic and regenerate — design unchanged.
+    val cloudEngine = (engine == "gemini" || engine == "groq" || engine == "auto") && !isPasswordField && !isIncognitoMode
+    val useGemini = cloudTranslationAllowed(engine, appliedMode, isPasswordField, isIncognitoMode)
     LaunchedEffect(input) { selection = null }
 
     val translator = remember(effectiveSource, effectiveTarget) {
@@ -496,7 +502,8 @@ fun TranslateHeaderView(
         } else if (packReady) mlKitTranslate(text, fallbackNote = offlineNote, appliedKey = geminiAppliedKey)
         if (!useGemini) {
             geminiState = GeminiIndicatorState.Idle
-            if (correctionMode) status = "Add API key in Settings for better translation"
+            // Literal is on-device by choice — no API-key nag there.
+            if (correctionMode && appliedMode != "literal") status = "Add API key in Settings for better translation"
             if (!packReady) busy = false
             return@LaunchedEffect
         }
@@ -742,7 +749,7 @@ fun TranslateHeaderView(
         Row(
             modifier = Modifier.fillMaxWidth().height(barHeight.dp).clip(RoundedCornerShape(26.dp))
                 .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.35f), RoundedCornerShape(26.dp))
-                .padding(start = (16 * scale).dp, top = (8 * scale).dp, end = ((if (useGemini) 40 else 16) * scale).dp, bottom = (8 * scale).dp),
+                .padding(start = (16 * scale).dp, top = (8 * scale).dp, end = ((if (cloudEngine) 40 else 16) * scale).dp, bottom = (8 * scale).dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val cursorAlpha by rememberInfiniteTransition(label = "cursor").animateFloat(
@@ -825,7 +832,7 @@ fun TranslateHeaderView(
                 }
             }
         }
-        if (useGemini) {
+        if (cloudEngine) {
             GeminiIndicator(
                 state = geminiState,
                 provider = activeProvider,
@@ -1026,7 +1033,7 @@ fun TranslateHeaderView(
         Row(
             modifier = Modifier.fillMaxWidth().height(barHeight.dp).clip(RoundedCornerShape(26.dp))
                 .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.35f), RoundedCornerShape(26.dp))
-                .padding(start = (16 * scale).dp, top = (8 * scale).dp, end = ((if (useGemini) 40 else 16) * scale).dp, bottom = (8 * scale).dp),
+                .padding(start = (16 * scale).dp, top = (8 * scale).dp, end = ((if (cloudEngine) 40 else 16) * scale).dp, bottom = (8 * scale).dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val cursorAlpha by rememberInfiniteTransition(label = "cursor").animateFloat(
@@ -1109,7 +1116,7 @@ fun TranslateHeaderView(
                 }
             }
         }
-        if (useGemini) {
+        if (cloudEngine) {
             GeminiIndicator(
                 state = geminiState,
                 provider = activeProvider,
@@ -1326,6 +1333,21 @@ private fun LangPill(label: String, bg: Color, fg: Color, modifier: Modifier = M
     ) { Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
 }
 
+
+/**
+ * Cloud (Gemini/Groq) gate: Idiomatic only. Literal mode runs on-device
+ * ML Kit alone — no cloud request, no quota use. Password/incognito
+ * fields and the on-device engine never use cloud in any mode.
+ * Internal so unit tests can verify the gate.
+ */
+internal fun cloudTranslationAllowed(
+    engine: String,
+    appliedMode: String,
+    isPasswordField: Boolean,
+    isIncognitoMode: Boolean
+): Boolean =
+    (engine == "gemini" || engine == "groq" || engine == "auto") &&
+        appliedMode != "literal" && !isPasswordField && !isIncognitoMode
 
 /**
  * Gemini prompt per translation mode. Idiomatic (bhabanubad) must clearly

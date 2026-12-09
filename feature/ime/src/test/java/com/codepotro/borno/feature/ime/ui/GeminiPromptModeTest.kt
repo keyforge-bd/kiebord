@@ -1,5 +1,6 @@
 package com.codepotro.borno.feature.ime.ui
 
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -30,6 +31,19 @@ class GeminiPromptModeTest {
         val b = geminiPrompt(text, "Bangla", "Bangla", "literal")
         assertTrue(a.contains("Correct the spelling"))
         assertTrue(b.contains("Correct the spelling"))
+    }
+
+    @Test
+    fun literalModeNeverUsesCloud() {
+        // Literal = on-device ML Kit only, every cloud engine.
+        for (engine in listOf("auto", "gemini", "groq")) {
+            assertFalse(cloudTranslationAllowed(engine, "literal", false, false))
+            assertTrue(cloudTranslationAllowed(engine, "idiomatic", false, false))
+        }
+        // On-device engine / password / incognito: no cloud in any mode.
+        assertFalse(cloudTranslationAllowed("mlkit", "idiomatic", false, false))
+        assertFalse(cloudTranslationAllowed("auto", "idiomatic", true, false))
+        assertFalse(cloudTranslationAllowed("auto", "idiomatic", false, true))
     }
 
     @Test
