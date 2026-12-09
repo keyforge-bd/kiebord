@@ -546,7 +546,11 @@ fun KeyboardLayoutsScreen(
                         onDirectToggle = if (isSingle) { { handleToggleLayout(englishCards.first()) } } else null
                     )
 
-                    if (isEnglishExpanded) {
+                    AnimatedVisibility(
+                        visible = isEnglishExpanded,
+                        enter = expandVertically(),
+                        exit = shrinkVertically()
+                    ) {
                         if (isSingle) {
                             Box(
                                 modifier = Modifier
@@ -610,7 +614,11 @@ fun KeyboardLayoutsScreen(
                         onToggleExpand = { isBanglaExpanded = !isBanglaExpanded }
                     )
 
-                    if (isBanglaExpanded) {
+                    AnimatedVisibility(
+                        visible = isBanglaExpanded,
+                        enter = expandVertically(),
+                        exit = shrinkVertically()
+                    ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -659,7 +667,11 @@ fun KeyboardLayoutsScreen(
                         onDirectToggle = { handleToggleLayout(arabicCard) }
                     )
 
-                    if (isArabicExpanded) {
+                    AnimatedVisibility(
+                        visible = isArabicExpanded,
+                        enter = expandVertically(),
+                        exit = shrinkVertically()
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -728,7 +740,11 @@ fun KeyboardLayoutsScreen(
                                 }
                             )
 
-                            if (isExpanded) {
+                            AnimatedVisibility(
+                                visible = isExpanded,
+                                enter = expandVertically(),
+                                exit = shrinkVertically()
+                            ) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -792,7 +808,11 @@ fun KeyboardLayoutsScreen(
                                     }
 
                                     val activeCustomSettingsCard = groupCards.find { it.id == selectedCustomSettingsId }
-                                    if (activeCustomSettingsCard != null && activeCustomSettingsCard.layoutDef.extraRows.isNotEmpty()) {
+                                    AnimatedVisibility(
+                                        visible = activeCustomSettingsCard != null && activeCustomSettingsCard.layoutDef.extraRows.isNotEmpty(),
+                                        enter = expandVertically(),
+                                        exit = shrinkVertically()
+                                    ) {
                                         if (activeCustomSettingsCard != null) {
                                             Column(
                                                 modifier = Modifier
@@ -943,7 +963,11 @@ private fun ExtraRowsOptionsSection(
             )
         }
 
-        if (isOpen) {
+        AnimatedVisibility(
+            visible = isOpen,
+            enter = expandVertically(),
+            exit = shrinkVertically()
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1027,7 +1051,11 @@ private fun BundledLayoutSectionItem(
                 onDirectToggle = { onToggleLayout(card) }
             )
 
-            if (isExpanded) {
+            AnimatedVisibility(
+                visible = isExpanded,
+                enter = expandVertically(),
+                exit = shrinkVertically()
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

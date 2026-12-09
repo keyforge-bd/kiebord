@@ -358,7 +358,11 @@ fun CorrectionsSuggestionsScreen(
                         )
                     }
 
-                    if (preferences.autoSpaceAfterSuggestion) {
+                    AnimatedVisibility(
+                        visible = preferences.autoSpaceAfterSuggestion,
+                        enter = expandVertically(),
+                        exit = shrinkVertically()
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()

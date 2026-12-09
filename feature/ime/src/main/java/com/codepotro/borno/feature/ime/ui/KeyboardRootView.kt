@@ -1532,8 +1532,13 @@ fun KeyboardRootView(
     }
     val bgImageSpec = colorScheme.themeSpec?.background?.image
 
-    // Animation OFF (v33): instant overlay, no fade.
-    val moreKeysOverlayAlpha = if (moreKeysState != null) 1f else 0f
+    // More-keys overlay fade restored (v35): was always fine, removed
+    // only in the v33 all-off sweep.
+    val moreKeysOverlayAlpha by animateFloatAsState(
+        targetValue = if (moreKeysState != null) 1f else 0f,
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "moreKeysOverlayAlpha"
+    )
 
     var translatorStatus by remember { mutableStateOf("") }
     var packRetryRequest by remember { mutableStateOf(0) }
@@ -3119,8 +3124,11 @@ fun KeyboardRootView(
                 // Translator status at the very bottom of the keyboard:
                 // absolute overlay in reserved space, fade in/out only —
                 // appearing/disappearing never moves the keyboard/bar.
-                // Animation OFF (v33): status strip instant show/hide.
-                val statusAlpha = if (isTranslateOpen && translatorStatus.isNotEmpty()) 1f else 0f
+                val statusAlpha by animateFloatAsState(
+                    targetValue = if (isTranslateOpen && translatorStatus.isNotEmpty()) 1f else 0f,
+                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                    label = "translatorStatusAlpha"
+                )
                 if (statusAlpha > 0.01f && translatorStatus.isNotEmpty()) {
                     Box(
                         modifier = Modifier

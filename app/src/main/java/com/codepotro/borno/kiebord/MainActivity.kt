@@ -517,9 +517,21 @@ fun KiebordSettingsApp(
         }
     }
 
-    // Animation OFF (v33): no predictive-back scale/slide transform;
-    // back still navigates instantly when the gesture completes.
-    val predictiveModifier = Modifier
+    // Predictive-back transform restored (v35): main-app animation that
+    // was always fine, removed only in the v33 all-off sweep.
+    val predictiveModifier = if (isPredictiveBackActive) {
+        Modifier.graphicsLayer {
+            val scale = 1f - (predictiveProgress * 0.08f)
+            scaleX = scale
+            scaleY = scale
+            translationX = predictiveProgress * 48.dp.toPx()
+            alpha = 1f
+            shape = RoundedCornerShape((predictiveProgress * 20f).dp)
+            clip = true
+        }
+    } else {
+        Modifier
+    }
 
     Column(
         modifier = Modifier

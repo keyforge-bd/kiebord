@@ -14,8 +14,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -302,7 +300,11 @@ fun ClipboardSettingsScreen(
                     )
                 }
 
-                if (autoDeleteEnabled) {
+                AnimatedVisibility(
+                    visible = autoDeleteEnabled,
+                    enter = expandVertically(),
+                    exit = shrinkVertically()
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -894,8 +896,8 @@ fun ClipboardManagerScreen(
 
         AnimatedVisibility(
             visible = filteredClips.isNotEmpty() || isSelectionMode,
-            enter = EnterTransition.None,
-            exit = ExitTransition.None,
+            enter = slideInVertically { it / 2 },
+            exit = slideOutVertically { it / 2 },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 16.dp, start = 16.dp, end = 16.dp)
