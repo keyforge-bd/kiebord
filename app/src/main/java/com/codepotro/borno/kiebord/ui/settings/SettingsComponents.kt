@@ -230,11 +230,8 @@ fun SettingsUnifiedTopBar(
             .padding(start = 20.dp, end = 20.dp, top = 26.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        AnimatedContent(
-            targetState = isMain,
-            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(180)) },
-            label = "TopBarIconTransition"
-        ) { mainState ->
+        run {
+            val mainState = isMain
             if (mainState) {
                 Image(
                     painter = painterResource(R.drawable.ic_launcher),
@@ -260,12 +257,9 @@ fun SettingsUnifiedTopBar(
 
         Spacer(modifier = Modifier.width(16.dp))
 
-        AnimatedContent(
-            targetState = title to subtitle,
-            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(180)) },
-            label = "TopBarTitleTransition",
-            modifier = Modifier.weight(1f)
-        ) { (t, s) ->
+        Column(modifier = Modifier.weight(1f)) {
+            val t = title
+            val s = subtitle
             Column {
                 if (isMain) {
                     MorphGreetingText(

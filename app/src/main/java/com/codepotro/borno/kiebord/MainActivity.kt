@@ -488,7 +488,7 @@ fun KiebordSettingsApp(
             scaleX = scale
             scaleY = scale
             translationX = predictiveProgress * 48.dp.toPx()
-            alpha = 1f - (predictiveProgress * 0.2f)
+            alpha = 1f
             shape = RoundedCornerShape((predictiveProgress * 20f).dp)
             clip = true
         }
@@ -499,6 +499,7 @@ fun KiebordSettingsApp(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(LocalSettingsColors.current.background)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -517,23 +518,11 @@ fun KiebordSettingsApp(
                 .weight(1f)
                 .then(predictiveModifier)
         ) {
-            AnimatedContent(
-                targetState = currentScreen,
-                transitionSpec = {
-                    // Opaque slide only, no crossfade: fading two settings
-                    // screens over each other ghosted text during scroll/
-                    // navigation. Each screen also paints an opaque
-                    // background below so nothing shows through.
-                    if (targetState == SettingsScreen.Main) {
-                        slideInHorizontally(tween(260, easing = androidx.compose.animation.core.LinearOutSlowInEasing)) { -it / 4 } togetherWith
-                                androidx.compose.animation.ExitTransition.None
-                    } else {
-                        slideInHorizontally(tween(260, easing = androidx.compose.animation.core.LinearOutSlowInEasing)) { it / 4 } togetherWith
-                                androidx.compose.animation.ExitTransition.None
-                    }
-                },
-                label = "SettingsInnerContentTransition"
-            ) { screen ->
+            // Single-screen instant swap: AnimatedContent kept old+new
+            // screens composed during the slide, ghosting text over each
+            // other. One opaque screen at a time, no crossfade/alpha.
+            run {
+                val screen = currentScreen
               Box(
                 modifier = Modifier
                     .fillMaxSize()

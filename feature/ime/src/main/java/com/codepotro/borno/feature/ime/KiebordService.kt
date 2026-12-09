@@ -670,16 +670,39 @@ class KiebordService : InputMethodService() {
         } catch (_: Exception) {}
     }
 
+    private fun applyOpaqueWindowBackground(win: Window) {
+        try {
+            if (preferencesState.isFloatingMode && !isCompactHardwareBarMode()) {
+                win.setBackgroundDrawable(
+                    android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
+                )
+                win.decorView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                return
+            }
+            val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val headroomPx = ((if (isLandscape) 28f else 56f) * resources.displayMetrics.density).roundToInt()
+            val solid = android.graphics.drawable.ColorDrawable(resolveNavigationBarColor().toArgb())
+            val layers = android.graphics.drawable.LayerDrawable(arrayOf(solid))
+            layers.setLayerInsetTop(0, headroomPx)
+            win.setBackgroundDrawable(layers)
+            win.decorView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        } catch (_: Exception) {}
+    }
+
     override fun onConfigureWindow(win: Window, isFullscreen: Boolean, isCandidatesOnly: Boolean) {
         super.onConfigureWindow(win, false, isCandidatesOnly)
-        // Single background surface: the app Material theme's default teal
-        // window background flashed through on panel height changes.
-        // Transparent window bg lets only the keyboard container draw.
+        // OPAQUE window background: a translucent/transparent IME window
+        // let the system Material teal dim flash over the WHOLE screen on
+        // panel height changes (device video). Solid container colour,
+        // inset below the key-popup headroom so the chat above the
+        // keyboard stays visible; no dim, no window animation.
         try {
-            win.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+            applyOpaqueWindowBackground(win)
             win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            win.attributes = win.attributes.apply { dimAmount = 0f }
-            win.decorView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            win.attributes = win.attributes.apply {
+                dimAmount = 0f
+                windowAnimations = 0
+            }
         } catch (_: Exception) {}
         lifecycleOwner.attachToView(win.decorView)
         updateWindowLayoutForFloating(preferencesState.isFloatingMode)
@@ -745,6 +768,7 @@ class KiebordService : InputMethodService() {
             }
             androidx.compose.runtime.LaunchedEffect(colorScheme) {
                 syncNavigationBarAppearance()
+                window?.window?.let { applyOpaqueWindowBackground(it) }
             }
 
             val density = LocalDensity.current

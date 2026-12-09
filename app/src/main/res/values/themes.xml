@@ -1,13 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- IME window: fully transparent, no preview, no dim. The default
-         Material theme teal window background flashed through on panel
-         height changes / keyboard open. -->
-    <style name="Theme.KiebordIme" parent="@android:style/Theme.Translucent.NoTitleBar">
-        <item name="android:windowBackground">@android:color/transparent</item>
-        <item name="android:windowIsTranslucent">true</item>
+    <!-- IME window: OPAQUE solid background (never transparent/translucent).
+         A translucent window let the system Material teal dim/background
+         flash over the whole screen on panel height changes. The solid
+         drawable is inset below the key-popup headroom in
+         KiebordService.onConfigureWindow so chat above stays visible. -->
+    <style name="Theme.KiebordIme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0E1626</item>
+        <item name="android:windowIsTranslucent">false</item>
         <item name="android:windowDisablePreview">true</item>
         <item name="android:backgroundDimEnabled">false</item>
         <item name="android:windowNoTitle">true</item>
+        <item name="android:colorPrimary">#0E1626</item>
+        <item name="android:colorAccent">#2C6FD6</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+    <!-- Settings activity: opaque background, no teal, no window fade. -->
+    <style name="Theme.KiebordApp" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#101014</item>
+        <item name="android:windowIsTranslucent">false</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:colorPrimary">#101014</item>
+        <item name="android:colorAccent">#2C6FD6</item>
+        <item name="android:windowAnimationStyle">@null</item>
     </style>
 </resources>

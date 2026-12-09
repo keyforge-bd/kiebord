@@ -1554,28 +1554,19 @@ fun KeyboardRootView(
             com.codepotro.borno.data.DebugLog.log(panelLogContext,
                 "panel=$activePanel translator=$isTranslateOpen tools=$isToolsDrawerOpen")
         }
-        AnimatedContent(
-            targetState = activePanel,
-            transitionSpec = {
-                // Single-panel transition: panels are transparent over a
-                // gradient/image backdrop, so keeping the old panel composed
-                // during the slide showed both panels at once (ghost/double
-                // rows on device). The old panel leaves immediately; only
-                // the entering panel slides over the backdrop. Size
-                // transform is clipped so height animates in sync with the
-                // IME window instead of jumping.
-                androidx.compose.animation.EnterTransition.None togetherWith
-                    ExitTransition.None using
-                    SizeTransform(clip = true) { _, _ -> tween(260, easing = LinearOutSlowInEasing) }
-            },
-            label = "panelTransition"
-        ) { panel ->
+        // Single-panel instant swap: AnimatedContent kept BOTH old and new
+        // panels composed during its SizeTransform (even with Enter/Exit
+        // None), so transparent panels ghosted over the keys on device.
+        // Panels are the same height as the keyboard, so an instant swap
+        // has no height jump and never shows two panels at once.
+        run {
+            val panel = activePanel
         if (panel == "textedit") {
             TextEditPanelView(
                 onTextAction = { action, isSelecting -> onTextAction(action, isSelecting) },
                 onClose = { isTextEditOpen = false },
                 height = toolbarHeight + keyboardContentHeight,
-                modifier = Modifier.padding(start = topBarStartInset, end = topBarEndInset)
+                modifier = Modifier.background(colorScheme.containerBackground.copy(alpha = 1f)).padding(start = topBarStartInset, end = topBarEndInset)
             )
         } else if (panel == "clipboard") {
             ClipboardPanelView(
@@ -1594,7 +1585,7 @@ fun KeyboardRootView(
                 },
                 onClose = { isClipboardOpen = false },
                 height = toolbarHeight + keyboardContentHeight,
-                modifier = Modifier.padding(start = topBarStartInset, end = topBarEndInset),
+                modifier = Modifier.background(colorScheme.containerBackground.copy(alpha = 1f)).padding(start = topBarStartInset, end = topBarEndInset),
                 onSyncRequest = { clipboardManager?.syncFromSystemClipboard(context) },
                 screenshots = recentScreenshotManager?.clipboardScreenshots ?: emptyList(),
                 onScreenshotClick = { shot -> onScreenshotItemTap(shot) }
@@ -1627,6 +1618,7 @@ fun KeyboardRootView(
                     isEmojiSearchOpen = true
                     emojiSearchQuery = ""
                 },
+                modifier = Modifier.background(colorScheme.containerBackground.copy(alpha = 1f)),
                 height = toolbarHeight + keyboardContentHeight,
                 showKeyBorders = showKeyBorders,
                 pagerMode = emojiPagerMode,
@@ -1689,11 +1681,7 @@ fun KeyboardRootView(
                         .padding(start = topBarStartInset, end = topBarEndInset)
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                         .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 24.dp, bottomEnd = 24.dp))
-                        .background(
-                            if (colorScheme.themeSpec?.background?.gradient != null ||
-                                colorScheme.themeSpec?.background?.image != null
-                            ) Color.Transparent else colorScheme.containerBackground
-                        )
+                        .background(colorScheme.containerBackground.copy(alpha = 1f))
                         .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.18f), RoundedCornerShape(24.dp))
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 )
@@ -2979,7 +2967,7 @@ fun KeyboardRootView(
 
             // 2. Full-screen panels (Tools Drawer, Clipboard, Emoji)
             if (isToolsDrawerOpen) {
-              PanelSlideIn {
+              PanelSlideIn(modifier = Modifier.background(colorScheme.containerBackground.copy(alpha = 1f))) {
                 ToolsDrawerView(
                     drawerTools = drawerTools,
                     onDrawerToolsChange = { updateTools(pinnedTools, it) },
@@ -3012,7 +3000,7 @@ fun KeyboardRootView(
 
             // 3. Expanded Suggestions Panel: overlay on top of keyboard keys
             if (suggestionBarMode != KiebordPreferences.SUGGESTION_BAR_MODE_SCROLLABLE && isSuggestionsExpanded && suggestions.isNotEmpty()) {
-              PanelSlideIn {
+              PanelSlideIn(modifier = Modifier.background(colorScheme.containerBackground.copy(alpha = 1f))) {
                 ExpandedSuggestionsPanelView(
                     candidates = suggestions,
                     onCandidateClick = { candidate ->
@@ -3043,7 +3031,7 @@ fun KeyboardRootView(
             }
           } // Column (keyboard panel vertical flow)
         }
-        } // AnimatedContent panelTransition
+        } // single-panel swap
     }
     }
 
@@ -3091,9 +3079,9 @@ fun KeyboardRootView(
                         modifier = Modifier.matchParentSize()
                     )
                 }
-                // Whole keyboard UI top padding: +3dp (reduced from +6dp).
+                // Whole keyboard UI top padding: +1dp (reduced from +6dp, then +3dp).
                 val topGap by animateDpAsState(
-                    targetValue = 3.dp,
+                    targetValue = 1.dp,
                     animationSpec = tween(260, easing = LinearOutSlowInEasing),
                     label = "keyboardTopGap"
                 )
