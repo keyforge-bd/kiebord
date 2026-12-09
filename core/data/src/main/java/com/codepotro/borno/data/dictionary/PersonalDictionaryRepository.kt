@@ -56,6 +56,7 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var saveJob: Job? = null
+    private val saveLock = Any()
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -558,6 +559,10 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
     }
 
     private fun saveToDiskImmediate() {
+        // Import (IO) and the debounced save can race: serialize writers so
+        // they never interleave on the same temp file or delete the storage
+        // file under each other.
+        synchronized(saveLock) {
         try {
             val snapshot = getAllEntries()
             val now = System.currentTimeMillis()
@@ -577,13 +582,15 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
 
             val tempFile = File(baseDir, "personal_dict_data.json.tmp")
             tempFile.writeText(jsonString)
-            if (tempFile.exists()) {
-                if (storageFile.exists()) {
-                    storageFile.delete()
-                }
-                tempFile.renameTo(storageFile)
+            // Rename over the destination atomically; deleting first left a
+            // window where a failed rename lost the whole dictionary.
+            if (!tempFile.renameTo(storageFile)) {
+                // Some filesystems refuse rename-over: fall back to copy.
+                tempFile.copyTo(storageFile, overwrite = true)
+                tempFile.delete()
             }
         } catch (_: Throwable) {}
+        }
     }
 
     private fun loadFromDisk() {

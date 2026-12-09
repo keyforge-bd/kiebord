@@ -26,6 +26,7 @@ object UpdateChecker {
     private const val LATEST_RELEASE_FEED =
         "https://github.com/$RELEASES_REPO/releases.atom"
     const val AUTO_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000 // once a day
+    private const val MAX_APK_BYTES = 150L * 1024 * 1024
     private const val PREFS = "update_check"
     private const val KEY_LAST_CHECK = "last_check_ms"
 
@@ -192,9 +193,15 @@ object UpdateChecker {
                     while (true) {
                         val read = input.read(buffer)
                         if (read < 0) break
-                        output.write(buffer, 0, read)
                         downloaded += read
-                        onProgress(if (total > 0) ((downloaded * 100) / total).toInt() else -1)
+                        // Hard cap: a chunked/endless response (no length,
+                        // read timeout resets per read) must not fill storage.
+                        if (downloaded > MAX_APK_BYTES) {
+                            temp.delete()
+                            throw IllegalStateException("Download exceeds size limit")
+                        }
+                        output.write(buffer, 0, read)
+                        onProgress(if (total > 0) ((downloaded * 100) / total).toInt().coerceIn(0, 100) else -1)
                     }
                 }
             }

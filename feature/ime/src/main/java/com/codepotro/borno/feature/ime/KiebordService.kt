@@ -203,11 +203,13 @@ class KiebordService : InputMethodService() {
         ic: InputConnection? = currentInputConnection,
         info: EditorInfo? = currentEditorInfoState ?: currentInputEditorInfo
     ) {
+        // Caps lock is a manual user state: auto-capitalization being
+        // inapplicable (search/URL/Bangla field, pref off) must not clear it.
+        if (shiftState == ShiftState.CAPS_LOCK) return
         if (!shouldAutoCapitalize()) {
             shiftState = ShiftState.UNSHIFTED
             return
         }
-        if (shiftState == ShiftState.CAPS_LOCK) return
 
         val inputType = info?.inputType ?: InputType.TYPE_CLASS_TEXT
         var reqModes = 0
@@ -817,6 +819,9 @@ class KiebordService : InputMethodService() {
             val isIncognitoMode = remember(currentEditorInfoState) {
                 InputModeResolver.isIncognitoMode(currentEditorInfoState)
             }
+            val isPasswordField = remember(currentEditorInfoState) {
+                InputModeResolver.isPasswordField(currentEditorInfoState)
+            }
             val availableLayoutIds = remember(preferencesState.enabledLayoutIds) {
                 layoutRepo.getAvailableLayouts().map { it.id }.toSet()
             }
@@ -868,6 +873,9 @@ class KiebordService : InputMethodService() {
                     vibrationEnabled = preferencesState.vibrateOnKeypress,
                     voiceInputState = voiceInputState,
                     onStartVoiceTyping = {
+                        // Password/incognito: dictation would send audio to
+                        // the recognizer and commit into a sensitive field.
+                        if (isPasswordField || isIncognitoMode) return@KeyboardRootView
                         if (!translatorOpen) finishComposing()
                         lastGestureCommittedWord = ""
                         isGestureAlternativeActive = false
@@ -875,7 +883,7 @@ class KiebordService : InputMethodService() {
                         voiceInputManager.start(activeLayout.language)
                     },
                     onDismissVoiceTyping = { voiceInputManager.stop() },
-                    voiceTypingEnabled = preferencesState.voiceTypingEnabled,
+                    voiceTypingEnabled = preferencesState.voiceTypingEnabled && !isPasswordField && !isIncognitoMode,
                     onKeyPress = { keyDef ->
                         if (keyDef.type == KeyType.DELETE) {
                             deleteRecomposeJob?.cancel()
@@ -1212,11 +1220,12 @@ class KiebordService : InputMethodService() {
     }
 
     private fun stopVoiceTypingSession() {
-        if (::voiceInputManager.isInitialized && voiceInputManager.isListening) {
+        if (::voiceInputManager.isInitialized) {
+            // stop() also cancels a pending mic-permission start, which
+            // isListening alone would miss (keyboard hidden, not yet listening).
             voiceInputManager.stop()
-        } else {
-            voiceSessionTracker.reset()
         }
+        voiceSessionTracker.reset()
     }
 
     override fun onWindowHidden() {

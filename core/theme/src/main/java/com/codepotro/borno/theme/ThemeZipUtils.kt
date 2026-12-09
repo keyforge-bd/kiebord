@@ -22,6 +22,9 @@ import java.util.zip.ZipOutputStream
  */
 object ThemeZipUtils {
 
+    private const val MAX_ZIP_ENTRIES = 200
+    private const val MAX_ZIP_TOTAL_BYTES = 50L * 1024 * 1024
+
     /**
      * Inspects the leading bytes to determine whether the content is a ZIP archive.
      * Standard ZIP archives begin with magic bytes 0x50 0x4B 0x03 0x04 ("PK\u0003\u0004").
@@ -48,9 +51,16 @@ object ThemeZipUtils {
         val destCanonical = destDir.canonicalPath
         val extractedFiles = mutableListOf<File>()
 
+        // Zip-bomb guard: a theme pack is a spec + a few assets, never
+        // hundreds of entries or tens of MB uncompressed.
+        var entryCount = 0
+        var totalBytes = 0L
         ZipInputStream(inputStream).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
+                if (++entryCount > MAX_ZIP_ENTRIES) {
+                    throw SecurityException("Theme pack has too many entries")
+                }
                 val targetFile = File(destDir, entry.name)
                 val canonicalPath = targetFile.canonicalPath
                 if (!canonicalPath.startsWith(destCanonical + File.separator) && canonicalPath != destCanonical) {
@@ -67,7 +77,16 @@ object ThemeZipUtils {
                     } else {
                         targetFile.parentFile?.mkdirs()
                         FileOutputStream(targetFile).use { fos ->
-                            zis.copyTo(fos)
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                val read = zis.read(buffer)
+                                if (read < 0) break
+                                totalBytes += read
+                                if (totalBytes > MAX_ZIP_TOTAL_BYTES) {
+                                    throw SecurityException("Theme pack expands beyond size limit")
+                                }
+                                fos.write(buffer, 0, read)
+                            }
                         }
                         extractedFiles.add(targetFile)
                     }
@@ -203,17 +222,25 @@ object ThemeZipUtils {
      */
     private fun resolvePathInDir(rootDir: File, path: String): String? {
         if (path.isBlank()) return null
+        // An imported spec must only reference assets inside its own theme
+        // folder. An absolute path elsewhere (e.g. the clipboard store)
+        // would otherwise be embedded on share/export.
+        val rootCanonical = rootDir.canonicalPath
+        fun insideRoot(file: File): Boolean =
+            file.canonicalPath.startsWith(rootCanonical + File.separator)
         val directFile = File(path)
-        if (directFile.isAbsolute && directFile.exists()) return directFile.absolutePath
+        if (directFile.isAbsolute && directFile.exists() && insideRoot(directFile)) {
+            return directFile.absolutePath
+        }
 
         val relFile = File(rootDir, path)
-        if (relFile.exists()) return relFile.absolutePath
+        if (relFile.exists() && insideRoot(relFile)) return relFile.absolutePath
 
         // Check if inside fonts/ or icons/ or images/
         val subDirs = listOf("fonts", "icons", "images", "assets")
         for (sub in subDirs) {
             val subFile = File(File(rootDir, sub), path)
-            if (subFile.exists()) return subFile.absolutePath
+            if (subFile.exists() && insideRoot(subFile)) return subFile.absolutePath
         }
         return null
     }
@@ -266,7 +293,9 @@ object ThemeZipUtils {
         val bgPath = spec.background.image?.imagePath
         if (!bgPath.isNullOrBlank()) {
             val bgFile = File(bgPath)
-            if (bgFile.exists() && bgFile.isFile) {
+            if (bgFile.exists() && bgFile.isFile &&
+                bgFile.extension.lowercase() in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
+            ) {
                 val entryName = "background.${bgFile.extension.ifBlank { "jpg" }}"
                 filesToZip.add(bgFile to entryName)
                 cleanSpec = cleanSpec.copy(
@@ -282,7 +311,9 @@ object ThemeZipUtils {
         val fontPath = spec.fontPath
         if (!fontPath.isNullOrBlank()) {
             val fontFile = File(fontPath)
-            if (fontFile.exists() && fontFile.isFile) {
+            if (fontFile.exists() && fontFile.isFile &&
+                fontFile.extension.lowercase() in setOf("ttf", "otf", "woff", "woff2")
+            ) {
                 val entryName = "font.${fontFile.extension.ifBlank { "ttf" }}"
                 filesToZip.add(fontFile to entryName)
                 cleanSpec = cleanSpec.copy(fontPath = entryName)
@@ -293,7 +324,9 @@ object ThemeZipUtils {
         fun packageIcon(iconPath: String?, defaultName: String): String? {
             if (iconPath.isNullOrBlank()) return null
             val file = File(iconPath)
-            return if (file.exists() && file.isFile) {
+            return if (file.exists() && file.isFile &&
+                file.extension.lowercase() in setOf("png", "webp", "jpg", "jpeg", "svg", "xml")
+            ) {
                 val entryName = "icons/$defaultName.${file.extension.ifBlank { "png" }}"
                 filesToZip.add(file to entryName)
                 entryName

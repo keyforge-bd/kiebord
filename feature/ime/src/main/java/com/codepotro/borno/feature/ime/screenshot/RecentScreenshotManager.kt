@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -61,6 +62,8 @@ class RecentScreenshotManager(context: Context) {
     var clipboardScreenshots by mutableStateOf<List<RecentScreenshot>>(emptyList())
         private set
     private var autoHideJob: Job? = null
+    private var clipboardJob: Job? = null
+    private var pillDurationSec = 15
     private var observer: ContentObserver? = null
     private var observeEnabled = false
     private var observePillDurationSec = 15
@@ -87,14 +90,20 @@ class RecentScreenshotManager(context: Context) {
      * query error) simply leaves no strip showing.
      */
     fun refresh(enabled: Boolean, pillDurationSec: Int = 15, force: Boolean = false) {
+        this.pillDurationSec = pillDurationSec
         if (!enabled || !hasPermission()) {
+            autoHideJob?.cancel()
             pendingScreenshot = null
             return
         }
         // Throttle: keyboard can reopen several times a minute; a query
         // younger than 3s with a pill already showing needs no re-check.
+        // Still restart the auto-hide timer: it was paused while hidden.
         val now = System.currentTimeMillis()
-        if (!force && pendingScreenshot != null && now - lastQueryAtMs < 3_000L) return
+        if (!force && pendingScreenshot != null && now - lastQueryAtMs < 3_000L) {
+            scheduleAutoHide(pendingScreenshot)
+            return
+        }
         lastQueryAtMs = now
         refreshJob?.cancel()
         refreshJob = scope.launch {
@@ -103,15 +112,24 @@ class RecentScreenshotManager(context: Context) {
             // only a newer media id brings the strip back.
             val pending = found?.takeIf { it.mediaId != dismissedMediaId() }
             pendingScreenshot = pending
-            // Auto-hide after the user's pill duration (0 = until dismissed);
-            // dismiss() persists the id so the same screenshot never
-            // reappears as a pill (it stays in the clipboard panel).
-            autoHideJob?.cancel()
-            if (pending != null && pillDurationSec > 0) {
-                autoHideJob = scope.launch {
-                    delay(pillDurationSec * 1000L)
-                    if (pendingScreenshot?.mediaId == pending.mediaId) dismiss()
-                }
+            scheduleAutoHide(pending)
+        }
+    }
+
+    /**
+     * Auto-hide after the user's pill duration (0 = until dismissed);
+     * dismiss() persists the id so the same screenshot never reappears as
+     * a pill (it stays in the clipboard panel). The timer only runs while
+     * the keyboard is up: [stopObserving] pauses it and the next [refresh]
+     * restarts the full duration, so closing the keyboard quickly does
+     * not permanently dismiss a pill the user barely saw.
+     */
+    private fun scheduleAutoHide(pending: RecentScreenshot?) {
+        autoHideJob?.cancel()
+        if (pending != null && pillDurationSec > 0) {
+            autoHideJob = scope.launch {
+                delay(pillDurationSec * 1000L)
+                if (pendingScreenshot?.mediaId == pending.mediaId) dismiss()
             }
         }
     }
@@ -149,6 +167,8 @@ class RecentScreenshotManager(context: Context) {
     }
 
     fun stopObserving() {
+        // Keyboard hidden: pause the pill auto-hide timer (see scheduleAutoHide).
+        autoHideJob?.cancel()
         observeDebounceJob?.cancel()
         observer?.let {
             try { appContext.contentResolver.unregisterContentObserver(it) } catch (_: Exception) {}
@@ -158,12 +178,15 @@ class RecentScreenshotManager(context: Context) {
 
     /** Load latest screenshots for clipboard panel (same opt-in gate). */
     fun refreshClipboard(enabled: Boolean, count: Int = 5) {
+        clipboardJob?.cancel()
         if (!enabled || !hasPermission()) {
             clipboardScreenshots = emptyList()
             return
         }
-        scope.launch {
-            clipboardScreenshots = withContext(Dispatchers.IO) { queryScreenshots(limit = count.coerceIn(1, 15), windowMinutes = null) }
+        clipboardJob = scope.launch {
+            val found = withContext(Dispatchers.IO) { queryScreenshots(limit = count.coerceIn(1, 15), windowMinutes = null) }
+            // A query finishing after clear()/feature-off must not repopulate.
+            if (isActive) clipboardScreenshots = found
         }
     }
 
@@ -180,8 +203,12 @@ class RecentScreenshotManager(context: Context) {
     fun clear() {
         stopObserving()
         refreshJob?.cancel()
+        clipboardJob?.cancel()
         autoHideJob?.cancel()
         pendingScreenshot = null
+        // Password/incognito fields must not show clipboard-panel
+        // screenshots loaded in a previous field either.
+        clipboardScreenshots = emptyList()
     }
 
     private fun dismissedMediaId(): Long =

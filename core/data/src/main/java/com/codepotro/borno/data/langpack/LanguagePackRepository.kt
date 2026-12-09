@@ -426,9 +426,16 @@ class LanguagePackRepository internal constructor(
 
     private fun unzipWithZipSlipProtection(inputStream: InputStream, targetDir: File) {
         val canonicalTarget = targetDir.canonicalPath
+        // Zip-bomb guard: a language pack is layouts/rules/dictionaries,
+        // never hundreds of entries or tens of MB uncompressed.
+        var entryCount = 0
+        var totalBytes = 0L
         ZipInputStream(BufferedInputStream(inputStream)).use { zipIn ->
             var entry = zipIn.nextEntry
             while (entry != null) {
+                if (++entryCount > 500) {
+                    throw SecurityException("Language pack has too many entries")
+                }
                 val destFile = File(targetDir, entry.name)
                 val canonicalDest = destFile.canonicalPath
                 if (!canonicalDest.startsWith(canonicalTarget + File.separator) && canonicalDest != canonicalTarget) {
@@ -440,7 +447,16 @@ class LanguagePackRepository internal constructor(
                 } else {
                     destFile.parentFile?.mkdirs()
                     FileOutputStream(destFile).use { out ->
-                        zipIn.copyTo(out)
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = zipIn.read(buffer)
+                            if (read < 0) break
+                            totalBytes += read
+                            if (totalBytes > 50L * 1024 * 1024) {
+                                throw SecurityException("Language pack expands beyond size limit")
+                            }
+                            out.write(buffer, 0, read)
+                        }
                     }
                 }
                 zipIn.closeEntry()

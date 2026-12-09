@@ -130,6 +130,7 @@ class VoiceInputManager(private val context: Context) {
         if (!hasPermission) {
             isPendingStart = true
             pendingLanguage = layoutLanguage
+            pendingStartAtMs = System.currentTimeMillis()
             val intent = Intent(context, VoicePermissionActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
             }
@@ -321,6 +322,10 @@ class VoiceInputManager(private val context: Context) {
     }
 
     fun stop() {
+        // Cancel any pending permission-grant start first: stop() is called
+        // when the keyboard hides, and a grant arriving afterwards must not
+        // start the recognizer with no keyboard on screen.
+        isPendingStart = false
         if (!isListeningActive && _state.value is VoiceInputState.Idle && speechRecognizer == null) return
         isListeningActive = false
         activeSessionId++
@@ -360,9 +365,13 @@ class VoiceInputManager(private val context: Context) {
 
         private var isPendingStart = false
         private var pendingLanguage = "en"
+        private var pendingStartAtMs = 0L
 
         fun onPermissionResult(granted: Boolean) {
-            if (granted && isPendingStart) {
+            // Only honour a fresh request: a grant tapped long after the mic
+            // tap (e.g. later in Settings) must not start listening cold.
+            val fresh = System.currentTimeMillis() - pendingStartAtMs < 60_000L
+            if (granted && isPendingStart && fresh) {
                 isPendingStart = false
                 activeManagerInstance?.start(pendingLanguage)
             } else {

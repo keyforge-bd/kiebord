@@ -600,7 +600,10 @@ class ThemeRepository private constructor(private val context: Context) {
             val imagePath = richSpec.background.image?.imagePath
             if (!imagePath.isNullOrBlank() && richSpec.backgroundImageBase64.isNullOrBlank()) {
                 val file = File(imagePath)
-                if (file.exists() && file.canRead()) {
+                // Only embed images that live in the theme folders; an
+                // imported spec pointing elsewhere (e.g. clipboard store)
+                // must not leak that file into a shared theme.
+                if (file.exists() && file.canRead() && isThemeAssetFile(file)) {
                     val bytes = file.readBytes()
                     val b64 = ThemeColorUtils.encodeBase64Safe(bytes)
                     exportSpec = exportSpec.copy(backgroundImageBase64 = b64)
@@ -758,7 +761,10 @@ class ThemeRepository private constructor(private val context: Context) {
         if (!imgPath.isNullOrBlank()) {
             try {
                 val imgFile = File(imgPath)
-                if (imgFile.exists() && imgFile.absolutePath.contains(context.filesDir.absolutePath)) {
+                // Canonical check inside the theme folders only: deleting a
+                // theme must never delete an unrelated app file its spec
+                // happened to point at.
+                if (imgFile.exists() && isThemeAssetFile(imgFile)) {
                     imgFile.delete()
                 }
             } catch (_: Exception) {}
@@ -772,6 +778,15 @@ class ThemeRepository private constructor(private val context: Context) {
         richThemes.remove(id)
         schemeCache.remove(id)
         return anyDeleted || files.none { it.exists() }
+    }
+
+    /** True only for files under filesDir/themes or filesDir/custom_themes. */
+    private fun isThemeAssetFile(file: File): Boolean {
+        val canonical = try { file.canonicalPath } catch (_: Exception) { return false }
+        return listOf("themes", "custom_themes").any { dir ->
+            val root = File(context.filesDir, dir).canonicalPath
+            canonical.startsWith(root + File.separator)
+        }
     }
 
     companion object {
