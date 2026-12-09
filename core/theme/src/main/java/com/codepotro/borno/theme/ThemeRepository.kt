@@ -97,6 +97,17 @@ class ThemeRepository private constructor(private val context: Context) {
         loadCustomThemes()
     }
 
+    /**
+     * Theme ids come from the imported pack's own theme.json, so they are
+     * untrusted: an id like ".." would make import/delete deleteRecursively()
+     * the whole files/ dir. Only allow direct children of customThemesDir.
+     */
+    private fun safeThemeChild(name: String): File? {
+        if (name.isBlank()) return null
+        val dest = File(customThemesDir, name)
+        return dest.takeIf { it.canonicalFile.parentFile == customThemesDir.canonicalFile }
+    }
+
     private fun canonicalId(id: String): String {
         if (id == "dynamic_adaptive_light_keys") return DynamicKeyboardTheme.THEME_ADAPTIVE_ID
         return if (id.isNotEmpty() && id.all { it.isDigit() }) "borno_$id" else id
@@ -523,12 +534,12 @@ class ThemeRepository private constructor(private val context: Context) {
 
     fun importTheme(jsonContent: String): Result<List<ThemeOptionItem>> {
         val parseResult = parseThemeFile(jsonContent)
-        return parseResult.map { list ->
+        return parseResult.mapCatching { list ->
             val importedItems = mutableListOf<ThemeOptionItem>()
             for (def in list) {
                 val richSpec = richThemes[def.id]
                 val versionTag = if (richSpec?.schemaVersion == 2) "v2" else "v1"
-                val file = File(customThemesDir, "${def.id}.bornotheme")
+                val file = requireNotNull(safeThemeChild("${def.id}.bornotheme")) { "Invalid theme id: ${def.id}" }
                 if (richSpec != null) {
                     file.writeText(json.encodeToString(KeyboardThemeSpec.serializer(), richSpec.copy(schemaVersion = 2)), Charsets.UTF_8)
                 } else {
@@ -625,7 +636,7 @@ class ThemeRepository private constructor(private val context: Context) {
 
     fun importStagedTheme(themeId: String, stagingDir: File): Result<ThemeOptionItem> {
         return runCatching {
-            val destDir = File(customThemesDir, themeId)
+            val destDir = requireNotNull(safeThemeChild(themeId)) { "Invalid theme id: $themeId" }
             if (destDir.exists()) destDir.deleteRecursively()
             destDir.mkdirs()
             stagingDir.copyRecursively(destDir, overwrite = true)
@@ -729,19 +740,19 @@ class ThemeRepository private constructor(private val context: Context) {
 
     fun deleteCustomTheme(id: String): Boolean {
         var anyDeleted = false
-        val themeDir = File(customThemesDir, id)
-        if (themeDir.exists()) {
+        val themeDir = safeThemeChild(id)
+        if (themeDir != null && themeDir.exists()) {
             if (themeDir.deleteRecursively()) anyDeleted = true
         }
 
         val spec = richThemes[id]
         val files = listOfNotNull(
-            File(customThemesDir, "$id.bornothemepack"),
-            spec?.fileBaseName()?.takeIf { it.isNotBlank() }?.let { File(customThemesDir, "$it.bornothemepack") },
-            File(customThemesDir, "$id.bornotheme"),
-            spec?.fileBaseName()?.takeIf { it.isNotBlank() }?.let { File(customThemesDir, "$it.bornotheme") },
-            File(customThemesDir, "$id.kbtheme"),
-            File(customThemesDir, "$id.json")
+            safeThemeChild("$id.bornothemepack"),
+            spec?.fileBaseName()?.takeIf { it.isNotBlank() }?.let { safeThemeChild("$it.bornothemepack") },
+            safeThemeChild("$id.bornotheme"),
+            spec?.fileBaseName()?.takeIf { it.isNotBlank() }?.let { safeThemeChild("$it.bornotheme") },
+            safeThemeChild("$id.kbtheme"),
+            safeThemeChild("$id.json")
         )
         val imgPath = spec?.background?.image?.imagePath
         if (!imgPath.isNullOrBlank()) {

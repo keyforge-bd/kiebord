@@ -296,6 +296,21 @@ class SandboxedClipboardManager internal constructor(
                 val trimmed = item.text.trim()
                 if (trimmed.isEmpty()) continue
 
+                // Also dedupe within this backup file: toAdd is not merged
+                // into clips until after the loop, so a repeated text in the
+                // same file would otherwise be imported twice.
+                val pendingIndex = toAdd.indexOfFirst { it.text == trimmed }
+                if (pendingIndex >= 0) {
+                    val pending = toAdd[pendingIndex]
+                    if (item.isPinned && !pending.isPinned) {
+                        toAdd[pendingIndex] = pending.copy(isPinned = true)
+                        updatedPinnedCount++
+                    } else {
+                        skippedDuplicates++
+                    }
+                    continue
+                }
+
                 val existingIndex = clips.indexOfFirst { it.text == trimmed }
                 if (existingIndex >= 0) {
                     val existing = clips[existingIndex]

@@ -1131,8 +1131,25 @@ class KiebordService : InputMethodService() {
         return composeView
     }
 
+
+    // Re-apply on every show: system window reconfiguration can restore
+    // the Material teal dim/background between shows (whole-screen teal
+    // flash in device video), even though onConfigureWindow cleared it.
+    private fun enforceOpaqueNoDimWindow() {
+        try {
+            val win = window?.window ?: return
+            applyOpaqueWindowBackground(win)
+            win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            win.attributes = win.attributes.apply {
+                dimAmount = 0f
+                windowAnimations = 0
+            }
+        } catch (_: Exception) {}
+    }
+
     override fun onWindowShown() {
         super.onWindowShown()
+        enforceOpaqueNoDimWindow()
         lifecycleOwner.onStart()
         syncNavigationBarAppearance()
         window?.window?.decorView?.let { ViewCompat.requestApplyInsets(it) }
@@ -1366,6 +1383,7 @@ class KiebordService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        enforceOpaqueNoDimWindow()
         if (!::voiceInputManager.isInitialized || !voiceInputManager.isListening) {
             voiceSessionTracker.reset()
         }

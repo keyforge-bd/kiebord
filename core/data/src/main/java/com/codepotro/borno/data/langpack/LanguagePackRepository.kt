@@ -44,6 +44,19 @@ class LanguagePackRepository internal constructor(
     val customRulesDir: File
         get() = File(filesDirProvider(), "rules").apply { if (!exists()) mkdirs() }
 
+    /**
+     * Pack ids / relative paths come from the imported pack's own pack.json,
+     * so they are untrusted: an id like ".." would make install/uninstall
+     * deleteRecursively() outside langpacks/ (wiping app files). Only allow
+     * paths whose canonical form stays inside [parent].
+     */
+    private fun childInside(parent: File, child: String): File? {
+        if (child.isBlank()) return null
+        val dest = File(parent, child)
+        val parentPath = parent.canonicalPath
+        return dest.takeIf { it.canonicalPath.startsWith(parentPath + File.separator) }
+    }
+
     private val uninstalledPacksFile: File
         get() = File(langpacksDir, UNINSTALLED_PACKS_FILE)
 
@@ -113,8 +126,8 @@ class LanguagePackRepository internal constructor(
                     metadataCache[meta.language] = meta
 
                     meta.scriptRulesFile?.let { relPath ->
-                        val rulesFile = File(dir, relPath)
-                        if (rulesFile.exists()) {
+                        val rulesFile = childInside(dir, relPath)
+                        if (rulesFile != null && rulesFile.exists()) {
                             val rulesJson = json.decodeFromString<ScriptRulesJson>(rulesFile.readText(Charsets.UTF_8))
                             val scriptRules = ScriptRules(
                                 primaryScript = rulesJson.primaryScript,
@@ -127,8 +140,8 @@ class LanguagePackRepository internal constructor(
                     }
 
                     meta.charFoldingFile?.let { relPath ->
-                        val foldingFile = File(dir, relPath)
-                        if (foldingFile.exists()) {
+                        val foldingFile = childInside(dir, relPath)
+                        if (foldingFile != null && foldingFile.exists()) {
                             val content = foldingFile.readText(Charsets.UTF_8)
                             charFoldingCache[meta.id] = content
                             charFoldingCache[meta.language] = content
@@ -163,7 +176,8 @@ class LanguagePackRepository internal constructor(
     fun getDictionaryFile(idOrLang: String): File? {
         val pack = getPack(idOrLang) ?: return null
         val dictPath = pack.dictionaryFile ?: return null
-        val file = File(File(langpacksDir, pack.id), dictPath)
+        val packDir = childInside(langpacksDir, pack.id) ?: return null
+        val file = childInside(packDir, dictPath) ?: return null
         return if (file.exists()) file else null
     }
 
@@ -192,7 +206,9 @@ class LanguagePackRepository internal constructor(
                 val meta = json.decodeFromString<LanguagePackMetadata>(manifestFile.readText(Charsets.UTF_8))
                 require(meta.id.isNotBlank()) { "Pack id must not be blank" }
 
-                val targetPackDir = File(langpacksDir, meta.id)
+                val targetPackDir = requireNotNull(childInside(langpacksDir, meta.id)) {
+                    "Invalid pack id: ${meta.id}"
+                }
                 if (targetPackDir.exists()) {
                     targetPackDir.deleteRecursively()
                 }
@@ -239,11 +255,11 @@ class LanguagePackRepository internal constructor(
     fun uninstallPack(packId: String): Boolean {
         val pack = metadataCache[packId] ?: metadataCache.values.firstOrNull { it.id == packId }
         val resolvedPackId = pack?.id ?: packId
-        val targetPackDir = File(langpacksDir, resolvedPackId)
+        val targetPackDir = childInside(langpacksDir, resolvedPackId) ?: return false
 
         if (pack != null) {
             for (layoutName in pack.layouts) {
-                val layoutFile = File(customLayoutsDir, "$layoutName.json")
+                val layoutFile = childInside(customLayoutsDir, "$layoutName.json") ?: continue
                 if (layoutFile.exists()) {
                     layoutFile.delete()
                 }

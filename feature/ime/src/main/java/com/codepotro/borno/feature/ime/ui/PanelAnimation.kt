@@ -48,7 +48,7 @@ fun PanelSlideIn(
             modifier = Modifier.graphicsLayer {
                 val p = progress.value
                 translationY = (1f - p) * slidePx
-                alpha = (0.15f + 0.85f * p).coerceIn(0f, 1f)
+                alpha = 1f // no fade: semi-transparent panel ghosted double on device
                 clip = true
                 shape = RectangleShape
             }
@@ -98,7 +98,7 @@ fun PanelAnimatedVisibility(
                 modifier = Modifier.graphicsLayer {
                     val p = progress.value
                     translationY = (1f - p) * slidePx
-                    alpha = (0.15f + 0.85f * p).coerceIn(0f, 1f)
+                    alpha = 1f // no fade: semi-transparent panel ghosted double on device
                     clip = true
                     shape = RectangleShape
                 }
