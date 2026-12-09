@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest an improvement for this Kiebord fork
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea! Note: cloud AI is only allowed inside the translator,
+        with the user's own API key — general keyboard typing is never sent anywhere.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like to happen?
+      description: A mockup or screenshot from another keyboard helps a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered

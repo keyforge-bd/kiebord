@@ -1,0 +1,67 @@
+name: Bug report
+description: Report a bug in this Kiebord fork
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please check [KNOWN_BUGS.md](../blob/main/KNOWN_BUGS.md) first —
+        animation smoothness and theme issues are already tracked there.
+        **Never include API keys, passwords, or private typing/clipboard content.**
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the bug clearly.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Tap ...
+        3. See ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: App version
+      description: Settings → About (e.g. 0.3.7)
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Phone model and Android version
+      placeholder: e.g. CMF Phone 1, Android 14
+    validations:
+      required: true
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshot or screen recording
+      description: Very helpful for visual/animation/theme bugs. Drag and drop here.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which area?
+      options:
+        - Keyboard / typing
+        - Panel animation (translator/emoji/clipboard/tools)
+        - Translator (ML Kit / Gemini / Groq)
+        - Screenshot / clipboard
+        - Themes
+        - Settings
+        - Other
+    validations:
+      required: true

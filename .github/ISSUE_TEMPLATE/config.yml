@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Known bugs list
+    url: https://github.com/keyforge-bd/kiebord/blob/main/KNOWN_BUGS.md
+    about: Check here first — animation and theme issues are already tracked.
+  - name: Upstream Kiebord
+    url: https://github.com/JayedAhsan/Kiebord
+    about: Original project by Jayed Ahsan Saad (Codepotro).
