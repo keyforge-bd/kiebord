@@ -209,6 +209,14 @@ fun TranslateHeaderView(
     // empty-input assumption is Bangla flipped the pill to English).
     var targetExplicit by remember { mutableStateOf(false) }
     var pickerForSource by remember { mutableStateOf<Boolean?>(null) }
+    // Toggle guard: tapping the chip while the popup is open fires BOTH
+    // popup outside-dismiss and the chip click; without this the click
+    // immediately reopened it, so second press never closed the popup.
+    var popupDismissedAt by remember { mutableStateOf(0L) }
+    fun togglePicker(forSource: Boolean) {
+        if (System.currentTimeMillis() - popupDismissedAt < 350) return
+        pickerForSource = if (pickerForSource == forSource) null else forSource
+    }
     // Kept during picker exit animation so content does not vanish first.
     var lastPickerForSource by remember { mutableStateOf(true) }
     LaunchedEffect(pickerForSource) { pickerForSource?.let { lastPickerForSource = it } }
@@ -547,7 +555,7 @@ fun TranslateHeaderView(
                 val srcShort = if (isAutoSource) "Auto" else source.code.uppercase()
                 Box(
                     modifier = Modifier.clip(RoundedCornerShape(50)).background(accent)
-                        .clickable { pickerForSource = if (pickerForSource == true) null else true }
+                        .clickable { togglePicker(true) }
                         .padding(horizontal = (13 * scale).dp, vertical = (13 * scale).dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -562,7 +570,7 @@ fun TranslateHeaderView(
                 if (isAutoSource && detectedCode != null) "Auto \u00b7 ${effectiveSource.label}" else source.label,
                 colorScheme.keyBackground, colorScheme.keyForeground,
                 Modifier.weight(1f), scale) {
-                pickerForSource = if (pickerForSource == true) null else true
+                togglePicker(true)
             }
             Box(
                 modifier = Modifier.size((48 * scale).dp).clip(CircleShape)
@@ -578,7 +586,7 @@ fun TranslateHeaderView(
                 contentAlignment = Alignment.Center
             ) { Icon(Icons.Outlined.SwapHoriz, "Swap languages", tint = onAccent, modifier = Modifier.size((24 * scale).dp)) }
             LangDropdown(effectiveTarget.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f), scale) {
-                pickerForSource = if (pickerForSource == false) null else false
+                togglePicker(false)
             }
             }
             if (compactBar) {
@@ -734,7 +742,7 @@ fun TranslateHeaderView(
             Popup(
                 alignment = Alignment.TopCenter,
                 offset = IntOffset(0, with(LocalDensity.current) { (58 * scale).dp.roundToPx() }),
-                onDismissRequest = { pickerForSource = null },
+                onDismissRequest = { popupDismissedAt = System.currentTimeMillis(); pickerForSource = null },
                 properties = PopupProperties(focusable = false)
             ) {
                 // Smooth popup enter (v27): content slide/fade inside
