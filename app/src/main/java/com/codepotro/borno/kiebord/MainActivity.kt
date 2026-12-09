@@ -343,7 +343,7 @@ class MainActivity : ComponentActivity() {
 
 /**
  * Settings screen enter (v34): same single slide type as the keyboard
- * panels — content rises 12dp into place, 200ms ease-out, alpha always
+ * panels — content rises 12dp into place, 220ms emphasized-decelerate, alpha always
  * 1 (no fade = no ghost), one opaque screen at a time over the opaque
  * settings background, clipped to its bounds. Keyed by screen at the
  * call site, so every navigation (forward and back) replays it.
@@ -353,7 +353,7 @@ class MainActivity : ComponentActivity() {
 private fun SmoothScreenEnter(content: @Composable () -> Unit) {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        progress.animateTo(1f, tween(200, easing = LinearOutSlowInEasing))
+        progress.animateTo(1f, tween(220, easing = androidx.compose.animation.core.CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)))
     }
     val slidePx = with(LocalDensity.current) { 12.dp.toPx() }
     Box(modifier = Modifier.fillMaxSize().clipToBounds()) {

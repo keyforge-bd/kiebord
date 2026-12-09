@@ -809,7 +809,7 @@ fun TranslateHeaderView(
                         ?.setBackgroundColor(android.graphics.Color.TRANSPARENT)
                     popupView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
                 }
-                PanelSlideIn(slideDistance = 8.dp, durationMillis = 180) {
+                PanelSlideIn(slideDistance = 8.dp, durationMillis = 200) {
                   val popupScroll = rememberScrollState()
                   var popupHeightPx by remember { mutableStateOf(0) }
                   Box(Modifier.fillMaxWidth(0.96f)) {

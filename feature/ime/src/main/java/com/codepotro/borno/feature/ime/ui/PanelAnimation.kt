@@ -1,9 +1,10 @@
 package com.codepotro.borno.feature.ime.ui
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,11 +20,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Borno-like smooth panel motion (v34) — ONE animation type everywhere,
- * kept stable from now on (skill rule 6: do not change type per build).
+ * Borno-like smooth panel motion (v34, tuned v35) — ONE animation type
+ * everywhere, kept stable from now on (skill rule 6: do not change type
+ * per build; v35 only tunes curve/duration, same slide).
  *
- * Enter: content rises 12dp into place, 200ms ease-out.
- * Exit:  content sinks 12dp, 160ms ease-in, then is removed.
+ * Enter: content rises 12dp into place, 220ms emphasized-decelerate
+ * (long soft settle, Borno-like).
+ * Exit:  content sinks 12dp, 180ms emphasized-accelerate, then removed.
+ * Reversing mid-flight scales duration by the remaining distance, so a
+ * fast open/close toggle never crawls.
  *
  * Anti-glitch rules baked in (learned from device videos v19-v33):
  * - Alpha is ALWAYS 1. No fade: semi-transparent panel over keys IS the
@@ -42,8 +47,10 @@ import androidx.compose.ui.unit.dp
  *   so animation frames never recompose the panel or slow typing.
  * Design/size/colours unchanged — only the transition.
  */
-private const val PANEL_ENTER_MS = 200
-private const val PANEL_EXIT_MS = 160
+private const val PANEL_ENTER_MS = 220
+private const val PANEL_EXIT_MS = 180
+private val PanelEnterEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
+private val PanelExitEasing = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
 
 @Composable
 fun PanelSlideIn(
@@ -54,7 +61,7 @@ fun PanelSlideIn(
 ) {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        progress.animateTo(1f, tween(durationMillis, easing = LinearOutSlowInEasing))
+        progress.animateTo(1f, tween(durationMillis, easing = PanelEnterEasing))
     }
     val slidePx = with(LocalDensity.current) { slideDistance.toPx() }
     Box(modifier = modifier.clipToBounds()) {
@@ -82,9 +89,13 @@ fun PanelAnimatedVisibility(
         if (visible) {
             composed = true
             onShownChange(true)
-            progress.animateTo(1f, tween(PANEL_ENTER_MS, easing = LinearOutSlowInEasing))
+            val enterMs = (PANEL_ENTER_MS * abs(1f - progress.value)).roundToInt()
+                .coerceAtLeast(1)
+            progress.animateTo(1f, tween(enterMs, easing = PanelEnterEasing))
         } else if (composed) {
-            progress.animateTo(0f, tween(PANEL_EXIT_MS, easing = FastOutLinearInEasing))
+            val exitMs = (PANEL_EXIT_MS * abs(progress.value)).roundToInt()
+                .coerceAtLeast(1)
+            progress.animateTo(0f, tween(exitMs, easing = PanelExitEasing))
             composed = false
             onShownChange(false)
             onExitFinished()
