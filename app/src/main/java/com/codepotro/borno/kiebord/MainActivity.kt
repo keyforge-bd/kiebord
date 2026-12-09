@@ -13,8 +13,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -350,7 +348,7 @@ class MainActivity : ComponentActivity() {
 private fun SmoothScreenEnter(content: @Composable () -> Unit) {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        progress.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow))
+        progress.animateTo(1f, tween(200, easing = LinearOutSlowInEasing))
     }
     val slidePx = with(LocalDensity.current) { 12.dp.toPx() }
     Box(

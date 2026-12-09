@@ -1,8 +1,8 @@
 package com.codepotro.borno.feature.ime.ui
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
  * height animation resized the IME window every frame and flashed the
  * whole screen teal on device. This keeps the ONE instant height change
  * (final bounds from frame 1) and animates only the CONTENT inside those
- * bounds: slide-up 12dp + fade, spring physics (damping 0.9, medium-low stiffness).
+ * bounds: slide-up 12dp + fade, 200ms ease-out (v27 timing; spring felt worse).
  *
  * No ghost/teal: the outer Box (with any opaque background in [modifier])
  * stays static and opaque; only the inner content layer moves/fades over
@@ -40,7 +40,7 @@ fun PanelSlideIn(
 ) {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        progress.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow))
+        progress.animateTo(1f, tween(durationMillis, easing = LinearOutSlowInEasing))
     }
     val slidePx = with(LocalDensity.current) { slideDistance.toPx() }
     Box(modifier = modifier) {
@@ -59,7 +59,7 @@ fun PanelSlideIn(
 }
 
 /**
- * Enter AND exit with the same spring timing (v28): closing used to be
+ * Enter AND exit with the same v27 tween timing: closing used to be
  * instant ("dhup kore" off) while opening slid/faded in. Content stays
  * composed while it slides down + fades out inside its final bounds,
  * then is removed — no per-frame height/window resize, no ghost panel
@@ -82,10 +82,10 @@ fun PanelAnimatedVisibility(
         if (visible) {
             exiting = false
             onShownChange(true)
-            progress.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow))
+            progress.animateTo(1f, tween(200, easing = LinearOutSlowInEasing))
         } else if (progress.value > 0f) {
             exiting = true
-            progress.animateTo(0f, spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow))
+            progress.animateTo(0f, tween(200, easing = LinearOutSlowInEasing))
             exiting = false
             onShownChange(false)
             onExitFinished()
@@ -98,7 +98,7 @@ fun PanelAnimatedVisibility(
                 modifier = Modifier.graphicsLayer {
                     val p = progress.value
                     translationY = (1f - p) * slidePx
-                    alpha = p.coerceIn(0f, 1f)
+                    alpha = (0.15f + 0.85f * p).coerceIn(0f, 1f)
                     clip = true
                     shape = RectangleShape
                 }

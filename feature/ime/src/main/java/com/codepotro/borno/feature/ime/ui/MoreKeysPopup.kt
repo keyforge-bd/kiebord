@@ -2,8 +2,6 @@
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -202,7 +200,7 @@ fun MoreKeysPopup(
             enter = scaleIn(
                 initialScale = 0.92f,
                 transformOrigin = TransformOrigin(state.pivotFractionX, 1.0f),
-                animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium)
+                animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)
             ) + fadeIn(animationSpec = tween(durationMillis = 120)),
             exit = scaleOut(
                 targetScale = 0.92f,

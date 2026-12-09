@@ -1539,6 +1539,7 @@ fun KeyboardRootView(
     )
 
     var translatorStatus by remember { mutableStateOf("") }
+    var packRetryRequest by remember { mutableStateOf(0) }
     val KeyboardInnerContent: @Composable () -> Unit = {
         val topBarStartInset = if (isFloating) 0.dp else oneHandedStart
         val topBarEndInset = if (isFloating) 0.dp else oneHandedEnd
@@ -1655,6 +1656,7 @@ fun KeyboardRootView(
                     translationMode = translatorMode,
                     onTranslationModeChange = onTranslatorModeChange,
                     onStatusChange = { translatorStatus = it },
+                    packRetryRequest = packRetryRequest,
                     geminiModel = translatorGeminiModel,
                     groqModel = translatorGroqModel,
                     isPasswordField = isPasswordField,
@@ -3102,6 +3104,7 @@ fun KeyboardRootView(
                             .zIndex(90f)
                             .graphicsLayer { alpha = statusAlpha }
                             .clip(RoundedCornerShape(50))
+                            .clickable(enabled = translatorStatus.startsWith("Language pack download failed")) { packRetryRequest++ }
                             .background(colorScheme.containerBackground.copy(alpha = 0.92f))
                             .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.18f), RoundedCornerShape(50))
                             .padding(horizontal = 10.dp, vertical = 3.dp)

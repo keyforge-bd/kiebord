@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -50,7 +49,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.CircularProgressIndicator
@@ -182,6 +180,7 @@ fun TranslateHeaderView(
     onCancelComposing: () -> Unit = {},
     onSourceLanguageChange: (String) -> Unit = {},
     onStatusChange: (String) -> Unit = {},
+    packRetryRequest: Int = 0,
     cursorIndex: Int = input.length,
     onCursorTap: (Int) -> Unit = {},
     onReplaceDisplayRange: (Int, Int, String) -> Unit = { _, _, _ -> },
@@ -249,6 +248,8 @@ fun TranslateHeaderView(
     var regenCounter by remember { mutableStateOf(0) }
     var consumedRegen by remember { mutableStateOf(0) }
     var packRetry by remember { mutableStateOf(0) }
+    // Status strip tap (pack download failed) retries the download.
+    LaunchedEffect(packRetryRequest) { if (packRetryRequest > 0) packRetry++ }
     // Auto source: detect from typed text; target stays user-selected,
     // flipped to Bangla/English opposite when it equals the detected
     // language (Auto must never fall into same-language correction).
@@ -282,7 +283,7 @@ fun TranslateHeaderView(
         onStatusChange(when {
             packError.isNotEmpty() -> packError
             status.isNotEmpty() -> status
-            !packReady -> "Downloading ${effectiveTarget.label} language pack\u2026 ${(packProgress * 100).toInt()}%"
+            !packReady -> "Downloading language pack\u2026"
             else -> ""
         })
     }
@@ -337,7 +338,7 @@ fun TranslateHeaderView(
                 if (elapsedMs > 60_000 && currentPair == pair) {
                     // No callback for 60s: stop pretending, offer retry.
                     finished = true
-                    packError = "Language pack download timed out — check internet and retry."
+                    packError = "Language pack download failed \u2014 tap to retry"
                     break
                 }
                 delay(250)
@@ -353,7 +354,7 @@ fun TranslateHeaderView(
             .addOnFailureListener { e ->
                 finished = true; ticker.cancel()
                 if (currentPair == pair) {
-                    packError = "Language pack download failed — check internet and retry. (${e.message ?: "unknown"})"
+                    packError = "Language pack download failed \u2014 tap to retry"
                 }
             }
     }
@@ -372,13 +373,13 @@ fun TranslateHeaderView(
             }
             .addOnFailureListener { e ->
                 if (currentInput.trim() == text) {
-                    status = "Translation failed: ${e.message ?: "unknown error"}"
+                    status = "No translation found \u2014 on-device result shown"
                     busy = false
                 }
             }
         } catch (_: Throwable) {
             if (currentInput.trim() == text) {
-                status = "Translation failed — on-device engine error"; busy = false
+                status = "No translation found \u2014 on-device result shown"; busy = false
             }
         }
     }
@@ -416,7 +417,7 @@ fun TranslateHeaderView(
         } else if (packReady) mlKitTranslate(text, appliedKey = geminiAppliedKey)
         if (!useGemini) {
             geminiState = GeminiIndicatorState.Idle
-            if (correctionMode) status = "Spelling correction needs an API key — check Settings"
+            if (correctionMode) status = "Add API key in Settings for better translation"
             if (!packReady) busy = false
             return@LaunchedEffect
         }
@@ -446,7 +447,7 @@ fun TranslateHeaderView(
         val providerCacheKey = providerCacheKey(effectiveEngine, providerModel, geminiAppliedKey)
         activeProvider = effectiveEngine
         if (geminiKey == null) {
-            if (!packReady || correctionMode) { status = "API key missing — add it in Settings"; busy = false }
+            if (!packReady || correctionMode) { status = "Add API key in Settings for better translation"; busy = false }
             geminiState = GeminiIndicatorState.Error
             return@LaunchedEffect
         }
@@ -507,16 +508,14 @@ fun TranslateHeaderView(
             val timedOut = err.contains("SocketTimeout", true) || err.contains("timeout", true)
             val noNet = listOf("UnknownHost", "ConnectException", "Unable to resolve", "Network is unreachable", "Failed to connect")
                 .any { err.contains(it, ignoreCase = true) }
-            val suffix = if (correctionMode) "text left unchanged" else "on-device result shown"
             status = when {
-                timedOut -> "Request timed out — $suffix"
-                noNet -> "No internet — $suffix"
-                err.contains("429") -> "Quota finished — $suffix"
-                err.contains("empty key") || err.contains("401") || err.contains("403") ->
-                    "API key missing or wrong — check Settings"
-                err.contains("400") || err.contains("404") -> "Model not available — check Settings"
-                err.isBlank() || err.contains("empty", true) -> "No translation found — $suffix"
-                else -> "No translation found — $suffix"
+                timedOut -> "Taking too long \u2014 on-device result shown"
+                noNet -> "No internet \u2014 on-device result shown"
+                err.contains("429") -> "Daily limit reached \u2014 on-device result shown"
+                err.contains("empty key") -> "Add API key in Settings for better translation"
+                err.contains("401") || err.contains("403") || err.contains("400") || err.contains("404") ->
+                    "API key not working \u2014 check Settings"
+                else -> "No translation found \u2014 on-device result shown"
             }
         }
     }
@@ -775,10 +774,6 @@ fun TranslateHeaderView(
                             .clip(RoundedCornerShape(20.dp))
                             .background(colorScheme.containerBackground.copy(alpha = 1f))
                             .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.18f), RoundedCornerShape(20.dp))
-                            // Never run past the keyboard bottom: cap the
-                            // popup height and scroll inside it instead.
-                            .heightIn(max = 340.dp)
-                            .verticalScroll(rememberScrollState())
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         val forSource = lastPickerForSource
@@ -804,11 +799,20 @@ fun TranslateHeaderView(
                             )
                         }
                         val options = if (sectionForSource) listOf(AUTO_LANGUAGE) + LANGUAGES else LANGUAGES
-                        options.forEach { lang ->
-                            val selected = lang == if (sectionForSource) source else target
-                            LangListRow(lang.label, selected, accent, onAccent, colorScheme.keyForeground) {
-                                if (sectionForSource) source = lang else { target = lang; targetExplicit = true }
-                                if (!compactBar || !sectionForSource) pickerForSource = null
+                        options.chunked(4).forEach { row ->
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                row.forEach { lang ->
+                                    val selected = lang == if (sectionForSource) source else target
+                                    LangPill(lang.label,
+                                        if (selected) accent else colorScheme.keyBackground,
+                                        if (selected) onAccent else colorScheme.keyForeground,
+                                        Modifier.weight(1f)) {
+                                        if (sectionForSource) source = lang else { target = lang; targetExplicit = true }
+                                        if (!compactBar || !sectionForSource) pickerForSource = null
+                                    }
+                                }
+                                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                         }
@@ -820,9 +824,18 @@ fun TranslateHeaderView(
                             fontSize = 11.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(start = 6.dp, top = 10.dp)
                         )
-                        val idiomatic = translationMode != "literal"
-                        LangListRow("Idiomatic", idiomatic, accent, onAccent, colorScheme.keyForeground) { onTranslationModeChange("idiomatic") }
-                        LangListRow("Literal", !idiomatic, accent, onAccent, colorScheme.keyForeground) { onTranslationModeChange("literal") }
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            val idiomatic = translationMode != "literal"
+                            LangPill("Idiomatic",
+                                if (idiomatic) accent else colorScheme.keyBackground,
+                                if (idiomatic) onAccent else colorScheme.keyForeground,
+                                Modifier.weight(1f)) { onTranslationModeChange("idiomatic") }
+                            LangPill("Literal",
+                                if (!idiomatic) accent else colorScheme.keyBackground,
+                                if (!idiomatic) onAccent else colorScheme.keyForeground,
+                                Modifier.weight(1f)) { onTranslationModeChange("literal") }
+                        }
                         Spacer(Modifier.height(6.dp))
                     }
                 }
@@ -1148,25 +1161,6 @@ private fun LangDropdown(label: String, bg: Color, fg: Color, modifier: Modifier
     ) {
         Text(label, color = fg, fontSize = (15 * scale).sp, fontWeight = FontWeight.Medium)
         Icon(Icons.Filled.ArrowDropDown, null, tint = fg, modifier = Modifier.size((20 * scale).dp))
-    }
-}
-
-@Composable
-private fun LangListRow(label: String, selected: Boolean, accent: Color, onAccent: Color, fg: Color, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) accent else Color.Transparent)
-            .clickable { onClick() }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, color = if (selected) onAccent else fg, fontSize = 15.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            modifier = Modifier.weight(1f))
-        if (selected) {
-            Icon(Icons.Filled.Check, contentDescription = "Selected", tint = onAccent, modifier = Modifier.size(20.dp))
-        }
     }
 }
 
