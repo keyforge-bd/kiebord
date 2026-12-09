@@ -198,15 +198,15 @@ fun MoreKeysPopup(
         AnimatedVisibility(
             visible = true,
             enter = scaleIn(
-                initialScale = 0.85f,
+                initialScale = 0.92f,
                 transformOrigin = TransformOrigin(state.pivotFractionX, 1.0f),
-                animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing)
-            ) + fadeIn(animationSpec = tween(durationMillis = 80)),
+                animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)
+            ) + fadeIn(animationSpec = tween(durationMillis = 120)),
             exit = scaleOut(
-                targetScale = 0.85f,
+                targetScale = 0.92f,
                 transformOrigin = TransformOrigin(state.pivotFractionX, 1.0f),
-                animationSpec = tween(durationMillis = 50)
-            ) + fadeOut(animationSpec = tween(durationMillis = 50))
+                animationSpec = tween(durationMillis = 80)
+            ) + fadeOut(animationSpec = tween(durationMillis = 80))
         ) {
             // Material 3 Borderless Floating Capsule with Soft Shadow
             Box(

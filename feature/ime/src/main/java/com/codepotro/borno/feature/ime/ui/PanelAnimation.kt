@@ -1,7 +1,7 @@
 package com.codepotro.borno.feature.ime.ui
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
@@ -24,20 +24,23 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun PanelSlideIn(
     modifier: Modifier = Modifier,
-    slideDistance: Dp = 28.dp,
-    durationMillis: Int = 240,
+    slideDistance: Dp = 14.dp,
+    durationMillis: Int = 260,
     content: @Composable () -> Unit
 ) {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        progress.animateTo(1f, tween(durationMillis, easing = FastOutSlowInEasing))
+        progress.animateTo(1f, tween(durationMillis, easing = LinearOutSlowInEasing))
     }
     val slidePx = with(LocalDensity.current) { slideDistance.toPx() }
     Box(
         modifier = modifier.graphicsLayer {
             // Opaque slide only: alpha fade over the keys made panels look
             // semi-transparent/ghosted during the transition.
-            translationY = (1f - progress.value) * slidePx
+            // No translation: sliding a transparent panel over retained
+            // keys/backdrop ghosted double rows on device. Height
+            // expand/shrink (260ms ease-out) is the single motion.
+            translationY = 0f
         }
     ) {
         content()

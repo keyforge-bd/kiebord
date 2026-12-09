@@ -119,6 +119,9 @@ data class KiebordPreferences(
     val translatorMode: String = "idiomatic",
     // Editable Gemini model name; alias tracks latest stable Flash.
     val translatorGeminiModel: String = "gemini-3.5-flash-lite",
+    // Groq model is a SEPARATE pref: sharing one model field made Groq
+    // and Gemini overwrite each other in Settings/test.
+    val translatorGroqModel: String = "openai/gpt-oss-20b",
     // Keep translator open (with its text) when keyboard closes/reopens.
     // Default off: keyboard off = translator off, fresh normal keyboard.
     val translatorKeepOpen: Boolean = false,

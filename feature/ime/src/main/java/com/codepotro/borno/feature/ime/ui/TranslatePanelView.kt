@@ -166,6 +166,7 @@ fun TranslateHeaderView(
     engine: String = "mlkit",
     translationMode: String = "idiomatic",
     geminiModel: String = "gemini-3.5-flash-lite",
+    groqModel: String = "openai/gpt-oss-20b",
     isPasswordField: Boolean = false,
     input: String,
     onInputChange: (String) -> Unit,
@@ -188,8 +189,12 @@ fun TranslateHeaderView(
     // primary on adaptive themes, theme accent/enter color otherwise).
     val accent = colorScheme.effectiveActiveOptionHighlight
     val onAccent = if (colorScheme.accentForeground != Color.Unspecified) colorScheme.accentForeground else colorScheme.actionKeyForeground
-    val scale = sizePercent.coerceIn(60, 110) / 100f
     val compactBar = sizePercent <= 70
+    // Large restores the exact v21 dimensions: v21 rendered this two-row
+    // design at scale 0.70 (its default percent), but v22 raised the
+    // default to 85, making pills/swap/typing bar oversized ("mota").
+    // Compact keeps its own percent scale, unchanged.
+    val scale = if (compactBar) sizePercent.coerceIn(60, 110) / 100f else 0.70f
     var source by remember { mutableStateOf(AUTO_LANGUAGE) }
     var target by remember { mutableStateOf(LANGUAGES[1]) }
     // Once the user picks a target explicitly it must stick — Auto
@@ -208,7 +213,7 @@ fun TranslateHeaderView(
     var geminiState by remember { mutableStateOf(GeminiIndicatorState.Idle) }
     // Quota saver: same text+mode+pair never re-requests Gemini.
     val geminiCache = remember { mutableMapOf<String, String>() }
-    var activeProvider by remember(engine) { mutableStateOf(engine) }
+    var activeProvider by remember(engine) { mutableStateOf(if (engine == "auto") "groq" else engine) }
     var geminiWorkingSince by remember { mutableStateOf(0L) }
     LaunchedEffect(geminiState, geminiWorkingSince) {
         when (geminiState) {
@@ -395,13 +400,17 @@ fun TranslateHeaderView(
             else -> engine
         }
         val geminiKey = if (effectiveEngine == "groq") groqKey else geminiOnlyKey
+        // Each provider uses ONLY its own saved model (shared field made
+        // Groq/Gemini overwrite each other).
+        val providerModel = resolveProviderModel(effectiveEngine, geminiModel, groqModel)
+        val providerCacheKey = providerCacheKey(effectiveEngine, providerModel, geminiAppliedKey)
         activeProvider = effectiveEngine
         if (geminiKey == null) {
             if (!packReady || correctionMode) { status = "No ${engine.replaceFirstChar { it.uppercase() }} API key saved"; busy = false }
             geminiState = GeminiIndicatorState.Error
             return@LaunchedEffect
         }
-        geminiCache[geminiAppliedKey]?.let { cached ->
+        geminiCache[providerCacheKey]?.let { cached ->
             output = cached; status = ""; busy = false
             geminiAppliedFor = geminiAppliedKey
             geminiState = GeminiIndicatorState.Done
@@ -415,8 +424,8 @@ fun TranslateHeaderView(
         busy = true
         val geminiT0 = System.currentTimeMillis()
         var (result, geminiError) = try {
-            if (effectiveEngine == "groq") groqTranslate(geminiKey, geminiModel, text, effectiveSource.label, effectiveTarget.label, translationMode)
-            else geminiTranslate(geminiKey, geminiModel, text, effectiveSource.label, effectiveTarget.label, translationMode)
+            if (effectiveEngine == "groq") groqTranslate(geminiKey, providerModel, text, effectiveSource.label, effectiveTarget.label, translationMode)
+            else geminiTranslate(geminiKey, providerModel, text, effectiveSource.label, effectiveTarget.label, translationMode)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -433,8 +442,8 @@ fun TranslateHeaderView(
                     activeProvider = if (effectiveEngine == "groq") "gemini" else "groq"
                     geminiState = GeminiIndicatorState.Working
                     val fb = if (effectiveEngine == "groq")
-                        geminiTranslate(otherKey, "gemini-3.5-flash-lite", text, effectiveSource.label, effectiveTarget.label, translationMode)
-                    else groqTranslate(otherKey, "llama-3.1-8b-instant", text, effectiveSource.label, effectiveTarget.label, translationMode)
+                        geminiTranslate(otherKey, resolveProviderModel("gemini", geminiModel, groqModel), text, effectiveSource.label, effectiveTarget.label, translationMode)
+                    else groqTranslate(otherKey, resolveProviderModel("groq", geminiModel, groqModel), text, effectiveSource.label, effectiveTarget.label, translationMode)
                     if (fb.first != null) { result = fb.first; geminiError = "" }
                 }
             } catch (_: Throwable) {}
@@ -442,12 +451,12 @@ fun TranslateHeaderView(
         if (currentInput.trim() != text) return@LaunchedEffect
         busy = false
         com.codepotro.borno.data.DebugLog.log(context,
-            "gemini model=$geminiModel mode=$translationMode " +
+            "$effectiveEngine model=$providerModel mode=$translationMode " +
             if (result != null) "OK ${System.currentTimeMillis() - geminiT0}ms"
             else "FAIL $geminiError ${System.currentTimeMillis() - geminiT0}ms")
         geminiState = if (result != null) GeminiIndicatorState.Done else GeminiIndicatorState.Error
         if (result != null) {
-            geminiCache[geminiAppliedKey] = result
+            geminiCache[providerCacheKey] = result
             geminiAppliedFor = geminiAppliedKey
             output = result; status = ""
         } else {
@@ -512,11 +521,27 @@ fun TranslateHeaderView(
             // Compact: fixed short chip (Auto / EN / BN) so detection never
             // widens it and typing keeps the flexible space. Detected
             // language is shown inside the picker popup instead.
+            if (compactBar) {
+                // Approved compact design: ONE chip "Auto \u21c4 EN \u25be"
+                // + typing + sparkle. No separate pills/swap/X.
+                val srcShort = if (isAutoSource) "Auto" else source.code.uppercase()
+                Box(
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(accent)
+                        .clickable { pickerForSource = if (pickerForSource == true) null else true }
+                        .padding(horizontal = (13 * scale).dp, vertical = (13 * scale).dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "$srcShort \u21c4 ${effectiveTarget.code.uppercase()} \u25be",
+                        color = onAccent, fontSize = (15 * scale).sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1
+                    )
+                }
+            } else {
             LangDropdown(
-                if (compactBar && isAutoSource) "Auto"
-                else if (isAutoSource && detectedCode != null) "Auto \u00b7 ${effectiveSource.label}" else source.label,
+                if (isAutoSource && detectedCode != null) "Auto \u00b7 ${effectiveSource.label}" else source.label,
                 colorScheme.keyBackground, colorScheme.keyForeground,
-                Modifier.weight(if (compactBar) 0.5f else 1f), scale) {
+                Modifier.weight(1f), scale) {
                 pickerForSource = if (pickerForSource == true) null else true
             }
             Box(
@@ -532,14 +557,15 @@ fun TranslateHeaderView(
                     },
                 contentAlignment = Alignment.Center
             ) { Icon(Icons.Outlined.SwapHoriz, "Swap languages", tint = onAccent, modifier = Modifier.size((24 * scale).dp)) }
-            LangDropdown(effectiveTarget.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(if (compactBar) 0.5f else 1f), scale) {
+            LangDropdown(effectiveTarget.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f), scale) {
                 pickerForSource = if (pickerForSource == false) null else false
+            }
             }
             if (compactBar) {
         // Long text: bar grows to max 3 lines, then scrolls internally.
         // Keyboard keys keep their size; cursor stays visible via scroll.
         var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
-        val lineCount = (textLayout?.lineCount ?: 1).coerceIn(1, 3)
+        val lineCount = (textLayout?.lineCount ?: 1).coerceIn(1, if (compactBar) 2 else 3)
         val barHeight = (52 + (lineCount - 1) * 22) * scale
         val scrollState = rememberScrollState()
         val density = LocalDensity.current
@@ -549,11 +575,17 @@ fun TranslateHeaderView(
             val line = try { layout.getLineForOffset(cursorIndex.coerceIn(0, input.length)) } catch (_: Throwable) { return@LaunchedEffect }
             val top = layout.getLineTop(line).toInt()
             val bottom = layout.getLineBottom(line).toInt()
-            val viewport = with(density) { barHeight.dp.roundToPx() }
-            when {
-                top < scrollState.value -> scrollState.animateScrollTo(top)
-                bottom > scrollState.value + viewport -> scrollState.animateScrollTo(bottom - viewport)
-            }
+            // Viewport is bar height minus vertical padding; always keep
+            // the cursor line fully visible (long text auto-scrolls
+            // internally, max 3 lines shown).
+            val viewport = with(density) { (barHeight - 16 * scale).dp.roundToPx() }
+                .coerceAtLeast(bottom - top)
+            val target = when {
+                top < scrollState.value -> top
+                bottom > scrollState.value + viewport -> bottom - viewport
+                else -> scrollState.value
+            }.coerceIn(0, scrollState.maxValue.coerceAtLeast(0))
+            if (target != scrollState.value) scrollState.animateScrollTo(target)
         }
         Box(Modifier.weight(1f)) {
         Row(
@@ -702,22 +734,36 @@ fun TranslateHeaderView(
                                 modifier = Modifier.padding(start = 6.dp, top = 4.dp)
                             )
                         }
-                        val options = if (forSource) listOf(AUTO_LANGUAGE) + LANGUAGES else LANGUAGES
+                        // Compact chip opens one popup with FROM + TO
+                        // sections (approved design); Large keeps the
+                        // single list for the tapped pill.
+                        val sections = if (compactBar) listOf(true, false) else listOf(forSource)
+                        sections.forEach { sectionForSource ->
+                        if (compactBar) {
+                            Text(
+                                if (sectionForSource) "TRANSLATE FROM" else "TRANSLATE TO",
+                                color = colorScheme.keyForeground.copy(alpha = 0.6f),
+                                fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(start = 6.dp, top = 8.dp)
+                            )
+                        }
+                        val options = if (sectionForSource) listOf(AUTO_LANGUAGE) + LANGUAGES else LANGUAGES
                         options.chunked(4).forEach { row ->
                             Spacer(Modifier.height(6.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                 row.forEach { lang ->
-                                    val selected = lang == if (forSource) source else target
+                                    val selected = lang == if (sectionForSource) source else target
                                     LangPill(lang.label,
                                         if (selected) accent else colorScheme.keyBackground,
                                         if (selected) onAccent else colorScheme.keyForeground,
                                         Modifier.weight(1f)) {
-                                        if (forSource) source = lang else { target = lang; targetExplicit = true }
-                                        pickerForSource = null
+                                        if (sectionForSource) source = lang else { target = lang; targetExplicit = true }
+                                        if (!compactBar || !sectionForSource) pickerForSource = null
                                     }
                                 }
                                 repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                             }
+                        }
                         }
                         Spacer(Modifier.height(6.dp))
                     }
@@ -730,7 +776,7 @@ fun TranslateHeaderView(
         // Long text: bar grows to max 3 lines, then scrolls internally.
         // Keyboard keys keep their size; cursor stays visible via scroll.
         var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
-        val lineCount = (textLayout?.lineCount ?: 1).coerceIn(1, 3)
+        val lineCount = (textLayout?.lineCount ?: 1).coerceIn(1, if (compactBar) 2 else 3)
         val barHeight = (52 + (lineCount - 1) * 22) * scale
         val scrollState = rememberScrollState()
         val density = LocalDensity.current
@@ -740,11 +786,17 @@ fun TranslateHeaderView(
             val line = try { layout.getLineForOffset(cursorIndex.coerceIn(0, input.length)) } catch (_: Throwable) { return@LaunchedEffect }
             val top = layout.getLineTop(line).toInt()
             val bottom = layout.getLineBottom(line).toInt()
-            val viewport = with(density) { barHeight.dp.roundToPx() }
-            when {
-                top < scrollState.value -> scrollState.animateScrollTo(top)
-                bottom > scrollState.value + viewport -> scrollState.animateScrollTo(bottom - viewport)
-            }
+            // Viewport is bar height minus vertical padding; always keep
+            // the cursor line fully visible (long text auto-scrolls
+            // internally, max 3 lines shown).
+            val viewport = with(density) { (barHeight - 16 * scale).dp.roundToPx() }
+                .coerceAtLeast(bottom - top)
+            val target = when {
+                top < scrollState.value -> top
+                bottom > scrollState.value + viewport -> bottom - viewport
+                else -> scrollState.value
+            }.coerceIn(0, scrollState.maxValue.coerceAtLeast(0))
+            if (target != scrollState.value) scrollState.animateScrollTo(target)
         }
         Box(Modifier.fillMaxWidth()) {
         Row(
@@ -1002,6 +1054,20 @@ private fun GeminiIndicator(
         }
 }
 
+/** Provider's own model only; stored cross-provider/llama values migrate. */
+internal fun resolveProviderModel(engine: String, geminiModel: String, groqModel: String): String =
+    if (engine == "groq") {
+        groqModel.trim().takeIf { it.isNotBlank() && !it.startsWith("gemini") && !it.startsWith("llama") }
+            ?: "openai/gpt-oss-20b"
+    } else {
+        geminiModel.trim().removePrefix("models/")
+            .takeIf { it.startsWith("gemini-") } ?: "gemini-3.5-flash-lite"
+    }
+
+/** Cache never serves one provider/model's result for another. */
+internal fun providerCacheKey(engine: String, model: String, baseKey: String): String =
+    "$engine|$model|$baseKey"
+
 /** Groq-style orange circular swirl drawn as vector arcs. */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawGroqSwirl(color: Color) {
     val r = size.minDimension / 2f
@@ -1199,8 +1265,10 @@ private suspend fun groqTranslate(
 ): Pair<String?, String> = withContext(Dispatchers.IO) {
     val safeKey = apiKey.filter { !it.isWhitespace() }
     if (safeKey.isEmpty()) return@withContext (null to "empty key")
-    val useModel = model.trim().takeIf { it.isNotBlank() && !it.startsWith("gemini") }
-        ?: "llama-3.1-8b-instant"
+    // llama-* models return 404 model_not_found on device; migrate
+    // any stored llama choice to the working default.
+    val useModel = model.trim().takeIf { it.isNotBlank() && !it.startsWith("gemini") && !it.startsWith("llama") }
+        ?: "openai/gpt-oss-20b"
     val prompt = geminiPrompt(text, sourceLabel, targetLabel, translationMode)
     val body = org.json.JSONObject()
         .put("model", useModel)

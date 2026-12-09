@@ -14,6 +14,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -237,6 +238,7 @@ fun KeyboardRootView(
     translatorEngine: String = "mlkit",
     translatorMode: String = "idiomatic",
     translatorGeminiModel: String = "gemini-3.5-flash-lite",
+    translatorGroqModel: String = "openai/gpt-oss-20b",
     translatorKeepOpen: Boolean = false,
     phoneticAutoCorrect: Boolean = true,
     suggestionChoiceFor: (String) -> String? = { null },
@@ -1562,9 +1564,9 @@ fun KeyboardRootView(
                 // the entering panel slides over the backdrop. Size
                 // transform is clipped so height animates in sync with the
                 // IME window instead of jumping.
-                slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 6 } togetherWith
+                androidx.compose.animation.EnterTransition.None togetherWith
                     ExitTransition.None using
-                    SizeTransform(clip = true) { _, _ -> tween(240, easing = FastOutSlowInEasing) }
+                    SizeTransform(clip = true) { _, _ -> tween(260, easing = LinearOutSlowInEasing) }
             },
             label = "panelTransition"
         ) { panel ->
@@ -1643,14 +1645,15 @@ fun KeyboardRootView(
                 // ONE animation for card + background together: slide/fade
                 // on top of shrink made the card leave first and the
                 // background panel close later (glitch look).
-                enter = expandVertically(tween(240, easing = FastOutSlowInEasing), expandFrom = Alignment.Top),
-                exit = shrinkVertically(tween(220, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top)
+                enter = expandVertically(tween(260, easing = LinearOutSlowInEasing), expandFrom = Alignment.Top),
+                exit = shrinkVertically(tween(190, easing = FastOutLinearInEasing), shrinkTowards = Alignment.Top)
             ) {
                 TranslateHeaderView(
                     sizePercent = translatorBarSizePercent,
                     engine = translatorEngine,
                     translationMode = translatorMode,
                     geminiModel = translatorGeminiModel,
+                    groqModel = translatorGroqModel,
                     isPasswordField = isPasswordField,
                     input = translateInput,
                     onInputChange = { translateRawInput = it; translateCursorRaw = it.length; refreshTranslateInput() },
@@ -1699,8 +1702,8 @@ fun KeyboardRootView(
             // window; a plain if + slide transform jumped the height.
             AnimatedVisibility(
                 visible = isEmojiSearchOpen,
-                enter = expandVertically(tween(220, easing = FastOutSlowInEasing), expandFrom = Alignment.Top),
-                exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top)
+                enter = expandVertically(tween(260, easing = LinearOutSlowInEasing), expandFrom = Alignment.Top),
+                exit = shrinkVertically(tween(190, easing = FastOutLinearInEasing), shrinkTowards = Alignment.Top)
             ) {
                 EmojiSearchCardView(
                     query = emojiSearchQuery,
@@ -1725,8 +1728,8 @@ fun KeyboardRootView(
             }
             AnimatedVisibility(
                 visible = showEmojiRow && !isEmojiSearchOpen,
-                enter = expandVertically(tween(220, easing = FastOutSlowInEasing), expandFrom = Alignment.Top),
-                exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top)
+                enter = expandVertically(tween(260, easing = LinearOutSlowInEasing), expandFrom = Alignment.Top),
+                exit = shrinkVertically(tween(190, easing = FastOutLinearInEasing), shrinkTowards = Alignment.Top)
             ) {
                 EmojiRowBar(
                     recentEmojis = recentEmojis,
@@ -1751,9 +1754,8 @@ fun KeyboardRootView(
             if (voiceInputState is VoiceInputState.Listening) {
               AnimatedVisibility(
                 visible = true,
-                enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) +
-                    slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 3 },
-                exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing))
+                enter = expandVertically(tween(260, easing = LinearOutSlowInEasing)),
+                exit = shrinkVertically(tween(190, easing = FastOutLinearInEasing))
               ) {
                 SpeakNowBar(
                     statusText = voiceInputState.statusText,
@@ -3089,12 +3091,10 @@ fun KeyboardRootView(
                         modifier = Modifier.matchParentSize()
                     )
                 }
-                // Slight top gap so toolbar/panels don't hug the rounded
-                // top border (+6dp), except Large translator open: v21
-                // height/padding exactly, no extra thickness.
+                // Whole keyboard UI top padding: +3dp (reduced from +6dp).
                 val topGap by animateDpAsState(
-                    targetValue = if (isTranslateOpen && translatorBarSizePercent > 70) 0.dp else 6.dp,
-                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                    targetValue = 3.dp,
+                    animationSpec = tween(260, easing = LinearOutSlowInEasing),
                     label = "keyboardTopGap"
                 )
                 Box(

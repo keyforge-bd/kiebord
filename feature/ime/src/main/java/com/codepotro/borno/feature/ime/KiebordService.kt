@@ -678,6 +678,7 @@ class KiebordService : InputMethodService() {
         try {
             win.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
             win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            win.attributes = win.attributes.apply { dimAmount = 0f }
             win.decorView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
         } catch (_: Exception) {}
         lifecycleOwner.attachToView(win.decorView)
@@ -871,6 +872,7 @@ class KiebordService : InputMethodService() {
                     translatorEngine = preferencesState.translatorEngine,
                     translatorMode = preferencesState.translatorMode,
                     translatorGeminiModel = preferencesState.translatorGeminiModel,
+                    translatorGroqModel = preferencesState.translatorGroqModel,
                     translatorKeepOpen = preferencesState.translatorKeepOpen,
                     phoneticAutoCorrect = preferencesState.phoneticAutoCorrect,
                     suggestionChoiceFor = { raw ->

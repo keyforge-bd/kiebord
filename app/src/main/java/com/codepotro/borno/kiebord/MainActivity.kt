@@ -110,6 +110,14 @@ class MainActivity : ComponentActivity() {
             LayoutRepository.getInstance(applicationContext).preload()
         }
         handleIncomingIntent(intent)
+        // Daily background update check + notification (tap -> About).
+        com.codepotro.borno.kiebord.update.UpdateNotification.scheduleDailyCheck(this)
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2401)
+        }
         preferencesRepo = KiebordPreferencesRepository.getInstance(this)
         updateImeStatus()
         if (isImeEnabledState && isImeSelectedState && !preferencesRepo.isSetupCompletedSync()) {
@@ -234,6 +242,14 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent)
+        // Daily background update check + notification (tap -> About).
+        com.codepotro.borno.kiebord.update.UpdateNotification.scheduleDailyCheck(this)
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2401)
+        }
     }
 
     private fun extractFileName(uri: android.net.Uri): String? {
@@ -360,6 +376,7 @@ fun KiebordSettingsApp(
             target == "clipboard" -> SettingsScreen.Clipboard
             target == "dictionary" || target == "personal_dictionary" -> SettingsScreen.PersonalDictionary
             target == "preferences" -> SettingsScreen.Preferences
+            target == "about" -> SettingsScreen.About
             !isSetupFinished -> SettingsScreen.Onboarding
             else -> SettingsScreen.Main
         }
@@ -508,11 +525,11 @@ fun KiebordSettingsApp(
                     // navigation. Each screen also paints an opaque
                     // background below so nothing shows through.
                     if (targetState == SettingsScreen.Main) {
-                        slideInHorizontally(tween(220)) { -it / 3 } togetherWith
-                                slideOutHorizontally(tween(220)) { it }
+                        slideInHorizontally(tween(260, easing = androidx.compose.animation.core.LinearOutSlowInEasing)) { -it / 4 } togetherWith
+                                androidx.compose.animation.ExitTransition.None
                     } else {
-                        slideInHorizontally(tween(220)) { it } togetherWith
-                                slideOutHorizontally(tween(220)) { -it / 3 }
+                        slideInHorizontally(tween(260, easing = androidx.compose.animation.core.LinearOutSlowInEasing)) { it / 4 } togetherWith
+                                androidx.compose.animation.ExitTransition.None
                     }
                 },
                 label = "SettingsInnerContentTransition"
@@ -716,6 +733,9 @@ fun KiebordSettingsApp(
                             },
                             onUpdateTranslatorGeminiModel = { model ->
                                 scope.launch { preferencesRepo.updateTranslatorGeminiModel(model) }
+                            },
+                            onUpdateTranslatorGroqModel = { model ->
+                                scope.launch { preferencesRepo.updateTranslatorGroqModel(model) }
                             },
                             onUpdateTranslatorKeepOpen = { enabled ->
                                 scope.launch { preferencesRepo.updateTranslatorKeepOpen(enabled) }

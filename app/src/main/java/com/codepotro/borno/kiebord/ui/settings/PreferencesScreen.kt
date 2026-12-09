@@ -91,6 +91,7 @@ fun PreferencesScreen(
     onUpdateTranslatorEngine: (String) -> Unit = {},
     onUpdateTranslatorMode: (String) -> Unit = {},
     onUpdateTranslatorGeminiModel: (String) -> Unit = {},
+    onUpdateTranslatorGroqModel: (String) -> Unit = {},
     onUpdateTranslatorKeepOpen: (Boolean) -> Unit = {},
     onBack: () -> Unit = {}
 ) {
@@ -569,8 +570,13 @@ fun PreferencesScreen(
             var keyInput by remember { mutableStateOf("") }
             var hasKey by remember(preferences.translatorEngine, isGroq) { mutableStateOf(if (isGroq) GroqKeyStore.hasKey(ctx) else GeminiKeyStore.hasKey(ctx)) }
             var keyError by remember { mutableStateOf("") }
-            var modelInput by remember(preferences.translatorGeminiModel) {
-                mutableStateOf(preferences.translatorGeminiModel)
+            // Separate UI state per provider: switching tab shows that
+            // provider's own saved model, never the other's.
+            var modelInput by remember(isGroq, preferences.translatorGeminiModel, preferences.translatorGroqModel) {
+                mutableStateOf(if (isGroq) preferences.translatorGroqModel else preferences.translatorGeminiModel)
+            }
+            fun saveModel(m: String) {
+                if (isGroq) onUpdateTranslatorGroqModel(m) else saveModel(m)
             }
             SettingsGroup(modifier = Modifier.padding(horizontal = 16.dp)) {
                 CompositionLocalProvider(
@@ -674,7 +680,6 @@ fun PreferencesScreen(
                     Spacer(Modifier.height(8.dp))
                     var modelMenuOpen by remember { mutableStateOf(false) }
                     val geminiModels = if (isGroq) listOf(
-                        "llama-3.1-8b-instant", "llama-3.3-70b-versatile",
                         "openai/gpt-oss-20b", "openai/gpt-oss-120b"
                     ) else listOf(
                         "gemini-3.5-flash-lite", "gemini-3.8-flash",
@@ -703,10 +708,15 @@ fun PreferencesScreen(
                         ) {
                             geminiModels.forEach { m ->
                                 androidx.compose.material3.DropdownMenuItem(
-                                    text = { Text(if (m == "gemini-3.5-flash-lite") "$m (fast)" else m, color = MaterialTheme.colorScheme.onSurface) },
+                                    text = { Text(when (m) {
+                                        "gemini-3.5-flash-lite" -> "$m (fast)"
+                                        "openai/gpt-oss-20b" -> "$m (Fast, recommended)"
+                                        "openai/gpt-oss-120b" -> "$m (Better quality, slower)"
+                                        else -> m
+                                    }, color = MaterialTheme.colorScheme.onSurface) },
                                     onClick = {
                                         modelInput = m
-                                        onUpdateTranslatorGeminiModel(m)
+                                        saveModel(m)
                                         modelMenuOpen = false
                                     }
                                 )
@@ -733,18 +743,18 @@ fun PreferencesScreen(
                         Box(
                             modifier = Modifier.clip(RoundedCornerShape(50))
                                 .background(MaterialTheme.colorScheme.primary)
-                                .clickable { onUpdateTranslatorGeminiModel(modelInput) }
+                                .clickable { saveModel(modelInput) }
                                 .padding(horizontal = 18.dp, vertical = 9.dp)
                         ) { Text("Save model", color = MaterialTheme.colorScheme.onPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
                         Box(
                             modifier = Modifier.clip(RoundedCornerShape(50))
                                 .border(1.dp, Color.Gray.copy(alpha = 0.5f), RoundedCornerShape(50))
                                 .clickable {
-                                    modelInput = "gemini-3.5-flash-lite"
-                                    onUpdateTranslatorGeminiModel("gemini-3.5-flash-lite")
+                                    modelInput = if (isGroq) "openai/gpt-oss-20b" else "gemini-3.5-flash-lite"
+                                    saveModel(modelInput)
                                 }
                                 .padding(horizontal = 18.dp, vertical = 9.dp)
-                        ) { Text("Fast (Flash-Lite)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                        ) { Text(if (isGroq) "Default (gpt-oss-20b)" else "Fast (Flash-Lite)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
                     }
                     Spacer(Modifier.height(12.dp))
                     // Gemini test: key/model/latency check user can run.
@@ -762,10 +772,12 @@ fun PreferencesScreen(
                                         if (key.isNullOrBlank()) "No API key saved"
                                         else try {
                                             val t0 = System.currentTimeMillis()
-                                            val model = preferences.translatorGeminiModel.trim()
+                                            // Test uses ONLY this provider's saved model.
+                                            val model = (if (isGroq) preferences.translatorGroqModel
+                                                else preferences.translatorGeminiModel).trim()
                                                 .removePrefix("models/")
-                                                .takeIf { it.isNotBlank() && (isGroq != it.startsWith("gemini")) }
-                                                ?: if (isGroq) "llama-3.1-8b-instant" else "gemini-3.5-flash-lite"
+                                                .takeIf { it.isNotBlank() && (isGroq != it.startsWith("gemini")) && !it.startsWith("llama") }
+                                                ?: if (isGroq) "openai/gpt-oss-20b" else "gemini-3.5-flash-lite"
                                             val conn = (java.net.URL(
                                                 if (isGroq) "https://api.groq.com/openai/v1/chat/completions"
                                                 else "https://generativelanguage.googleapis.com/v1beta/models/" +
@@ -788,7 +800,7 @@ fun PreferencesScreen(
                                                     ?.replace(Regex("\\s+"), " ")?.take(160) ?: ""
                                             } catch (_: Throwable) { "" }
                                             conn.disconnect()
-                                            if (code in 200..299) "$providerName OK — $model, ${ms}ms"
+                                            if (code in 200..299) "\u2713 Works — $providerName OK, $model, ${ms}ms"
                                             else "$providerName error HTTP $code — " + (if (errBody.isNotBlank()) errBody else when (code) {
                                                 400, 403 -> "key or model rejected"
                                                 404 -> "model not found"
@@ -805,7 +817,16 @@ fun PreferencesScreen(
                     ) { Text(if (testing) "Testing…" else "Test $providerName", color = MaterialTheme.colorScheme.onPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
                     if (testResult.isNotEmpty()) {
                         Spacer(Modifier.height(6.dp))
-                        Text(testResult, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val testOk = testResult.startsWith("\u2713")
+                        Text(
+                            testResult, fontSize = 13.sp,
+                            fontWeight = if (testOk) FontWeight.Bold else FontWeight.Normal,
+                            color = when {
+                                testOk -> Color(0xFF2EA86A)
+                                testResult == "Testing…" -> MaterialTheme.colorScheme.onSurfaceVariant
+                                else -> Color(0xFFFF5252)
+                            }
+                        )
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
@@ -821,14 +842,14 @@ fun PreferencesScreen(
         SettingsGroup(modifier = Modifier.padding(horizontal = 16.dp)) {
             SettingsRadioOption(
                 title = "Idiomatic",
-                subtitle = "Natural, sense-for-sense translation (Gemini)",
+                subtitle = "Natural, sense-for-sense translation",
                 selected = preferences.translatorMode != "literal",
                 position = GroupPosition.TOP,
                 onSelect = { onUpdateTranslatorMode("idiomatic") }
             )
             SettingsRadioOption(
                 title = "Literal",
-                subtitle = "Close, word-for-word translation (Gemini)",
+                subtitle = "Close, word-for-word translation",
                 selected = preferences.translatorMode == "literal",
                 position = GroupPosition.BOTTOM,
                 onSelect = { onUpdateTranslatorMode("literal") }

@@ -449,7 +449,7 @@ fun AboutScreen(
                                     fun post(url: String, body: ByteArray, contentType: String): Pair<Int, String> {
                                         val conn = (java.net.URL(url)
                                             .openConnection() as java.net.HttpURLConnection).apply {
-                                            requestMethod = "POST"; connectTimeout = 8000; readTimeout = 15000
+                                            requestMethod = "POST"; connectTimeout = 4000; readTimeout = 6000
                                             doOutput = true
                                             instanceFollowRedirects = false
                                             setFixedLengthStreamingMode(body.size)
@@ -471,28 +471,36 @@ fun AboutScreen(
                                             .put("log", log)
                                             .put("ts", System.currentTimeMillis()))
                                         .toString()
-                                    val (code, resp) = post(
-                                        "https://api.restful-api.dev/objects",
-                                        payload.toByteArray(Charsets.UTF_8),
-                                        "application/json; charset=utf-8"
-                                    )
+                                    // Primary timeout/failure must fall through
+                                    // to paste.rs, not abort the whole upload.
+                                    var code = -1
+                                    val resp = try {
+                                        val r = post(
+                                            "https://api.restful-api.dev/objects",
+                                            payload.toByteArray(Charsets.UTF_8),
+                                            "application/json; charset=utf-8"
+                                        ); code = r.first; r.second
+                                    } catch (_: Throwable) { "" }
                                     val id = try { org.json.JSONObject(resp).optString("id") } catch (_: Throwable) { "" }
                                     if (id.isNotBlank()) {
                                         "Report ID: $id — chat-e ei ID-ta pathao"
                                     } else {
-                                        val (code2, resp2) = post(
-                                            "https://paste.rs/",
-                                            ("kiebord-bug-report\n" + log).toByteArray(Charsets.UTF_8),
-                                            "text/plain; charset=utf-8"
-                                        )
+                                        var code2 = -1
+                                        val resp2 = try {
+                                            val r = post(
+                                                "https://paste.rs/",
+                                                ("kiebord-bug-report\n" + log).toByteArray(Charsets.UTF_8),
+                                                "text/plain; charset=utf-8"
+                                            ); code2 = r.first; r.second
+                                        } catch (_: Throwable) { "" }
                                         val url = resp2.trim()
                                         if (code2 in 200..299 && url.startsWith("http")) {
                                             "Report ID: $url — chat-e ei link-ta pathao"
                                         } else {
-                                            "Upload failed (HTTP $code / $code2)"
+                                            "Upload failed — network slow/timeout. Try again on Wi-Fi."
                                         }
                                     }
-                                } catch (e: Throwable) { "Upload failed: ${e.javaClass.simpleName}" }
+                                } catch (e: Throwable) { "Upload failed — network slow/timeout. Try again on Wi-Fi." }
                             }
                         }
                     }

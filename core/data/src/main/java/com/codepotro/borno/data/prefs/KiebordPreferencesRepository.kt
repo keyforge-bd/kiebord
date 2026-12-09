@@ -114,6 +114,7 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         val TRANSLATOR_ENGINE = stringPreferencesKey("pref_translator_engine")
         val TRANSLATOR_MODE = stringPreferencesKey("pref_translator_mode")
         val TRANSLATOR_GEMINI_MODEL = stringPreferencesKey("pref_translator_gemini_model")
+        val TRANSLATOR_GROQ_MODEL = stringPreferencesKey("pref_translator_groq_model")
         val TRANSLATOR_KEEP_OPEN = booleanPreferencesKey("pref_translator_keep_open")
         val SETUP_COMPLETED = booleanPreferencesKey("pref_setup_completed")
 
@@ -279,8 +280,12 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                 translatorKeepOpen = prefs[PreferencesKeys.TRANSLATOR_KEEP_OPEN] ?: false,
                 translatorGeminiModel = prefs[PreferencesKeys.TRANSLATOR_GEMINI_MODEL]
                     ?.trim()?.removePrefix("models/")
-                    ?.takeIf { it.isNotBlank() && it != "gemini-flash-latest" && !it.startsWith("gemini-2.5") }
+                    ?.takeIf { it.startsWith("gemini-") && it != "gemini-flash-latest" && !it.startsWith("gemini-2.5") }
                     ?: "gemini-3.5-flash-lite",
+                translatorGroqModel = prefs[PreferencesKeys.TRANSLATOR_GROQ_MODEL]
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() && !it.startsWith("gemini") && !it.startsWith("llama") }
+                    ?: "openai/gpt-oss-20b",
                 extraRowOverrides = run {
                     val overrides = mutableMapOf<String, Boolean>()
                     for ((key, value) in prefs.asMap()) {
@@ -768,6 +773,13 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         context.kiebordDataStore.edit {
             it[PreferencesKeys.TRANSLATOR_GEMINI_MODEL] =
                 model.trim().ifBlank { "gemini-3.5-flash-lite" }
+        }
+    }
+
+    suspend fun updateTranslatorGroqModel(model: String) {
+        context.kiebordDataStore.edit {
+            it[PreferencesKeys.TRANSLATOR_GROQ_MODEL] =
+                model.trim().ifBlank { "openai/gpt-oss-20b" }
         }
     }
 
