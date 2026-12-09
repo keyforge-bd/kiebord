@@ -343,17 +343,23 @@ class MainActivity : ComponentActivity() {
 
 /**
  * Settings screen enter (v34): same single slide type as the keyboard
- * panels — content rises 12dp into place, 220ms emphasized-decelerate, alpha always
+ * panels — content rises 12dp into place, 240ms FastOutSlowIn (v36:
+ * v35 curve's steep start was the light jolt in the user video), alpha always
  * 1 (no fade = no ghost), one opaque screen at a time over the opaque
  * settings background, clipped to its bounds. Keyed by screen at the
  * call site, so every navigation (forward and back) replays it.
  * Progress is read only in the graphicsLayer lambda (draw phase).
  */
 @Composable
-private fun SmoothScreenEnter(content: @Composable () -> Unit) {
-    val progress = remember { Animatable(0f) }
+private fun SmoothScreenEnter(animate: Boolean = true, content: @Composable () -> Unit) {
+    // animate=false after a predictive-back gesture: the gesture already
+    // moved the screen, replaying the rise on top was a second jolt /
+    // overlap-looking double motion (user video 2026-12-09).
+    val progress = remember { Animatable(if (animate) 0f else 1f) }
     LaunchedEffect(Unit) {
-        progress.animateTo(1f, tween(220, easing = androidx.compose.animation.core.CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)))
+        if (animate) {
+            progress.animateTo(1f, tween(240, easing = androidx.compose.animation.core.CubicBezierEasing(0.4f, 0.0f, 0.2f, 1.0f)))
+        }
     }
     val slidePx = with(LocalDensity.current) { 12.dp.toPx() }
     Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
@@ -486,6 +492,7 @@ fun KiebordSettingsApp(
     }
     var predictiveProgress by remember { mutableFloatStateOf(0f) }
     var isPredictiveBackActive by remember { mutableStateOf(false) }
+    var suppressNextScreenEnter by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     val navigateTo: (SettingsScreen) -> Unit = { screen ->
@@ -508,6 +515,7 @@ fun KiebordSettingsApp(
             progress.collect { backEvent ->
                 predictiveProgress = backEvent.progress
             }
+            suppressNextScreenEnter = true
             navigateBack()
         } catch (e: CancellationException) {
             // Cancelled
@@ -517,16 +525,22 @@ fun KiebordSettingsApp(
         }
     }
 
+    // One-shot: consumed by the screen the gesture landed on; later
+    // navigations animate normally again.
+    LaunchedEffect(currentScreen) {
+        if (suppressNextScreenEnter) suppressNextScreenEnter = false
+    }
+
     // Predictive-back transform restored (v35): main-app animation that
     // was always fine, removed only in the v33 all-off sweep.
     val predictiveModifier = if (isPredictiveBackActive) {
         Modifier.graphicsLayer {
-            val scale = 1f - (predictiveProgress * 0.08f)
+            val scale = 1f - (predictiveProgress * 0.04f)
             scaleX = scale
             scaleY = scale
-            translationX = predictiveProgress * 48.dp.toPx()
+            translationX = predictiveProgress * 24.dp.toPx()
             alpha = 1f
-            shape = RoundedCornerShape((predictiveProgress * 20f).dp)
+            shape = RoundedCornerShape((predictiveProgress * 12f).dp)
             clip = true
         }
     } else {
@@ -565,7 +579,7 @@ fun KiebordSettingsApp(
                     .background(LocalSettingsColors.current.background)
               ) {
                key(screen) {
-                SmoothScreenEnter {
+                SmoothScreenEnter(animate = !suppressNextScreenEnter) {
                 when (screen) {
                     is SettingsScreen.Main -> {
                         SettingsMainScreen(

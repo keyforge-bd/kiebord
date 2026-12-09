@@ -25,9 +25,13 @@ import androidx.compose.ui.unit.dp
  * everywhere, kept stable from now on (skill rule 6: do not change type
  * per build; v35 only tunes curve/duration, same slide).
  *
- * Enter: content rises 12dp into place, 220ms emphasized-decelerate
- * (long soft settle, Borno-like).
- * Exit:  content sinks 12dp, 180ms emphasized-accelerate, then removed.
+ * Enter: content rises 12dp into place, 240ms FastOutSlowIn.
+ * Exit:  content sinks 12dp, 200ms, same curve, then removed.
+ * v36 tuning only (user video 2026-12-09: "halka patla dhakka"):
+ * the v35 emphasized-decelerate curve (0.05,0.7,0.1,1) has a very
+ * steep initial slope, so the first frames jumped most of the 12dp
+ * at once = the light jolt. FastOutSlowIn starts and ends at zero
+ * velocity, so no jolt at either end. Same slide type/distance.
  * Reversing mid-flight scales duration by the remaining distance, so a
  * fast open/close toggle never crawls.
  *
@@ -48,10 +52,10 @@ import androidx.compose.ui.unit.dp
  *   so animation frames never recompose the panel or slow typing.
  * Design/size/colours unchanged — only the transition.
  */
-private const val PANEL_ENTER_MS = 220
-private const val PANEL_EXIT_MS = 180
-private val PanelEnterEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
-private val PanelExitEasing = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
+private const val PANEL_ENTER_MS = 240
+private const val PANEL_EXIT_MS = 200
+private val PanelEnterEasing = CubicBezierEasing(0.4f, 0.0f, 0.2f, 1.0f)
+private val PanelExitEasing = CubicBezierEasing(0.4f, 0.0f, 0.2f, 1.0f)
 
 @Composable
 fun PanelSlideIn(
