@@ -221,5 +221,14 @@ else
   log "Mic icon not found via uiautomator (best-effort, skipped)"
 fi
 
+# --- all panels + settings screenshots (best-effort QC, never fails gate) ---
+for pair in "Emojis:emoji" "Clipboard:clipboard" "All Tools:tools"; do
+  label="${pair%%:*}"; name="${pair##*:}"
+  if tap_label "$label"; then sleep 3; screenshot "$name.png"; adb shell input keyevent 4; sleep 2
+  else log "$label not found via uiautomator (best-effort, skipped)"; fi
+done
+adb shell am start -n "$PKG/.MainActivity" >/dev/null 2>&1 || true
+sleep 4; screenshot "settings.png"
+
 log "PASS: keyboard opened on emulator"
 exit 0
