@@ -234,7 +234,7 @@ fun KeyboardRootView(
     clipboardScreenshotCount: Int = 5,
     copyPreviewDurationSec: Int = 5,
     emojiPagerMode: String = "vertical",
-    translatorBarSizePercent: Int = 85,
+    translatorBarSizePercent: Int = 70,
     translatorEngine: String = "mlkit",
     translatorMode: String = "idiomatic",
     translatorSourceLang: String = "auto",
@@ -400,8 +400,8 @@ fun KeyboardRootView(
     // Phase 5, 6 & 8: Toolbar, Emoji, Resizer, Number row, TextEdit, Clipboard, and Tools Drawer states
     val defaultPinned = listOf(
         ToolbarAction.EMOJI,
-        ToolbarAction.TRANSLATE,
         ToolbarAction.TEXT_EDIT,
+        ToolbarAction.TRANSLATE,
         ToolbarAction.CLIPBOARD,
         ToolbarAction.SETTINGS
     )
@@ -431,6 +431,16 @@ fun KeyboardRootView(
         )
         if (pinned == oldDefaultPinned) {
             pinned = pinned.map { if (it == ToolbarAction.NUMBER_PAD) ToolbarAction.TRANSLATE else it }
+        }
+        // 0.3.7 (versionCode 66) briefly shipped a default with TRANSLATE
+        // shifted left of TEXT_EDIT; restore the approved toolbar order
+        // for that untouched default list.
+        val shiftedDefaultPinned = listOf(
+            ToolbarAction.EMOJI, ToolbarAction.TRANSLATE, ToolbarAction.TEXT_EDIT,
+            ToolbarAction.CLIPBOARD, ToolbarAction.SETTINGS
+        )
+        if (pinned == shiftedDefaultPinned) {
+            pinned = defaultPinned
         }
         mutableStateOf(pinned)
     }

@@ -244,7 +244,7 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                 emojiSuggestions = prefs[PreferencesKeys.EMOJI_SUGGESTIONS] ?: true,
 
                 pinnedTools = run {
-                    val defaultPinned = listOf("EMOJI", "TRANSLATE", "TEXT_EDIT", "CLIPBOARD", "SETTINGS")
+                    val defaultPinned = listOf("EMOJI", "TEXT_EDIT", "TRANSLATE", "CLIPBOARD", "SETTINGS")
                     val validActionNames = listOf(
                         "EMOJI", "TEXT_EDIT", "NUMBER_PAD", "CLIPBOARD", "SETTINGS", "THEME_TOGGLE", "RESIZER", "FLOATING",
                         "NUMBER_ROW_TOGGLE", "SECONDARY_KEYS_TOGGLE", "KEY_POPUP_TOGGLE", "ONE_HANDED", "TRADITIONAL_MODE",
@@ -255,7 +255,7 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                     } ?: defaultPinned
                 },
                 drawerTools = run {
-                    val defaultPinned = listOf("EMOJI", "TRANSLATE", "TEXT_EDIT", "CLIPBOARD", "SETTINGS")
+                    val defaultPinned = listOf("EMOJI", "TEXT_EDIT", "TRANSLATE", "CLIPBOARD", "SETTINGS")
                     val defaultDrawer = listOf("RESIZER", "FLOATING", "NUMBER_ROW_TOGGLE", "SECONDARY_KEYS_TOGGLE", "KEY_POPUP_TOGGLE", "ONE_HANDED", "THEME_TOGGLE", "TRADITIONAL_MODE", "UNDO", "REDO", "EMOJI_ROW_TOGGLE")
                     val coreActionNames = listOf(
                         "EMOJI", "TEXT_EDIT", "NUMBER_PAD", "CLIPBOARD", "SETTINGS", "THEME_TOGGLE", "RESIZER", "FLOATING",
@@ -279,7 +279,7 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                 screenshotPillDurationSec = prefs[PreferencesKeys.SCREENSHOT_PILL_DURATION_SEC] ?: 15,
                 copyPreviewDurationSec = (prefs[PreferencesKeys.COPY_PREVIEW_DURATION_SEC] ?: 5).coerceIn(2, 60),
                 clipboardScreenshotCount = prefs[PreferencesKeys.CLIPBOARD_SCREENSHOT_COUNT] ?: 5,
-                translatorBarSizePercent = (prefs[PreferencesKeys.TRANSLATOR_BAR_SIZE_PERCENT] ?: 85).coerceIn(60, 110),
+                translatorBarSizePercent = (prefs[PreferencesKeys.TRANSLATOR_BAR_SIZE_PERCENT] ?: 70).coerceIn(60, 110),
                 translatorEngine = prefs[PreferencesKeys.TRANSLATOR_ENGINE] ?: "mlkit",
                 translatorMode = if (prefs[PreferencesKeys.TRANSLATOR_MODE] == "literal") "literal" else "idiomatic",
                 translatorSourceLang = prefs[PreferencesKeys.TRANSLATOR_SOURCE_LANG]

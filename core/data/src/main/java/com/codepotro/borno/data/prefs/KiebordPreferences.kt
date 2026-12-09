@@ -91,7 +91,7 @@ data class KiebordPreferences(
     val emojiSuggestions: Boolean = true,
 
     // Toolbar rearrangement persistence
-    val pinnedTools: List<String> = listOf("EMOJI", "TRANSLATE", "TEXT_EDIT", "CLIPBOARD", "SETTINGS"),
+    val pinnedTools: List<String> = listOf("EMOJI", "TEXT_EDIT", "TRANSLATE", "CLIPBOARD", "SETTINGS"),
     val drawerTools: List<String> = listOf("RESIZER", "FLOATING", "NUMBER_ROW_TOGGLE", "SECONDARY_KEYS_TOGGLE", "KEY_POPUP_TOGGLE", "ONE_HANDED", "THEME_TOGGLE", "TRADITIONAL_MODE", "UNDO", "REDO", "EMOJI_ROW_TOGGLE"),
 
     // Voice Typing
@@ -109,8 +109,8 @@ data class KiebordPreferences(
     val copyPreviewDurationSec: Int = 5,
     // Screenshots shown in clipboard panel. Default 5.
     val clipboardScreenshotCount: Int = 5,
-    // Translator bar size percent: 70 compact, 85 default, 100 large.
-    val translatorBarSizePercent: Int = 85,
+    // Translator bar size percent: 70 compact (default), 100 large.
+    val translatorBarSizePercent: Int = 70,
     // Translator engine: "mlkit" on-device (default) or "gemini"
     // with the user's own API key (opt-in, translator text only).
     val translatorEngine: String = "mlkit",
