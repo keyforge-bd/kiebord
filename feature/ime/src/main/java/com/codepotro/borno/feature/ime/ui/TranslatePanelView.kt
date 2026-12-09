@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -554,8 +556,10 @@ fun TranslateHeaderView(
         if (confirmRequest > 0) confirm()
     }
 
+    var panelHeightPx by remember { mutableStateOf(0) }
     Column(
         modifier = modifier
+            .onSizeChanged { panelHeightPx = it.height }
             .fillMaxWidth()
             // No animateContentSize: it ran on its own timing, so the card
             // background closed after the content. Outer expand/shrink is
@@ -755,12 +759,13 @@ fun TranslateHeaderView(
             }
         }
 
-        // Gboard-style floating language popup: overlays the keyboard,
-        // panel/typing-bar height never changes, outside tap dismisses.
+        // Language popup opens BELOW the translator (same chip UI,
+        // scrolls inside, no vertical list). Overlays toolbar/keys,
+        // panel height never changes, outside tap dismisses.
         if (pickerForSource != null) {
             Popup(
                 alignment = Alignment.TopCenter,
-                offset = IntOffset(0, with(LocalDensity.current) { (4 * scale).dp.roundToPx() }),
+                offset = IntOffset(0, panelHeightPx + with(LocalDensity.current) { 6.dp.roundToPx() }),
                 onDismissRequest = { popupDismissedAt = System.currentTimeMillis(); pickerForSource = null },
                 properties = PopupProperties(focusable = false)
             ) {
@@ -770,10 +775,12 @@ fun TranslateHeaderView(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth(0.96f)
+                            .heightIn(max = 300.dp)
                             .shadow(12.dp, RoundedCornerShape(20.dp))
                             .clip(RoundedCornerShape(20.dp))
                             .background(colorScheme.containerBackground.copy(alpha = 1f))
                             .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.18f), RoundedCornerShape(20.dp))
+                            .verticalScroll(rememberScrollState())
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         val forSource = lastPickerForSource
