@@ -224,5 +224,29 @@ class LanguagePackRepositoryTest {
         assertEquals("Community Acknowledgement", catalog.credit)
         assertEquals("Hunspell Dict", catalog.dictionaryCredit)
     }
-}
 
+    @Test
+    fun testInstallPackRejectsTraversalPackId() {
+        // pack.json id is untrusted: ".." must not let install delete or
+        // overwrite anything outside langpacks/.
+        val sentinel = File(tempFolder.root, "sentinel.txt").apply { writeText("keep") }
+        val repo = LanguagePackRepository(filesDirProvider = { tempFolder.root })
+
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use { zos ->
+            zos.putNextEntry(ZipEntry("pack.json"))
+            zos.write(
+                """{"id":"..","version":1,"language":"xx","displayName":"Evil","layouts":[]}"""
+                    .toByteArray(Charsets.UTF_8)
+            )
+            zos.closeEntry()
+        }
+
+        val result = repo.installPack(ByteArrayInputStream(baos.toByteArray()))
+        assertTrue(result.isFailure)
+        assertTrue(sentinel.exists())
+        assertEquals("keep", sentinel.readText())
+        assertFalse(repo.uninstallPack(".."))
+        assertTrue(sentinel.exists())
+    }
+}

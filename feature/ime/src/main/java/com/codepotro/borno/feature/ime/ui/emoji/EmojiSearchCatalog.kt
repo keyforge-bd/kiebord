@@ -214,7 +214,9 @@ object EmojiSearchCatalog {
     }
 
     fun search(query: String): List<String> {
-        val q = query.trim().lowercase()
+        // Keywords use underscores ("red_heart"); users type spaces
+        // ("red heart"), which previously matched nothing.
+        val q = query.trim().lowercase().replace(Regex("\\s+"), "_")
         if (q.length < 2) return defaultCandidates
 
         if (!isLoaded) ensureLoadedInternal()
@@ -232,7 +234,8 @@ object EmojiSearchCatalog {
         for (entry in allEntries) {
             val emoji = entry.emoji
             var matchedTier = 0
-            for (kw in entry.keywords) {
+            for (rawKw in entry.keywords) {
+                val kw = rawKw.replace(' ', '_')
                 if (kw == q) {
                     matchedTier = 1
                     break
