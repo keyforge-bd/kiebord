@@ -172,8 +172,7 @@ fun PersonalDictionaryScreen(
         item(key = "add_word_card") {
             Card(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .animateContentSize(),
+                    .fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = colors.cardBackground)
             ) {

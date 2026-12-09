@@ -1,6 +1,8 @@
 ﻿package com.codepotro.borno.feature.ime.ui.floating
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -44,15 +46,11 @@ fun FloatingLandingHintRect(
 ) {
     AnimatedVisibility(
         visible = isVisible,
-        enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.92f),
-        exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.92f),
+        enter = EnterTransition.None,
+        exit = ExitTransition.None,
         modifier = modifier
     ) {
-        val animatedScale by animateFloatAsState(
-            targetValue = if (isHovered) 1.05f else 1.0f,
-            animationSpec = tween(120),
-            label = "landingScale"
-        )
+        val animatedScale = if (isHovered) 1.05f else 1.0f
 
         val shape = RoundedCornerShape(18.dp)
         val backgroundColor = if (isHovered) {

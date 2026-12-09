@@ -1532,11 +1532,8 @@ fun KeyboardRootView(
     }
     val bgImageSpec = colorScheme.themeSpec?.background?.image
 
-    val moreKeysOverlayAlpha by animateFloatAsState(
-        targetValue = if (moreKeysState != null) 1f else 0f,
-        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-        label = "moreKeysOverlayAlpha"
-    )
+    // Animation OFF (v33): instant overlay, no fade.
+    val moreKeysOverlayAlpha = if (moreKeysState != null) 1f else 0f
 
     var translatorStatus by remember { mutableStateOf("") }
     var packRetryRequest by remember { mutableStateOf(0) }
@@ -1562,16 +1559,17 @@ fun KeyboardRootView(
         // None), so transparent panels ghosted over the keys on device.
         // Panels are the same height as the keyboard, so an instant swap
         // has no height jump and never shows two panels at once.
-        var displayedPanel by remember { mutableStateOf(activePanel) }
-        var toolsPanelShown by remember { mutableStateOf(false) }
-        var suggestionsPanelShown by remember { mutableStateOf(false) }
-        LaunchedEffect(activePanel) {
-            if (activePanel != "keyboard") displayedPanel = activePanel
-        }
+        // Animation OFF (v33): panel state derived directly, so the swap
+        // happens in the same frame — no exit-lag blank/ghost frame.
+        val displayedPanel = activePanel
+        val toolsPanelShown = isToolsDrawerOpen
+        val suggestionsPanelShown =
+            suggestionBarMode != KiebordPreferences.SUGGESTION_BAR_MODE_SCROLLABLE &&
+                isSuggestionsExpanded && suggestions.isNotEmpty()
         run {
             val panel = displayedPanel
         if (panel == "textedit") {
-          PanelAnimatedVisibility(visible = activePanel == "textedit", onExitFinished = { displayedPanel = activePanel }) {
+          PanelAnimatedVisibility(visible = activePanel == "textedit") {
             TextEditPanelView(
                 onTextAction = { action, isSelecting -> onTextAction(action, isSelecting) },
                 onClose = { isTextEditOpen = false },
@@ -1580,7 +1578,7 @@ fun KeyboardRootView(
             )
           }
         } else if (panel == "clipboard") {
-          PanelAnimatedVisibility(visible = activePanel == "clipboard", onExitFinished = { displayedPanel = activePanel }) {
+          PanelAnimatedVisibility(visible = activePanel == "clipboard") {
             ClipboardPanelView(
                 clips = clipboardManager?.clips ?: emptyList(),
                 onClipClick = { clip ->
@@ -1604,7 +1602,7 @@ fun KeyboardRootView(
             )
           }
         } else if (panel == "emoji") {
-          PanelAnimatedVisibility(visible = activePanel == "emoji", onExitFinished = { displayedPanel = activePanel }) {
+          PanelAnimatedVisibility(visible = activePanel == "emoji") {
             EmojiPanelView(
                 onEmojiSelected = { emoji ->
                     val keyDef = KeyDef(label = emoji, commitText = emoji, type = KeyType.CHARACTER)
@@ -2962,7 +2960,7 @@ fun KeyboardRootView(
             }
 
             // 2. Full-screen panels (Tools Drawer, Clipboard, Emoji)
-            PanelAnimatedVisibility(visible = isToolsDrawerOpen, onShownChange = { toolsPanelShown = it }) {
+            PanelAnimatedVisibility(visible = isToolsDrawerOpen) {
                 ToolsDrawerView(
                     drawerTools = drawerTools,
                     onDrawerToolsChange = { updateTools(pinnedTools, it) },
@@ -2993,7 +2991,7 @@ fun KeyboardRootView(
               }
 
             // 3. Expanded Suggestions Panel: overlay on top of keyboard keys
-            PanelAnimatedVisibility(visible = suggestionBarMode != KiebordPreferences.SUGGESTION_BAR_MODE_SCROLLABLE && isSuggestionsExpanded && suggestions.isNotEmpty(), onShownChange = { suggestionsPanelShown = it }) {
+            PanelAnimatedVisibility(visible = suggestionsPanelShown) {
                 ExpandedSuggestionsPanelView(
                     candidates = suggestions,
                     onCandidateClick = { candidate ->
@@ -3072,11 +3070,7 @@ fun KeyboardRootView(
                     )
                 }
                 // Whole keyboard UI top padding: +1dp (reduced from +6dp, then +3dp).
-                val topGap by animateDpAsState(
-                    targetValue = 1.dp,
-                    animationSpec = tween(260, easing = LinearOutSlowInEasing),
-                    label = "keyboardTopGap"
-                )
+                val topGap = 1.dp
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -3091,11 +3085,8 @@ fun KeyboardRootView(
                 // Translator status at the very bottom of the keyboard:
                 // absolute overlay in reserved space, fade in/out only —
                 // appearing/disappearing never moves the keyboard/bar.
-                val statusAlpha by animateFloatAsState(
-                    targetValue = if (isTranslateOpen && translatorStatus.isNotEmpty()) 1f else 0f,
-                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-                    label = "translatorStatusAlpha"
-                )
+                // Animation OFF (v33): status strip instant show/hide.
+                val statusAlpha = if (isTranslateOpen && translatorStatus.isNotEmpty()) 1f else 0f
                 if (statusAlpha > 0.01f && translatorStatus.isNotEmpty()) {
                     Box(
                         modifier = Modifier

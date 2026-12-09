@@ -341,28 +341,12 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * Smooth settings screen enter (v27): content slides up 12dp + fades in
- * 200ms ease-out inside its final bounds, over the opaque settings
- * background, clipped so it never overlaps the top bar. Single screen at
- * a time (no AnimatedContent old+new ghost), no layout resize.
+ * Animation OFF (v33): settings screens swap instantly, one opaque
+ * screen at a time. No slide, no fade, no layout resize, no ghost.
  */
 @Composable
 private fun SmoothScreenEnter(content: @Composable () -> Unit) {
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        progress.animateTo(1f, tween(140, easing = LinearOutSlowInEasing))
-    }
-    val slidePx = with(androidx.compose.ui.platform.LocalDensity.current) { 6.dp.toPx() }
-    Box(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier.graphicsLayer {
-                translationY = (1f - progress.value) * slidePx
-                alpha = 1f
-                clip = true
-                shape = androidx.compose.ui.graphics.RectangleShape
-            }
-        ) { content() }
-    }
+    Box(modifier = Modifier.fillMaxSize()) { content() }
 }
 
 @Composable
@@ -514,19 +498,9 @@ fun KiebordSettingsApp(
         }
     }
 
-    val predictiveModifier = if (isPredictiveBackActive) {
-        Modifier.graphicsLayer {
-            val scale = 1f - (predictiveProgress * 0.08f)
-            scaleX = scale
-            scaleY = scale
-            translationX = predictiveProgress * 48.dp.toPx()
-            alpha = 1f
-            shape = RoundedCornerShape((predictiveProgress * 20f).dp)
-            clip = true
-        }
-    } else {
-        Modifier
-    }
+    // Animation OFF (v33): no predictive-back scale/slide transform;
+    // back still navigates instantly when the gesture completes.
+    val predictiveModifier = Modifier
 
     Column(
         modifier = Modifier

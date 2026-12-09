@@ -225,11 +225,7 @@ fun PreferencesScreen(
                 onCheckedChange = onUpdateSound
             )
 
-            AnimatedVisibility(
-                visible = preferences.soundOnKeypress,
-                enter = expandVertically(),
-                exit = shrinkVertically()
-            ) {
+            if (preferences.soundOnKeypress) {
                 val volume = preferences.soundVolume
                 val volumeLabel = "$volume%"
 
@@ -266,11 +262,7 @@ fun PreferencesScreen(
                 onCheckedChange = onUpdateShowGlobeKey
             )
 
-            AnimatedVisibility(
-                visible = preferences.showGlobeKey,
-                enter = expandVertically(),
-                exit = shrinkVertically()
-            ) {
+            if (preferences.showGlobeKey) {
                 SettingsToggleItem(
                     title = "Replace with Emoji Key",
                     checked = preferences.showEmojiKey,
@@ -333,11 +325,7 @@ fun PreferencesScreen(
                 onCheckedChange = onUpdateLongPressPrimaryShortcuts
             )
 
-            AnimatedVisibility(
-                visible = preferences.longPressPrimaryShortcutsEnabled,
-                enter = expandVertically(),
-                exit = shrinkVertically()
-            ) {
+            if (preferences.longPressPrimaryShortcutsEnabled) {
                 SettingsToggleItem(
                     title = "Make Shortcuts Secondary",
                     subtitle = "Slide to select Cut, Copy, Paste, and Select All instead of triggering by default",
@@ -396,11 +384,7 @@ fun PreferencesScreen(
                 onCheckedChange = onUpdateHardwareKeyboardEnabled
             )
 
-            AnimatedVisibility(
-                visible = preferences.hardwareKeyboardEnabled,
-                enter = expandVertically(),
-                exit = shrinkVertically()
-            ) {
+            if (preferences.hardwareKeyboardEnabled) {
                 Column {
                     SettingsToggleItem(
                         title = "Show Compact Suggestion Bar",

@@ -195,19 +195,7 @@ fun MoreKeysPopup(
             .offset { IntOffset(state.clampedLeft.roundToInt(), state.popupTop.roundToInt()) }
             .wrapContentSize()
     ) {
-        AnimatedVisibility(
-            visible = true,
-            enter = scaleIn(
-                initialScale = 0.92f,
-                transformOrigin = TransformOrigin(state.pivotFractionX, 1.0f),
-                animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)
-            ) + fadeIn(animationSpec = tween(durationMillis = 120)),
-            exit = scaleOut(
-                targetScale = 0.92f,
-                transformOrigin = TransformOrigin(state.pivotFractionX, 1.0f),
-                animationSpec = tween(durationMillis = 80)
-            ) + fadeOut(animationSpec = tween(durationMillis = 80))
-        ) {
+        run {
             // Material 3 Borderless Floating Capsule with Soft Shadow
             Box(
                 modifier = Modifier
