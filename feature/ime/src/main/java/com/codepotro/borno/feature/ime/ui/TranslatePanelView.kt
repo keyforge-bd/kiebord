@@ -956,10 +956,6 @@ fun TranslateHeaderView(
                     if (text.isNotEmpty()) clipboard.setText(AnnotatedString(text))
                     showActions = false
                 }
-                LangPill("Copy translation", colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1.4f)) {
-                    if (output.isNotEmpty()) clipboard.setText(AnnotatedString(output))
-                    showActions = false
-                }
                 LangPill("Paste", colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f)) {
                     val text = clipboard.getText()?.text.orEmpty()
                     if (text.isNotEmpty()) {
@@ -1195,7 +1191,7 @@ private fun LangPill(label: String, bg: Color, fg: Color, modifier: Modifier = M
         modifier = modifier.clip(RoundedCornerShape(50)).background(bg)
             .clickable { onClick() }.padding(vertical = 9.dp),
         contentAlignment = Alignment.Center
-    ) { Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
+    ) { Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
 }
 
 
