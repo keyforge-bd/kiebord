@@ -6,6 +6,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -782,6 +785,13 @@ fun TranslateHeaderView(
         // scrolls inside, no vertical list). Overlays toolbar/keys,
         // panel height never changes, outside tap dismisses.
         if (pickerForSource != null) {
+            // Cap popup height to space below the translator inside
+            // the keyboard so its bottom (Translation Mode) is never
+            // cut off; content scrolls inside instead.
+            val popupDensity = LocalDensity.current
+            val panelHeightDp = with(popupDensity) { panelHeightPx.toDp() }
+            val popupMaxHeight = (LocalConfiguration.current.screenHeightDp.dp * 0.40f - panelHeightDp - 18.dp)
+                .coerceIn(170.dp, 260.dp)
             Popup(
                 alignment = Alignment.TopCenter,
                 offset = IntOffset(0, panelHeightPx + with(LocalDensity.current) { 6.dp.roundToPx() }),
@@ -790,14 +800,23 @@ fun TranslateHeaderView(
             ) {
                 // Smooth popup enter (v27): content slide/fade inside
                 // final bounds, opaque card, no height change.
+                // Popup window itself must be transparent, otherwise
+                // its square black background shows at the card's
+                // rounded bottom corners (left + right).
+                val popupView = LocalView.current
+                SideEffect {
+                    (popupView.parent as? android.view.View)
+                        ?.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                    popupView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                }
                 PanelSlideIn(slideDistance = 8.dp, durationMillis = 180) {
                   val popupScroll = rememberScrollState()
                   var popupHeightPx by remember { mutableStateOf(0) }
-                  Box {
+                  Box(Modifier.fillMaxWidth(0.96f)) {
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth(0.96f)
-                            .heightIn(max = 300.dp)
+                            .fillMaxWidth()
+                            .heightIn(max = popupMaxHeight)
                             .shadow(12.dp, RoundedCornerShape(20.dp))
                             .clip(RoundedCornerShape(20.dp))
                             .background(colorScheme.containerBackground.copy(alpha = 1f))
@@ -868,19 +887,23 @@ fun TranslateHeaderView(
                         }
                         Spacer(Modifier.height(6.dp))
                     }
-                    // Thin scroll indicator on the right edge.
+                    // Thin scroll indicator INSIDE the card's right
+                    // edge (adaptive accent colour), inset top/bottom
+                    // so it never leaves the popup bounds.
                     if (popupScroll.maxValue > 0 && popupHeightPx > 0) {
                         val density = LocalDensity.current
+                        val insetPx = with(density) { 10.dp.toPx() }
+                        val trackPx = (popupHeightPx - insetPx * 2).coerceAtLeast(1f)
                         val total = popupHeightPx + popupScroll.maxValue
-                        val thumbH = with(density) { (popupHeightPx.toFloat() * popupHeightPx / total).toDp() }
-                        val thumbY = with(density) { ((popupHeightPx - popupHeightPx.toFloat() * popupHeightPx / total) * popupScroll.value / popupScroll.maxValue).toDp() }
+                        val thumbPx = (trackPx * popupHeightPx / total).coerceAtLeast(with(density) { 24.dp.toPx() })
+                        val thumbY = with(density) { (insetPx + (trackPx - thumbPx) * popupScroll.value / popupScroll.maxValue).toDp() }
                         Box(
                             Modifier.align(Alignment.TopEnd)
-                                .padding(end = 3.dp)
+                                .padding(end = 4.dp)
                                 .offset(y = thumbY)
-                                .width(3.dp).height(thumbH)
+                                .width(3.dp).height(with(density) { thumbPx.toDp() })
                                 .clip(RoundedCornerShape(50))
-                                .background(colorScheme.keyForeground.copy(alpha = 0.35f))
+                                .background(accent.copy(alpha = 0.65f))
                         )
                     }
                   }

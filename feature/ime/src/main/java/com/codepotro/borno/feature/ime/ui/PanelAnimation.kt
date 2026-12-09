@@ -11,8 +11,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -42,20 +42,16 @@ fun PanelSlideIn(
     LaunchedEffect(Unit) {
         progress.animateTo(1f, tween(durationMillis, easing = LinearOutSlowInEasing))
     }
-    val slidePx = with(LocalDensity.current) { slideDistance.toPx() }
-    Box(modifier = modifier) {
-        Box(
-            modifier = Modifier.graphicsLayer {
-                val p = progress.value
-                translationY = (1f - p) * slidePx
-                alpha = 1f // no fade: semi-transparent panel ghosted double on device
-                clip = true
-                shape = RectangleShape
-            }
-        ) {
-            content()
+    // Stationary clip-reveal: content never moves and never fades
+    // (moving/fading content ghosted double over the keys on device).
+    // Only the visible clip window grows from the top, draw-phase
+    // only — no relayout, no window resize, no ghost, no flash.
+    Box(
+        modifier = modifier.drawWithContent {
+            val p = progress.value.coerceIn(0f, 1f)
+            clipRect(top = (1f - p) * size.height) { this@drawWithContent.drawContent() }
         }
-    }
+    ) { content() }
 }
 
 /**
@@ -92,19 +88,11 @@ fun PanelAnimatedVisibility(
         }
     }
     if (visible || exiting) {
-        val slidePx = with(LocalDensity.current) { slideDistance.toPx() }
-        Box(modifier = modifier) {
-            Box(
-                modifier = Modifier.graphicsLayer {
-                    val p = progress.value
-                    translationY = (1f - p) * slidePx
-                    alpha = 1f // no fade: semi-transparent panel ghosted double on device
-                    clip = true
-                    shape = RectangleShape
-                }
-            ) {
-                content()
+        Box(
+            modifier = modifier.drawWithContent {
+                val p = progress.value.coerceIn(0f, 1f)
+                clipRect(top = (1f - p) * size.height) { this@drawWithContent.drawContent() }
             }
-        }
+        ) { content() }
     }
 }

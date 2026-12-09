@@ -35,6 +35,8 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import com.codepotro.borno.theme.KeyboardFontFamily
 import com.codepotro.borno.theme.KiebordTypography
 import androidx.compose.runtime.Composable
@@ -350,16 +352,12 @@ private fun SmoothScreenEnter(content: @Composable () -> Unit) {
     LaunchedEffect(Unit) {
         progress.animateTo(1f, tween(200, easing = LinearOutSlowInEasing))
     }
-    val slidePx = with(LocalDensity.current) { 12.dp.toPx() }
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer {
-                val p = progress.value
-                translationY = (1f - p) * slidePx
-                alpha = (0.15f + 0.85f * p).coerceIn(0f, 1f)
-                clip = true
-                shape = RectangleShape
+            .drawWithContent {
+                val p = progress.value.coerceIn(0f, 1f)
+                clipRect(top = (1f - p) * size.height) { this@drawWithContent.drawContent() }
             }
     ) { content() }
 }
