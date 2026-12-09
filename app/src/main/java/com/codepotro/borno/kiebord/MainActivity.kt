@@ -350,16 +350,19 @@ class MainActivity : ComponentActivity() {
 private fun SmoothScreenEnter(content: @Composable () -> Unit) {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        progress.animateTo(1f, tween(200, easing = LinearOutSlowInEasing))
+        progress.animateTo(1f, tween(140, easing = LinearOutSlowInEasing))
     }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .drawWithContent {
-                val p = progress.value.coerceIn(0f, 1f)
-                clipRect(top = (1f - p) * size.height) { this@drawWithContent.drawContent() }
+    val slidePx = with(androidx.compose.ui.platform.LocalDensity.current) { 6.dp.toPx() }
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier.graphicsLayer {
+                translationY = (1f - progress.value) * slidePx
+                alpha = 1f
+                clip = true
+                shape = androidx.compose.ui.graphics.RectangleShape
             }
-    ) { content() }
+        ) { content() }
+    }
 }
 
 @Composable
