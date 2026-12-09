@@ -798,27 +798,44 @@ fun KeyboardRootView(
     // tap backspace while the translator is open. Previously these called
     // the service directly and deleted in the send box, so deletion
     // alternated between translator (tap) and send box (hold/swipe).
+    // Same rule for emoji search: hold/swipe/fast delete edit the search
+    // query only. They previously fell through to the service and deleted
+    // text in the editor while the query stayed untouched.
+    fun deleteEmojiSearchWord() {
+        val trimmed = emojiSearchQuery.trimEnd()
+        val cut = trimmed.lastIndexOf(' ')
+        emojiSearchQuery = if (cut >= 0) trimmed.substring(0, cut + 1) else ""
+    }
     val handleKeyLongPressUnified: (KeyDef) -> Unit = { key ->
-        if (isTranslateOpen && key.type == KeyType.DELETE) {
-            deleteTranslateSourceChar()
-        } else {
-            onKeyLongPress(key)
+        when {
+            isTranslateOpen && key.type == KeyType.DELETE -> deleteTranslateSourceChar()
+            isEmojiSearchOpen && key.type == KeyType.DELETE ->
+                emojiSearchQuery = emojiSearchQuery.dropLast(1)
+            isEmojiSearchOpen && key.type == KeyType.CHARACTER ->
+                emojiSearchQuery += key.commitText ?: key.label
+            else -> onKeyLongPress(key)
         }
     }
     val handleDeleteSwipeMoveUnified: (Float) -> Unit = { deltaX ->
-        if (!isTranslateOpen) onDeleteSwipeMove(deltaX)
+        if (!isTranslateOpen && !isEmojiSearchOpen) onDeleteSwipeMove(deltaX)
     }
     val handleDeleteSwipeEndUnified: () -> Unit = {
-        if (isTranslateOpen) deleteTranslateSourceWord() else onDeleteSwipeEnd()
+        when {
+            isTranslateOpen -> deleteTranslateSourceWord()
+            isEmojiSearchOpen -> deleteEmojiSearchWord()
+            else -> onDeleteSwipeEnd()
+        }
     }
     val handleDeleteSwipeCancelUnified: () -> Unit = {
-        if (!isTranslateOpen) onDeleteSwipeCancel()
+        if (!isTranslateOpen && !isEmojiSearchOpen) onDeleteSwipeCancel()
     }
     val handleFastDeleteUnified: () -> Unit = {
-        if (isTranslateOpen) {
-            translateRawInput = ""; translateCursorRaw = 0; refreshTranslateInput()
-        } else {
-            onFastDelete()
+        when {
+            isTranslateOpen -> {
+                translateRawInput = ""; translateCursorRaw = 0; refreshTranslateInput()
+            }
+            isEmojiSearchOpen -> emojiSearchQuery = ""
+            else -> onFastDelete()
         }
     }
 
@@ -1197,6 +1214,8 @@ fun KeyboardRootView(
                 refreshTranslateInput()
             }
             isEmojiOpen = false
+            isEmojiSearchOpen = false
+            emojiSearchQuery = ""
             isTextEditOpen = false
             isClipboardOpen = false
             undoActionPillState = null
@@ -1391,7 +1410,14 @@ fun KeyboardRootView(
             ToolbarAction.CLIPBOARD -> {
                 isToolsDrawerOpen = false
                 isEmojiOpen = false
-                if (isTranslateOpen) onTranslateCommit()
+                if (isTranslateOpen) {
+                    // Commit + clear source like toolbar close; keeping the
+                    // source made reopening re-show (and re-commit) the
+                    // same translation beside the committed text.
+                    onTranslateCommit()
+                    translateInput = ""; translateRawInput = ""
+                    translateCursorRaw = 0; translateCursorDisplay = 0
+                }
                 isTranslateOpen = false
                 isResizerOpen = false
                 isSuggestionsExpanded = false

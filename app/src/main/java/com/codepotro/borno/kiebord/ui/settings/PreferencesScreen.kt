@@ -567,16 +567,16 @@ fun PreferencesScreen(
                 ((preferences.translatorEngine == "auto" || preferences.translatorEngine == "mlkit") && autoKeyProvider == "groq")
             val providerName = if (isGroq) "Groq" else "Gemini"
             val ctx = LocalContext.current
-            var keyInput by remember { mutableStateOf("") }
+            var keyInput by remember(isGroq) { mutableStateOf("") }
             var hasKey by remember(preferences.translatorEngine, isGroq) { mutableStateOf(if (isGroq) GroqKeyStore.hasKey(ctx) else GeminiKeyStore.hasKey(ctx)) }
-            var keyError by remember { mutableStateOf("") }
+            var keyError by remember(isGroq) { mutableStateOf("") }
             // Separate UI state per provider: switching tab shows that
             // provider's own saved model, never the other's.
             var modelInput by remember(isGroq, preferences.translatorGeminiModel, preferences.translatorGroqModel) {
                 mutableStateOf(if (isGroq) preferences.translatorGroqModel else preferences.translatorGeminiModel)
             }
             fun saveModel(m: String) {
-                if (isGroq) onUpdateTranslatorGroqModel(m) else saveModel(m)
+                if (isGroq) onUpdateTranslatorGroqModel(m) else onUpdateTranslatorGeminiModel(m)
             }
             SettingsGroup(modifier = Modifier.padding(horizontal = 16.dp)) {
                 CompositionLocalProvider(

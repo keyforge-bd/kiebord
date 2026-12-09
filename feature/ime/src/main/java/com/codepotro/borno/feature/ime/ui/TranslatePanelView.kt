@@ -609,6 +609,10 @@ fun TranslateHeaderView(
     var lastComposingSent by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(output, sessionKey) {
         if (composingClosed) return@LaunchedEffect
+        // Initial empty output: sending setComposingText("") here erased
+        // the editor's uncommitted composing word on translator open.
+        // Empty only clears a translation we previously sent.
+        if (output.isEmpty() && lastComposingSent.isNullOrEmpty()) return@LaunchedEffect
         if (output == lastComposingSent) return@LaunchedEffect
         lastComposingSent = output
         onComposingText(output)

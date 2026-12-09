@@ -11,13 +11,21 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
-private val Context.kiebordDataStore: DataStore<Preferences> by preferencesDataStore(name = "kiebord_settings")
+// Corruption handler: without it a truncated prefs file makes every
+// edit{} throw forever (reads are masked by the catch below, writes are
+// not), so settings silently stop saving / crash callers. Replace the
+// corrupt file with empty prefs once, then writes work again.
+private val Context.kiebordDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "kiebord_settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+)
 
 class KiebordPreferencesRepository private constructor(private val context: Context) {
 
@@ -583,7 +591,12 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
     suspend fun updateEnabledLayoutsOrder(orderedIds: List<String>) {
         if (orderedIds.isEmpty()) return
         context.kiebordDataStore.edit { prefs ->
-            val distinctIds = orderedIds.distinct()
+            // Keep enabled ids missing from the reorder list (e.g. a
+            // custom/pack layout card not loaded yet in Settings) —
+            // replacing the set with the passed list dropped them.
+            val missingEnabled = (prefs[PreferencesKeys.ENABLED_LAYOUT_IDS] ?: emptySet())
+                .filter { it !in orderedIds }
+            val distinctIds = orderedIds.distinct() + missingEnabled
             prefs[PreferencesKeys.ENABLED_LAYOUT_IDS] = distinctIds.toSet()
             prefs[PreferencesKeys.ENABLED_LAYOUT_ORDER] = distinctIds.joinToString(",")
             prefs[PreferencesKeys.PRIMARY_LAYOUT_ID] = distinctIds.first()

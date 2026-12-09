@@ -1338,7 +1338,7 @@ class KiebordService : InputMethodService() {
         if (ic != null && info != null) {
             val mimeTypes = EditorInfoCompat.getContentMimeTypes(info)
             val acceptsImage = mimeTypes.any { type ->
-                type == "image/*" || type == screenshot.mimeType ||
+                type == "*/*" || type == "image/*" || type == screenshot.mimeType ||
                     (type.endsWith("/*") && screenshot.mimeType.startsWith(type.removeSuffix("*")))
             }
             if (acceptsImage) {
@@ -2899,8 +2899,11 @@ class KiebordService : InputMethodService() {
         }
 
         if (swipeDeleteInitialCursor != -1) {
-            val cur = swipeDeleteInitialCursor.coerceIn(0, textLen)
-            val start = (cur - charsToSelect).coerceIn(0, textLen)
+            // Absolute cursor: do NOT clamp into the 1024-char snapshot
+            // length, or in long documents the selection (and deletion)
+            // lands around offset 1024 instead of at the real cursor.
+            val cur = swipeDeleteInitialCursor
+            val start = (cur - charsToSelect).coerceAtLeast(0)
             ic.setSelection(start, cur)
         } else {
             val start = (textLen - charsToSelect).coerceIn(0, textLen)
@@ -2942,7 +2945,7 @@ class KiebordService : InputMethodService() {
             isSwipeDeleting = false
             val textLen = swipeDeleteInitialText.length
             if (swipeDeleteInitialCursor != -1) {
-                val cur = swipeDeleteInitialCursor.coerceIn(0, textLen)
+                val cur = swipeDeleteInitialCursor
                 ic.setSelection(cur, cur)
             } else {
                 ic.setSelection(textLen, textLen)
@@ -2968,7 +2971,13 @@ class KiebordService : InputMethodService() {
 
         if (textToDelete.isNotEmpty()) {
             symbolModeAutoReturn.onBulkDelete()
-            ic.deleteSurroundingText(textToDelete.length, 0)
+            if (!selectedText.isNullOrEmpty()) {
+                // deleteSurroundingText deletes BEFORE the selection, not
+                // the selection itself — commit empty to remove it.
+                ic.commitText("", 1)
+            } else {
+                ic.deleteSurroundingText(textToDelete.length, 0)
+            }
             ic.finishComposingText()
             lastDeletedBatchState = textToDelete
         }

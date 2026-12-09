@@ -319,6 +319,7 @@ fun KeyboardLayoutsScreen(
     }
     val currentActiveIdsState = rememberUpdatedState(activeCards.map { it.id })
     var draggedLayoutId by remember { mutableStateOf<String?>(null) }
+    var dragStartOrder by remember { mutableStateOf<List<String>>(emptyList()) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var swipedLayoutId by remember { mutableStateOf<String?>(null) }
     var swipeOffsetX by remember { mutableFloatStateOf(0f) }
@@ -440,15 +441,22 @@ fun KeyboardLayoutsScreen(
                                             onDragStart = {
                                                 draggedLayoutId = card.id
                                                 dragOffsetY = 0f
+                                                dragStartOrder = currentActiveIdsState.value
                                             },
                                             onDragEnd = {
                                                 draggedLayoutId = null
                                                 dragOffsetY = 0f
-                                                onReorderEnabledLayouts(currentActiveIdsState.value)
+                                                // Persist only a real reorder: a
+                                                // no-op release used to reset the
+                                                // Default layout to the top card.
+                                                if (currentActiveIdsState.value != dragStartOrder) {
+                                                    onReorderEnabledLayouts(currentActiveIdsState.value)
+                                                }
                                             },
                                             onDragCancel = {
                                                 draggedLayoutId = null
                                                 dragOffsetY = 0f
+                                                orderedActiveIds = preferences.enabledLayoutIds.toList()
                                             },
                                             onVerticalDrag = { change, dragAmount ->
                                                 change.consume()
