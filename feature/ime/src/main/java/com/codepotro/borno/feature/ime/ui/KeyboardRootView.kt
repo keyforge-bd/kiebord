@@ -237,6 +237,7 @@ fun KeyboardRootView(
     translatorBarSizePercent: Int = 85,
     translatorEngine: String = "mlkit",
     translatorMode: String = "idiomatic",
+    onTranslatorModeChange: (String) -> Unit = {},
     translatorGeminiModel: String = "gemini-3.5-flash-lite",
     translatorGroqModel: String = "openai/gpt-oss-20b",
     translatorKeepOpen: Boolean = false,
@@ -1360,10 +1361,9 @@ fun KeyboardRootView(
                 isResizerOpen = false
                 isSuggestionsExpanded = false
                 if (isTranslateOpen) {
-                    // Closing via toolbar: cancel live composing so the
-                    // output does not stay in the editor and duplicate
-                    // when the translator reopens.
-                    onTranslateCancel()
+                    // Closing via toolbar: COMMIT the translated text in
+                    // the send box (user bug: it vanished on close).
+                    onTranslateCommit()
                     translateInput = ""; translateRawInput = ""
                     translateCursorRaw = 0; translateCursorDisplay = 0
                 }
@@ -1372,6 +1372,7 @@ fun KeyboardRootView(
             ToolbarAction.CLIPBOARD -> {
                 isToolsDrawerOpen = false
                 isEmojiOpen = false
+                if (isTranslateOpen) onTranslateCommit()
                 isTranslateOpen = false
                 isResizerOpen = false
                 isSuggestionsExpanded = false
@@ -1562,13 +1563,16 @@ fun KeyboardRootView(
         run {
             val panel = activePanel
         if (panel == "textedit") {
+          PanelSlideIn(modifier = Modifier.background(colorScheme.containerBackground.copy(alpha = 1f))) {
             TextEditPanelView(
                 onTextAction = { action, isSelecting -> onTextAction(action, isSelecting) },
                 onClose = { isTextEditOpen = false },
                 height = toolbarHeight + keyboardContentHeight,
                 modifier = Modifier.background(colorScheme.containerBackground.copy(alpha = 1f)).padding(start = topBarStartInset, end = topBarEndInset)
             )
+          }
         } else if (panel == "clipboard") {
+          PanelSlideIn(modifier = Modifier.background(colorScheme.containerBackground.copy(alpha = 1f))) {
             ClipboardPanelView(
                 clips = clipboardManager?.clips ?: emptyList(),
                 onClipClick = { clip ->
@@ -1590,7 +1594,9 @@ fun KeyboardRootView(
                 screenshots = recentScreenshotManager?.clipboardScreenshots ?: emptyList(),
                 onScreenshotClick = { shot -> onScreenshotItemTap(shot) }
             )
+          }
         } else if (panel == "emoji") {
+          PanelSlideIn(modifier = Modifier.background(colorScheme.containerBackground.copy(alpha = 1f))) {
             EmojiPanelView(
                 onEmojiSelected = { emoji ->
                     val keyDef = KeyDef(label = emoji, commitText = emoji, type = KeyType.CHARACTER)
@@ -1624,21 +1630,24 @@ fun KeyboardRootView(
                 pagerMode = emojiPagerMode,
                 emojiFontPath = emojiFontPath
             )
+          }
         } else {
           // AnimatedContent content is a Box scope: without this Column the
           // translator/toolbar/keyboard rows stack on top of each other
           // (toolbar hidden behind the number row). Column restores the
           // vertical flow while keeping the panel slide+fade transition.
           Column(modifier = Modifier.fillMaxWidth()) {
-            // INSTANT opaque swap (v26): expand/shrink resized the IME
-            // window every frame for 260ms; on device that flashed the
-            // whole screen teal and ghosted/height-jumped (user video).
-            // One instant height change, no alpha, no per-frame resize.
+            // Smooth enter, no resize (v27): height changes ONCE to its
+            // final value; content slides/fades inside its own clipped
+            // bounds over the opaque container (PanelSlideIn). No
+            // expand/shrink per-frame window resize = no teal flash.
             if (isTranslateOpen) {
+              PanelSlideIn {
                 TranslateHeaderView(
                     sizePercent = translatorBarSizePercent,
                     engine = translatorEngine,
                     translationMode = translatorMode,
+                    onTranslationModeChange = onTranslatorModeChange,
                     geminiModel = translatorGeminiModel,
                     groqModel = translatorGroqModel,
                     isPasswordField = isPasswordField,
@@ -1680,8 +1689,10 @@ fun KeyboardRootView(
                         .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.18f), RoundedCornerShape(24.dp))
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 )
+              }
             }
             if (isEmojiSearchOpen) {
+              PanelSlideIn {
                 EmojiSearchCardView(
                     query = emojiSearchQuery,
                     onQueryChange = { emojiSearchQuery = it },
@@ -1702,8 +1713,10 @@ fun KeyboardRootView(
                         .fillMaxWidth()
                         .padding(start = topBarStartInset, end = topBarEndInset)
                 )
+              }
             }
             if (showEmojiRow && !isEmojiSearchOpen) {
+              PanelSlideIn {
                 EmojiRowBar(
                     recentEmojis = recentEmojis,
                     onEmojiClick = { emoji ->
@@ -1722,9 +1735,11 @@ fun KeyboardRootView(
                         .fillMaxWidth()
                         .padding(start = topBarStartInset, end = topBarEndInset)
                 )
+              }
             }
 
             if (voiceInputState is VoiceInputState.Listening) {
+              PanelSlideIn {
                 SpeakNowBar(
                     statusText = voiceInputState.statusText,
                     colorScheme = colorScheme,
@@ -1747,6 +1762,7 @@ fun KeyboardRootView(
                     },
                     onMic = { onDismissVoiceTyping() }
                 )
+              }
             } else Row(
                 modifier = Modifier
                     .fillMaxWidth()

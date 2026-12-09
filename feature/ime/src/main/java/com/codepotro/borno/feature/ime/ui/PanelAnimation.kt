@@ -8,24 +8,31 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Shared panel enter animation, matching the translator panel standard
- * (slide-up + fade, FastOutSlowInEasing) and ANIMATION_GUIDELINE.md
- * (panel 220-300ms, ease-out in). Used by surfaces that appear inside
- * the keyboard (tools drawer, expanded suggestions, emoji search/row,
- * screenshot pill) so every panel opens with the same flow.
- * Pure graphicsLayer transform: no layout change, no input blocking.
+ * Smooth panel enter WITHOUT layout/window resize (v27).
+ *
+ * v26 made translator/panels instant ("dhup kore khule"). Expand/shrink
+ * height animation resized the IME window every frame and flashed the
+ * whole screen teal on device. This keeps the ONE instant height change
+ * (final bounds from frame 1) and animates only the CONTENT inside those
+ * bounds: slide-up 12dp + fade, 200ms ease-out (LinearOutSlowIn).
+ *
+ * No ghost/teal: the outer Box (with any opaque background in [modifier])
+ * stays static and opaque; only the inner content layer moves/fades over
+ * that opaque background, clipped to its own bounds so it never overlaps
+ * the toolbar/keys/chat. Pure graphicsLayer: no relayout, no resize.
  */
 @Composable
 fun PanelSlideIn(
     modifier: Modifier = Modifier,
-    slideDistance: Dp = 14.dp,
-    durationMillis: Int = 260,
+    slideDistance: Dp = 12.dp,
+    durationMillis: Int = 200,
     content: @Composable () -> Unit
 ) {
     val progress = remember { Animatable(0f) }
@@ -33,16 +40,17 @@ fun PanelSlideIn(
         progress.animateTo(1f, tween(durationMillis, easing = LinearOutSlowInEasing))
     }
     val slidePx = with(LocalDensity.current) { slideDistance.toPx() }
-    Box(
-        modifier = modifier.graphicsLayer {
-            // Opaque slide only: alpha fade over the keys made panels look
-            // semi-transparent/ghosted during the transition.
-            // No translation: sliding a transparent panel over retained
-            // keys/backdrop ghosted double rows on device. Height
-            // expand/shrink (260ms ease-out) is the single motion.
-            translationY = 0f
+    Box(modifier = modifier) {
+        Box(
+            modifier = Modifier.graphicsLayer {
+                val p = progress.value
+                translationY = (1f - p) * slidePx
+                alpha = 0.15f + 0.85f * p
+                clip = true
+                shape = RectangleShape
+            }
+        ) {
+            content()
         }
-    ) {
-        content()
     }
 }

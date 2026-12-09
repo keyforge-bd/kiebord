@@ -76,6 +76,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codepotro.borno.theme.KiebordTheme
+import com.codepotro.borno.theme.ThemeColorUtils
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
@@ -165,6 +166,7 @@ fun TranslateHeaderView(
     sizePercent: Int = 85,
     engine: String = "mlkit",
     translationMode: String = "idiomatic",
+    onTranslationModeChange: (String) -> Unit = {},
     geminiModel: String = "gemini-3.5-flash-lite",
     groqModel: String = "openai/gpt-oss-20b",
     isPasswordField: Boolean = false,
@@ -188,7 +190,11 @@ fun TranslateHeaderView(
     // Adaptive: follows current keyboard theme accent (Material You dynamic
     // primary on adaptive themes, theme accent/enter color otherwise).
     val accent = colorScheme.effectiveActiveOptionHighlight
-    val onAccent = if (colorScheme.accentForeground != Color.Unspecified) colorScheme.accentForeground else colorScheme.actionKeyForeground
+    // Chip/swap label must stay visible on every theme's accent.
+    val onAccent = ThemeColorUtils.ensureContrast(
+        if (colorScheme.accentForeground != Color.Unspecified) colorScheme.accentForeground else colorScheme.actionKeyForeground,
+        accent, minContrast = 3.0f
+    )
     val compactBar = sizePercent <= 70
     // Large restores the exact v21 dimensions: v21 rendered this two-row
     // design at scale 0.70 (its default percent), but v22 raised the
@@ -196,7 +202,8 @@ fun TranslateHeaderView(
     // Compact keeps its own percent scale, unchanged.
     val scale = if (compactBar) sizePercent.coerceIn(60, 110) / 100f else 0.70f
     var source by remember { mutableStateOf(AUTO_LANGUAGE) }
-    var target by remember { mutableStateOf(LANGUAGES[1]) }
+    // Default first open: source Auto, target Bangla (BN).
+    var target by remember { mutableStateOf(LANGUAGES[0]) }
     // Once the user picks a target explicitly it must stick — Auto
     // detection must never flip it back (e.g. choosing Bangla while the
     // empty-input assumption is Bangla flipped the pill to English).
@@ -224,6 +231,12 @@ fun TranslateHeaderView(
         }
     }
     var geminiAppliedFor by remember { mutableStateOf("") }
+    // Mode change alone does NOT re-translate (user correction): the
+    // selected mode applies only when the provider logo is tapped
+    // (regenerate). appliedMode is what translation actually uses.
+    var appliedMode by remember { mutableStateOf(translationMode) }
+    var regenCounter by remember { mutableStateOf(0) }
+    var consumedRegen by remember { mutableStateOf(0) }
     var packRetry by remember { mutableStateOf(0) }
     // Auto source: detect from typed text; target stays user-selected,
     // flipped to Bangla/English opposite when it equals the detected
@@ -233,7 +246,9 @@ fun TranslateHeaderView(
     val effectiveSource = when {
         !isAutoSource -> source
         detectedCode != null -> LANGUAGES.firstOrNull { it.code == detectedCode } ?: LANGUAGES[1]
-        else -> LANGUAGES[0]
+        // Empty input: assume English so default Auto -> Bangla (BN)
+        // shows on first open instead of flipping to English.
+        else -> LANGUAGES[1]
     }
     val effectiveTarget = if (isAutoSource && !targetExplicit && target.code == effectiveSource.code) {
         if (effectiveSource.code == TranslateLanguage.BENGALI) LANGUAGES[1] else LANGUAGES[0]
@@ -354,7 +369,11 @@ fun TranslateHeaderView(
         geminiState = GeminiIndicatorState.Idle
     }
 
-    LaunchedEffect(input, effectiveSource, effectiveTarget, packReady, engine, translationMode, isPasswordField) {
+    LaunchedEffect(input, effectiveSource, effectiveTarget, packReady, engine, appliedMode, regenCounter, isPasswordField) {
+        // Only the logo-tap run bypasses cache/debounce; later typing
+        // keeps the quota saver.
+        val isRegen = regenCounter != consumedRegen
+        consumedRegen = regenCounter
         val text = input.trim()
         if (text.isEmpty()) {
             output = ""; status = ""; busy = false; geminiAppliedFor = ""
@@ -366,7 +385,7 @@ fun TranslateHeaderView(
         // do same-language (client is null), so instant output is the
         // typed text itself and Gemini corrects it.
         val correctionMode = !isAutoSource && source.code == target.code
-        val geminiAppliedKey = "$translationMode|${effectiveSource.code}>${effectiveTarget.code}|$text"
+        val geminiAppliedKey = "$appliedMode|${effectiveSource.code}>${effectiveTarget.code}|$text"
         // Hybrid: ML Kit instant composing first (realtime feel), then
         // Gemini translation replaces it when it arrives — only if the
         // source text is unchanged. Typing again cancels this effect
@@ -410,7 +429,7 @@ fun TranslateHeaderView(
             geminiState = GeminiIndicatorState.Error
             return@LaunchedEffect
         }
-        geminiCache[providerCacheKey]?.let { cached ->
+        if (!isRegen) geminiCache[providerCacheKey]?.let { cached ->
             output = cached; status = ""; busy = false
             geminiAppliedFor = geminiAppliedKey
             geminiState = GeminiIndicatorState.Done
@@ -419,13 +438,14 @@ fun TranslateHeaderView(
         }
         // Quota saver: one request after typing stops (900ms), not per
         // keystroke. Sentence end (space/punctuation) triggers sooner.
-        delay(if (text.lastOrNull() in listOf(' ', '.', '!', '?', '।', ',')) 450 else 900)
+        // Logo-tap regenerate: immediate, no debounce.
+        if (!isRegen) delay(if (text.lastOrNull() in listOf(' ', '.', '!', '?', '।', ',')) 450 else 900)
         if (currentInput.trim() != text) return@LaunchedEffect
         busy = true
         val geminiT0 = System.currentTimeMillis()
         var (result, geminiError) = try {
-            if (effectiveEngine == "groq") groqTranslate(geminiKey, providerModel, text, effectiveSource.label, effectiveTarget.label, translationMode)
-            else geminiTranslate(geminiKey, providerModel, text, effectiveSource.label, effectiveTarget.label, translationMode)
+            if (effectiveEngine == "groq") groqTranslate(geminiKey, providerModel, text, effectiveSource.label, effectiveTarget.label, appliedMode)
+            else geminiTranslate(geminiKey, providerModel, text, effectiveSource.label, effectiveTarget.label, appliedMode)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -442,8 +462,8 @@ fun TranslateHeaderView(
                     activeProvider = if (effectiveEngine == "groq") "gemini" else "groq"
                     geminiState = GeminiIndicatorState.Working
                     val fb = if (effectiveEngine == "groq")
-                        geminiTranslate(otherKey, resolveProviderModel("gemini", geminiModel, groqModel), text, effectiveSource.label, effectiveTarget.label, translationMode)
-                    else groqTranslate(otherKey, resolveProviderModel("groq", geminiModel, groqModel), text, effectiveSource.label, effectiveTarget.label, translationMode)
+                        geminiTranslate(otherKey, resolveProviderModel("gemini", geminiModel, groqModel), text, effectiveSource.label, effectiveTarget.label, appliedMode)
+                    else groqTranslate(otherKey, resolveProviderModel("groq", geminiModel, groqModel), text, effectiveSource.label, effectiveTarget.label, appliedMode)
                     if (fb.first != null) { result = fb.first; geminiError = "" }
                 }
             } catch (_: Throwable) {}
@@ -451,7 +471,7 @@ fun TranslateHeaderView(
         if (currentInput.trim() != text) return@LaunchedEffect
         busy = false
         com.codepotro.borno.data.DebugLog.log(context,
-            "$effectiveEngine model=$providerModel mode=$translationMode " +
+            "$effectiveEngine model=$providerModel mode=$appliedMode " +
             if (result != null) "OK ${System.currentTimeMillis() - geminiT0}ms"
             else "FAIL $geminiError ${System.currentTimeMillis() - geminiT0}ms")
         geminiState = if (result != null) GeminiIndicatorState.Done else GeminiIndicatorState.Error
@@ -681,6 +701,13 @@ fun TranslateHeaderView(
                 fg = colorScheme.keyForeground,
                 modifier = Modifier.align(Alignment.CenterEnd)
                     .padding(end = (11 * scale).dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        // Tap logo = regenerate with selected mode.
+                        appliedMode = translationMode
+                        geminiAppliedFor = ""
+                        regenCounter++
+                    }
             )
             if (geminiState == GeminiIndicatorState.Working) {
                 GeminiShimmerLine(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -695,7 +722,7 @@ fun TranslateHeaderView(
                 Box(
                     modifier = Modifier.size((48 * scale).dp).clip(CircleShape)
                         .background(colorScheme.keyBackground)
-                        .clickable { composingClosed = true; onCancelComposing(); onInputChange(""); onClose() },
+                        .clickable { composingClosed = true; onCommitComposing(); onInputChange(""); onClose() },
                     contentAlignment = Alignment.Center
                 ) { Icon(Icons.Filled.Close, "Close translator", tint = colorScheme.keyForeground, modifier = Modifier.size((24 * scale).dp)) }
             }
@@ -710,8 +737,9 @@ fun TranslateHeaderView(
                 onDismissRequest = { pickerForSource = null },
                 properties = PopupProperties(focusable = false)
             ) {
-                // Instant opaque popup: fade/scale alpha ghosted over keys.
-                run {
+                // Smooth popup enter (v27): content slide/fade inside
+                // final bounds, opaque card, no height change.
+                PanelSlideIn(slideDistance = 8.dp, durationMillis = 180) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth(0.94f)
@@ -760,6 +788,26 @@ fun TranslateHeaderView(
                                 repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
+                        }
+                        // Translation Mode inside the popup, synced with
+                        // Settings (same pref_translator_mode).
+                        Text(
+                            "TRANSLATION MODE",
+                            color = colorScheme.keyForeground.copy(alpha = 0.6f),
+                            fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(start = 6.dp, top = 10.dp)
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            val idiomatic = translationMode != "literal"
+                            LangPill("Idiomatic",
+                                if (idiomatic) accent else colorScheme.keyBackground,
+                                if (idiomatic) onAccent else colorScheme.keyForeground,
+                                Modifier.weight(1f)) { onTranslationModeChange("idiomatic") }
+                            LangPill("Literal",
+                                if (!idiomatic) accent else colorScheme.keyBackground,
+                                if (!idiomatic) onAccent else colorScheme.keyForeground,
+                                Modifier.weight(1f)) { onTranslationModeChange("literal") }
                         }
                         Spacer(Modifier.height(6.dp))
                     }
@@ -888,6 +936,13 @@ fun TranslateHeaderView(
                 fg = colorScheme.keyForeground,
                 modifier = Modifier.align(Alignment.CenterEnd)
                     .padding(end = (11 * scale).dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        // Tap logo = regenerate with selected mode.
+                        appliedMode = translationMode
+                        geminiAppliedFor = ""
+                        regenCounter++
+                    }
             )
             if (geminiState == GeminiIndicatorState.Working) {
                 GeminiShimmerLine(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -1010,7 +1065,7 @@ private fun GeminiIndicator(
                         label = "geminiSpin"
                     )
                     Canvas(
-                        Modifier.size(18.dp).graphicsLayer {
+                        Modifier.size(20.dp).clip(CircleShape).graphicsLayer {
                             scaleX = pulse; scaleY = pulse; rotationZ = spin
                             alpha = 0.65f + (pulse - 0.85f) / 0.30f * 0.35f
                         }
@@ -1028,7 +1083,7 @@ private fun GeminiIndicator(
                     val pop = remember(state) { Animatable(0.6f) }
                     LaunchedEffect(state) { pop.animateTo(1.15f, tween(180)); pop.animateTo(1f, tween(160)) }
                     val color = if (state == GeminiIndicatorState.Done) Color(0xFF34A853) else Color(0xFFF9AB00)
-                    Canvas(Modifier.size(20.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }) {
+                    Canvas(Modifier.size(20.dp).clip(CircleShape).graphicsLayer { scaleX = pop.value; scaleY = pop.value }) {
                         // Done: provider logo itself flashes green
                         // (user preference over a separate tick mark).
                         if (provider == "groq") drawGroqSwirl(color)
@@ -1041,7 +1096,7 @@ private fun GeminiIndicator(
                     }
                 }
                 GeminiIndicatorState.Idle -> {
-                    Canvas(Modifier.size(16.dp).graphicsLayer { alpha = 0.35f }) {
+                    Canvas(Modifier.size(20.dp).clip(CircleShape).graphicsLayer { alpha = 0.35f }) {
                         if (provider == "groq") drawGroqSwirl(fg)
                         else drawPath(sparklePath(size.minDimension), fg)
                     }
@@ -1068,17 +1123,20 @@ internal fun providerCacheKey(engine: String, model: String, baseKey: String): S
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawGroqSwirl(color: Color) {
     val r = size.minDimension / 2f
     val c = center
-    // outer broken ring
+    // Outer broken ring, inset with padding: radius 0.76r + stroke
+    // half-width 0.15r = 0.91r max extent, inside the circular clip in
+    // every state (grey idle / red-orange working / green done), so no
+    // flat box-crop edge ever shows.
     drawArc(color, startAngle = -40f, sweepAngle = 300f, useCenter = false,
-        topLeft = androidx.compose.ui.geometry.Offset(c.x - r * 0.92f, c.y - r * 0.92f),
-        size = androidx.compose.ui.geometry.Size(r * 1.84f, r * 1.84f),
-        style = Stroke(width = r * 0.34f, cap = StrokeCap.Round))
+        topLeft = androidx.compose.ui.geometry.Offset(c.x - r * 0.76f, c.y - r * 0.76f),
+        size = androidx.compose.ui.geometry.Size(r * 1.52f, r * 1.52f),
+        style = Stroke(width = r * 0.30f, cap = StrokeCap.Round))
     // inner swirl arc
     drawArc(color, startAngle = 120f, sweepAngle = 260f, useCenter = false,
-        topLeft = androidx.compose.ui.geometry.Offset(c.x - r * 0.48f, c.y - r * 0.48f),
-        size = androidx.compose.ui.geometry.Size(r * 0.96f, r * 0.96f),
-        style = Stroke(width = r * 0.30f, cap = StrokeCap.Round))
-    drawCircle(color, radius = r * 0.18f, center = c)
+        topLeft = androidx.compose.ui.geometry.Offset(c.x - r * 0.40f, c.y - r * 0.40f),
+        size = androidx.compose.ui.geometry.Size(r * 0.80f, r * 0.80f),
+        style = Stroke(width = r * 0.26f, cap = StrokeCap.Round))
+    drawCircle(color, radius = r * 0.16f, center = c)
 }
 
 /** Thin shimmer sweeping along the translator bar's bottom edge. */

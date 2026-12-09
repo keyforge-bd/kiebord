@@ -895,6 +895,9 @@ class KiebordService : InputMethodService() {
                     translatorBarSizePercent = preferencesState.translatorBarSizePercent,
                     translatorEngine = preferencesState.translatorEngine,
                     translatorMode = preferencesState.translatorMode,
+                    onTranslatorModeChange = { mode ->
+                        serviceScope.launch { preferencesRepo.updateTranslatorMode(mode) }
+                    },
                     translatorGeminiModel = preferencesState.translatorGeminiModel,
                     translatorGroqModel = preferencesState.translatorGroqModel,
                     translatorKeepOpen = preferencesState.translatorKeepOpen,

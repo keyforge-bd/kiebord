@@ -324,7 +324,7 @@ fun ClipboardPanelView(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(colorScheme.containerBackground.copy(alpha = 0.88f))
+                    .background(colorScheme.containerBackground.copy(alpha = 1f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null

@@ -11,6 +11,8 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -45,10 +47,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import com.codepotro.borno.kiebord.ui.onboarding.OnboardingScreen
@@ -333,6 +338,32 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * Smooth settings screen enter (v27): content slides up 12dp + fades in
+ * 200ms ease-out inside its final bounds, over the opaque settings
+ * background, clipped so it never overlaps the top bar. Single screen at
+ * a time (no AnimatedContent old+new ghost), no layout resize.
+ */
+@Composable
+private fun SmoothScreenEnter(content: @Composable () -> Unit) {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        progress.animateTo(1f, tween(200, easing = LinearOutSlowInEasing))
+    }
+    val slidePx = with(LocalDensity.current) { 12.dp.toPx() }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val p = progress.value
+                translationY = (1f - p) * slidePx
+                alpha = 0.15f + 0.85f * p
+                clip = true
+                shape = RectangleShape
+            }
+    ) { content() }
+}
+
 @Composable
 fun KiebordSettingsApp(
     preferences: KiebordPreferences,
@@ -518,9 +549,8 @@ fun KiebordSettingsApp(
                 .weight(1f)
                 .then(predictiveModifier)
         ) {
-            // Single-screen instant swap: AnimatedContent kept old+new
-            // screens composed during the slide, ghosting text over each
-            // other. One opaque screen at a time, no crossfade/alpha.
+            // Single opaque screen at a time (no AnimatedContent old+new
+            // ghost); new screen content slides/fades in smoothly (v27).
             run {
                 val screen = currentScreen
               Box(
@@ -528,6 +558,8 @@ fun KiebordSettingsApp(
                     .fillMaxSize()
                     .background(LocalSettingsColors.current.background)
               ) {
+               key(screen) {
+                SmoothScreenEnter {
                 when (screen) {
                     is SettingsScreen.Main -> {
                         SettingsMainScreen(
@@ -938,6 +970,8 @@ fun KiebordSettingsApp(
                         )
                     }
                 }
+                }
+               }
               }
             }
         }

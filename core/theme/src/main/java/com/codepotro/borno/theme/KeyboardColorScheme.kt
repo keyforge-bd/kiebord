@@ -209,7 +209,13 @@ data class KeyboardColorScheme(
             return ResolvedKeyVisual(
                 backgroundColor = activeBgColor,
                 backgroundBrush = brush,
-                foregroundColor = fgColor,
+                // Theme audit v27: some bundled/custom themes put white
+                // labels on light enter/pressed colours (contrast <3).
+                foregroundColor = ThemeColorUtils.ensureContrast(
+                    fgColor,
+                    if (activeBgColor.alpha > 0.05f) activeBgColor else containerBackground,
+                    minContrast = 3.0f
+                ),
                 strokeColor = strokeColor,
                 strokeWidthDp = strokeWidth,
                 shadowColor = shadowColor,
@@ -271,7 +277,11 @@ data class KeyboardColorScheme(
         return ResolvedKeyVisual(
             backgroundColor = activeBackground,
             backgroundBrush = null,
-            foregroundColor = fg,
+            foregroundColor = ThemeColorUtils.ensureContrast(
+                fg,
+                if (activeBackground.alpha > 0.05f) activeBackground else containerBackground,
+                minContrast = 3.0f
+            ),
             strokeColor = strokeCol,
             strokeWidthDp = strokeWidth,
             shadowColor = shadowCol,
@@ -512,7 +522,7 @@ data class KeyboardColorScheme(
             shiftActiveColor = Color(0xFF4A9BE8), accentColor = Color(0xFF4A9BE8),
             moreKeysBackground = Color(0xFF1C2836), guidelineColor = Color(0xFF4A9BE8),
             suggestionBackground = Color(0xFF0E141D), suggestionForeground = Color(0xFFEAF3FC),
-            keyPressedBackground = Color(0xFF4A9BE8), keyPressedForeground = Color(0xFFFFFFFF),
+            keyPressedBackground = Color(0xFF4A9BE8), keyPressedForeground = Color(0xFF0E141D),
             keyCornerRadiusDp = 14f
         )
         val KiebordTrail = KeyboardColorScheme(
@@ -532,7 +542,7 @@ data class KeyboardColorScheme(
             shiftActiveColor = Color(0xFF2EE6A8), accentColor = Color(0xFF2EE6A8),
             moreKeysBackground = Color(0xFF12333A), guidelineColor = Color(0xFF2EE6A8),
             suggestionBackground = Color(0xFF07181C), suggestionForeground = Color(0xFFE2FFF7),
-            keyPressedBackground = Color(0xFF2EE6A8), keyPressedForeground = Color(0xFFFFFFFF),
+            keyPressedBackground = Color(0xFF2EE6A8), keyPressedForeground = Color(0xFF07181C),
             keyCornerRadiusDp = 14f
         )
         val KiebordTrace = KeyboardColorScheme(
@@ -542,7 +552,7 @@ data class KeyboardColorScheme(
             shiftActiveColor = Color(0xFFFFC24B), accentColor = Color(0xFFFFC24B),
             moreKeysBackground = Color(0xFF232323), guidelineColor = Color(0xFFFFC24B),
             suggestionBackground = Color(0xFF141414), suggestionForeground = Color(0xFFF5F5F5),
-            keyPressedBackground = Color(0xFFFFC24B), keyPressedForeground = Color(0xFFFFFFFF),
+            keyPressedBackground = Color(0xFFFFC24B), keyPressedForeground = Color(0xFF141414),
             keyCornerRadiusDp = 10f
         )
         val KiebordFlame = KeyboardColorScheme(
@@ -552,7 +562,7 @@ data class KeyboardColorScheme(
             shiftActiveColor = Color(0xFFFF7A29), accentColor = Color(0xFFFF7A29),
             moreKeysBackground = Color(0xFF33200F), guidelineColor = Color(0xFFFF7A29),
             suggestionBackground = Color(0xFF1C0E08), suggestionForeground = Color(0xFFFFF1E2),
-            keyPressedBackground = Color(0xFFFF7A29), keyPressedForeground = Color(0xFFFFFFFF),
+            keyPressedBackground = Color(0xFFFF7A29), keyPressedForeground = Color(0xFF1C0E08),
             keyCornerRadiusDp = 14f
         )
         val ReactiveStrokeDark = KeyboardColorScheme(
@@ -562,7 +572,7 @@ data class KeyboardColorScheme(
             shiftActiveColor = Color(0xFF00E5FF), accentColor = Color(0xFF00E5FF),
             moreKeysBackground = Color(0xFF141418), guidelineColor = Color(0xFF00E5FF),
             suggestionBackground = Color(0xFF0A0A0C), suggestionForeground = Color(0xFFF2F2F5),
-            keyPressedBackground = Color(0xFF00E5FF), keyPressedForeground = Color(0xFFFFFFFF),
+            keyPressedBackground = Color(0xFF00E5FF), keyPressedForeground = Color(0xFF0A0A0C),
             keyCornerRadiusDp = 10f
         )
         val ReactiveStrokeLight = KeyboardColorScheme(
