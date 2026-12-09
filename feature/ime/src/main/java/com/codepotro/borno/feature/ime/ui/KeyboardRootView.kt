@@ -1560,19 +1560,25 @@ fun KeyboardRootView(
         // None), so transparent panels ghosted over the keys on device.
         // Panels are the same height as the keyboard, so an instant swap
         // has no height jump and never shows two panels at once.
+        var displayedPanel by remember { mutableStateOf(activePanel) }
+        var toolsPanelShown by remember { mutableStateOf(false) }
+        var suggestionsPanelShown by remember { mutableStateOf(false) }
+        LaunchedEffect(activePanel) {
+            if (activePanel != "keyboard") displayedPanel = activePanel
+        }
         run {
-            val panel = activePanel
+            val panel = displayedPanel
         if (panel == "textedit") {
-          PanelSlideIn(modifier = Modifier.background(colorScheme.containerBackground.copy(alpha = 1f))) {
+          PanelAnimatedVisibility(visible = activePanel == "textedit", onExitFinished = { displayedPanel = activePanel }) {
             TextEditPanelView(
                 onTextAction = { action, isSelecting -> onTextAction(action, isSelecting) },
                 onClose = { isTextEditOpen = false },
                 height = toolbarHeight + keyboardContentHeight,
-                modifier = Modifier.background(colorScheme.containerBackground.copy(alpha = 1f)).padding(start = topBarStartInset, end = topBarEndInset)
+                modifier = Modifier.padding(start = topBarStartInset, end = topBarEndInset)
             )
           }
         } else if (panel == "clipboard") {
-          PanelSlideIn(modifier = Modifier.background(colorScheme.containerBackground.copy(alpha = 1f))) {
+          PanelAnimatedVisibility(visible = activePanel == "clipboard", onExitFinished = { displayedPanel = activePanel }) {
             ClipboardPanelView(
                 clips = clipboardManager?.clips ?: emptyList(),
                 onClipClick = { clip ->
@@ -1589,14 +1595,14 @@ fun KeyboardRootView(
                 },
                 onClose = { isClipboardOpen = false },
                 height = toolbarHeight + keyboardContentHeight,
-                modifier = Modifier.background(colorScheme.containerBackground.copy(alpha = 1f)).padding(start = topBarStartInset, end = topBarEndInset),
+                modifier = Modifier.padding(start = topBarStartInset, end = topBarEndInset),
                 onSyncRequest = { clipboardManager?.syncFromSystemClipboard(context) },
                 screenshots = recentScreenshotManager?.clipboardScreenshots ?: emptyList(),
                 onScreenshotClick = { shot -> onScreenshotItemTap(shot) }
             )
           }
         } else if (panel == "emoji") {
-          PanelSlideIn(modifier = Modifier.background(colorScheme.containerBackground.copy(alpha = 1f))) {
+          PanelAnimatedVisibility(visible = activePanel == "emoji", onExitFinished = { displayedPanel = activePanel }) {
             EmojiPanelView(
                 onEmojiSelected = { emoji ->
                     val keyDef = KeyDef(label = emoji, commitText = emoji, type = KeyType.CHARACTER)
@@ -1624,7 +1630,7 @@ fun KeyboardRootView(
                     isEmojiSearchOpen = true
                     emojiSearchQuery = ""
                 },
-                modifier = Modifier.background(colorScheme.containerBackground.copy(alpha = 1f)),
+                modifier = Modifier,
                 height = toolbarHeight + keyboardContentHeight,
                 showKeyBorders = showKeyBorders,
                 pagerMode = emojiPagerMode,
@@ -1641,8 +1647,7 @@ fun KeyboardRootView(
             // final value; content slides/fades inside its own clipped
             // bounds over the opaque container (PanelSlideIn). No
             // expand/shrink per-frame window resize = no teal flash.
-            if (isTranslateOpen) {
-              PanelSlideIn {
+            PanelAnimatedVisibility(visible = isTranslateOpen) {
                 TranslateHeaderView(
                     sizePercent = translatorBarSizePercent,
                     engine = translatorEngine,
@@ -1690,9 +1695,7 @@ fun KeyboardRootView(
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 )
               }
-            }
-            if (isEmojiSearchOpen) {
-              PanelSlideIn {
+            PanelAnimatedVisibility(visible = isEmojiSearchOpen) {
                 EmojiSearchCardView(
                     query = emojiSearchQuery,
                     onQueryChange = { emojiSearchQuery = it },
@@ -1714,9 +1717,7 @@ fun KeyboardRootView(
                         .padding(start = topBarStartInset, end = topBarEndInset)
                 )
               }
-            }
-            if (showEmojiRow && !isEmojiSearchOpen) {
-              PanelSlideIn {
+            PanelAnimatedVisibility(visible = showEmojiRow && !isEmojiSearchOpen) {
                 EmojiRowBar(
                     recentEmojis = recentEmojis,
                     onEmojiClick = { emoji ->
@@ -1736,7 +1737,6 @@ fun KeyboardRootView(
                         .padding(start = topBarStartInset, end = topBarEndInset)
                 )
               }
-            }
 
             if (voiceInputState is VoiceInputState.Listening) {
               PanelSlideIn {
@@ -1768,10 +1768,7 @@ fun KeyboardRootView(
                     .fillMaxWidth()
                     .height(toolbarHeight)
                     .padding(start = topBarStartInset, end = topBarEndInset)
-                    .background(
-                        if (isToolsDrawerOpen) colorScheme.containerBackground.copy(alpha = 1f)
-                        else colorScheme.effectiveToolbarBackground
-                    )
+                    .background(colorScheme.effectiveToolbarBackground)
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -2216,7 +2213,7 @@ fun KeyboardRootView(
                     // suggestions) is open: those panels are transparent over
                     // a gradient backdrop, so retained keys showed through
                     // them as a ghost/double-row overlay on device.
-                    val overlayPanelOpen = isToolsDrawerOpen ||
+                    val overlayPanelOpen = isToolsDrawerOpen || toolsPanelShown || suggestionsPanelShown ||
                         (isSuggestionsExpanded && suggestions.isNotEmpty())
                     Column(
                         modifier = Modifier
@@ -2961,8 +2958,7 @@ fun KeyboardRootView(
             }
 
             // 2. Full-screen panels (Tools Drawer, Clipboard, Emoji)
-            if (isToolsDrawerOpen) {
-              PanelSlideIn(modifier = Modifier.background(colorScheme.containerBackground.copy(alpha = 1f))) {
+            PanelAnimatedVisibility(visible = isToolsDrawerOpen, onShownChange = { toolsPanelShown = it }) {
                 ToolsDrawerView(
                     drawerTools = drawerTools,
                     onDrawerToolsChange = { updateTools(pinnedTools, it) },
@@ -2991,11 +2987,9 @@ fun KeyboardRootView(
                     }
                 )
               }
-            }
 
             // 3. Expanded Suggestions Panel: overlay on top of keyboard keys
-            if (suggestionBarMode != KiebordPreferences.SUGGESTION_BAR_MODE_SCROLLABLE && isSuggestionsExpanded && suggestions.isNotEmpty()) {
-              PanelSlideIn(modifier = Modifier.background(colorScheme.containerBackground.copy(alpha = 1f))) {
+            PanelAnimatedVisibility(visible = suggestionBarMode != KiebordPreferences.SUGGESTION_BAR_MODE_SCROLLABLE && isSuggestionsExpanded && suggestions.isNotEmpty(), onShownChange = { suggestionsPanelShown = it }) {
                 ExpandedSuggestionsPanelView(
                     candidates = suggestions,
                     onCandidateClick = { candidate ->
@@ -3023,7 +3017,6 @@ fun KeyboardRootView(
                         .zIndex(10f)
                 )
               }
-            }
           } // Column (keyboard panel vertical flow)
         }
         } // single-panel swap
@@ -3064,7 +3057,7 @@ fun KeyboardRootView(
                         if (containerBgBrush != null) {
                             Modifier.background(containerBgBrush)
                         } else {
-                            Modifier.background(colorScheme.containerBackground)
+                            Modifier.background(colorScheme.containerBackground.copy(alpha = 1f))
                         }
                     )
             ) {
@@ -3128,7 +3121,7 @@ fun KeyboardRootView(
                             if (containerBgBrush != null) {
                                 Modifier.background(containerBgBrush)
                             } else {
-                                Modifier.background(colorScheme.containerBackground)
+                                Modifier.background(colorScheme.containerBackground.copy(alpha = 1f))
                             }
                         )
                 ) {

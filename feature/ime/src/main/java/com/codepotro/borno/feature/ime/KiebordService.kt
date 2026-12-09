@@ -602,6 +602,24 @@ class KiebordService : InputMethodService() {
 
     private var floatingTouchableRegionInWindow by mutableStateOf<android.graphics.Region?>(null)
 
+    // Window drawable is only visible through the rounded top corners,
+    // so it must match the theme background at the TOP edge (gradient
+    // start), not the navigation-bar (bottom) colour — otherwise a
+    // different-colour line/strip shows at the top and sides.
+    private fun resolveWindowBackgroundColor(): Color {
+        val fallback = colorScheme.containerBackground.copy(alpha = 1f)
+        val gradient = colorScheme.themeSpec?.background?.gradient
+        if (gradient != null && gradient.colors.isNotEmpty()) {
+            val hex = if (gradient.type == GradientType.LINEAR && kotlin.math.sin(Math.toRadians(gradient.angle.toDouble())) < 0.0) {
+                gradient.colors.last()
+            } else {
+                gradient.colors.first()
+            }
+            return ThemeColorUtils.parseHexColor(hex, fallback).copy(alpha = 1f)
+        }
+        return fallback
+    }
+
     private fun resolveNavigationBarColor(): Color {
         val fallback = colorScheme.containerBackground.copy(alpha = 1f)
         val gradient = colorScheme.themeSpec?.background?.gradient
@@ -681,7 +699,7 @@ class KiebordService : InputMethodService() {
             }
             val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
             val headroomPx = ((if (isLandscape) 28f else 56f) * resources.displayMetrics.density).roundToInt()
-            val solid = android.graphics.drawable.ColorDrawable(resolveNavigationBarColor().toArgb())
+            val solid = android.graphics.drawable.ColorDrawable(resolveWindowBackgroundColor().toArgb())
             val layers = android.graphics.drawable.LayerDrawable(arrayOf(solid))
             layers.setLayerInsetTop(0, headroomPx)
             win.setBackgroundDrawable(layers)

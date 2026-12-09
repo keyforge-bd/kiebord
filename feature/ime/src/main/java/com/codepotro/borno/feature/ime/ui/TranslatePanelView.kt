@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -49,6 +50,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.CircularProgressIndicator
@@ -741,7 +743,7 @@ fun TranslateHeaderView(
         if (pickerForSource != null) {
             Popup(
                 alignment = Alignment.TopCenter,
-                offset = IntOffset(0, with(LocalDensity.current) { (58 * scale).dp.roundToPx() }),
+                offset = IntOffset(0, with(LocalDensity.current) { (4 * scale).dp.roundToPx() }),
                 onDismissRequest = { popupDismissedAt = System.currentTimeMillis(); pickerForSource = null },
                 properties = PopupProperties(focusable = false)
             ) {
@@ -750,11 +752,15 @@ fun TranslateHeaderView(
                 PanelSlideIn(slideDistance = 8.dp, durationMillis = 180) {
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth(0.94f)
+                            .fillMaxWidth(0.96f)
                             .shadow(12.dp, RoundedCornerShape(20.dp))
                             .clip(RoundedCornerShape(20.dp))
                             .background(colorScheme.containerBackground.copy(alpha = 1f))
                             .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.18f), RoundedCornerShape(20.dp))
+                            // Never run past the keyboard bottom: cap the
+                            // popup height and scroll inside it instead.
+                            .heightIn(max = 340.dp)
+                            .verticalScroll(rememberScrollState())
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         val forSource = lastPickerForSource
@@ -780,20 +786,11 @@ fun TranslateHeaderView(
                             )
                         }
                         val options = if (sectionForSource) listOf(AUTO_LANGUAGE) + LANGUAGES else LANGUAGES
-                        options.chunked(4).forEach { row ->
-                            Spacer(Modifier.height(6.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                row.forEach { lang ->
-                                    val selected = lang == if (sectionForSource) source else target
-                                    LangPill(lang.label,
-                                        if (selected) accent else colorScheme.keyBackground,
-                                        if (selected) onAccent else colorScheme.keyForeground,
-                                        Modifier.weight(1f)) {
-                                        if (sectionForSource) source = lang else { target = lang; targetExplicit = true }
-                                        if (!compactBar || !sectionForSource) pickerForSource = null
-                                    }
-                                }
-                                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                        options.forEach { lang ->
+                            val selected = lang == if (sectionForSource) source else target
+                            LangListRow(lang.label, selected, accent, onAccent, colorScheme.keyForeground) {
+                                if (sectionForSource) source = lang else { target = lang; targetExplicit = true }
+                                if (!compactBar || !sectionForSource) pickerForSource = null
                             }
                         }
                         }
@@ -805,18 +802,9 @@ fun TranslateHeaderView(
                             fontSize = 11.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(start = 6.dp, top = 10.dp)
                         )
-                        Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            val idiomatic = translationMode != "literal"
-                            LangPill("Idiomatic",
-                                if (idiomatic) accent else colorScheme.keyBackground,
-                                if (idiomatic) onAccent else colorScheme.keyForeground,
-                                Modifier.weight(1f)) { onTranslationModeChange("idiomatic") }
-                            LangPill("Literal",
-                                if (!idiomatic) accent else colorScheme.keyBackground,
-                                if (!idiomatic) onAccent else colorScheme.keyForeground,
-                                Modifier.weight(1f)) { onTranslationModeChange("literal") }
-                        }
+                        val idiomatic = translationMode != "literal"
+                        LangListRow("Idiomatic", idiomatic, accent, onAccent, colorScheme.keyForeground) { onTranslationModeChange("idiomatic") }
+                        LangListRow("Literal", !idiomatic, accent, onAccent, colorScheme.keyForeground) { onTranslationModeChange("literal") }
                         Spacer(Modifier.height(6.dp))
                     }
                 }
@@ -1179,6 +1167,25 @@ private fun LangDropdown(label: String, bg: Color, fg: Color, modifier: Modifier
     ) {
         Text(label, color = fg, fontSize = (15 * scale).sp, fontWeight = FontWeight.Medium)
         Icon(Icons.Filled.ArrowDropDown, null, tint = fg, modifier = Modifier.size((20 * scale).dp))
+    }
+}
+
+@Composable
+private fun LangListRow(label: String, selected: Boolean, accent: Color, onAccent: Color, fg: Color, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) accent else Color.Transparent)
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = if (selected) onAccent else fg, fontSize = 15.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            modifier = Modifier.weight(1f))
+        if (selected) {
+            Icon(Icons.Filled.Check, contentDescription = "Selected", tint = onAccent, modifier = Modifier.size(20.dp))
+        }
     }
 }
 
