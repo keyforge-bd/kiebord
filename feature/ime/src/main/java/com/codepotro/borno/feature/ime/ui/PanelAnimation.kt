@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -110,6 +111,19 @@ fun PanelAnimatedVisibility(
                     alpha = 1f
                 }
             ) { content() }
+            // Exiting panel must not take taps (emoji/clip landing after
+            // close was already pressed).
+            if (!visible) {
+                Box(
+                    Modifier.matchParentSize().pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent().changes.forEach { it.consume() }
+                            }
+                        }
+                    }
+                )
+            }
         }
     }
 }

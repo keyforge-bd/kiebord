@@ -66,11 +66,12 @@ class SandboxedClipboardManager internal constructor(
     private fun extractPrimaryClipText(cm: ClipboardManager, callingContext: Context? = null): String? {
         if (!cm.hasPrimaryClip()) return null
         val clipData = cm.primaryClip ?: return null
-        val targetContext = callingContext ?: appContext
         for (i in 0 until clipData.itemCount) {
             val item = clipData.getItemAt(i) ?: continue
+            // No coerceToText fallback: it turned image/URI clips (incl.
+            // our own screenshot URI clip) into "content://..." text
+            // clips + pill. Only real text/html clips are history.
             val text = item.text?.toString()
-                ?: runCatching { item.coerceToText(targetContext)?.toString() }.getOrNull()
                 ?: item.htmlText?.let {
                     runCatching {
                         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
@@ -117,6 +118,15 @@ class SandboxedClipboardManager internal constructor(
                 ?: systemClipboard
                 ?: return
 
+            // Sensitive clips (passwords marked by the source app) must
+            // never enter plaintext history or the quick-paste pill.
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                val sensitive = try {
+                    cm.primaryClipDescription?.extras
+                        ?.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE) == true
+                } catch (_: Exception) { false }
+                if (sensitive) return
+            }
             val foundText = extractPrimaryClipText(cm, callingContext) ?: return
             val trimmed = foundText.trim()
             if (trimmed.isEmpty()) return

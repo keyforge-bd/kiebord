@@ -291,7 +291,10 @@ fun TranslateHeaderView(
     // detected yet (never same-language).
     fun swapLanguages() {
         if (isAutoSource) {
-            val oldTarget = target
+            // Reverse the pair actually on screen: with Auto + Bangla
+            // typed, raw target is BN but effective target flipped to EN,
+            // so reversing raw target gave BN->EN again (not reversed).
+            val oldTarget = effectiveTarget
             target = when {
                 detectedCode != null && detectedCode != oldTarget.code ->
                     LANGUAGES.firstOrNull { it.code == detectedCode } ?: LANGUAGES[0]
@@ -405,24 +408,31 @@ fun TranslateHeaderView(
 
     fun mlKitTranslate(text: String, fallbackNote: String = "", appliedKey: String = text) {
         val client = translator
+        val pair = effectivePair
         if (client == null) {
             output = text; status = fallbackNote; busy = false; return
         }
         try {
         client.translate(text)
             .addOnSuccessListener { result ->
-                if (currentInput.trim() == text && geminiAppliedFor != appliedKey) {
-                    output = result; status = fallbackNote; busy = false
+                // Pair guard: a stale result from the previous language
+                // pair must not land in the send box after a pair change
+                // with unchanged input. Error status (offline/cloud) is
+                // not erased by the on-device result arriving after it.
+                if (currentInput.trim() == text && currentPair == pair && geminiAppliedFor != appliedKey) {
+                    output = result
+                    if (fallbackNote.isNotEmpty() || status.isEmpty()) status = fallbackNote
+                    busy = false
                 }
             }
             .addOnFailureListener { e ->
-                if (currentInput.trim() == text) {
+                if (currentInput.trim() == text && currentPair == pair) {
                     status = "No translation found \u2014 on-device result shown"
                     busy = false
                 }
             }
         } catch (_: Throwable) {
-            if (currentInput.trim() == text) {
+            if (currentInput.trim() == text && currentPair == pair) {
                 status = "No translation found \u2014 on-device result shown"; busy = false
             }
         }
@@ -452,13 +462,24 @@ fun TranslateHeaderView(
         // typed text itself and Gemini corrects it.
         val correctionMode = !isAutoSource && source.code == target.code
         val geminiAppliedKey = "$appliedMode|${effectiveSource.code}>${effectiveTarget.code}|$text"
+        // Connectivity checked BEFORE the on-device call so the offline
+        // note rides with its result; setting it afterwards was erased
+        // when the ML Kit callback landed moments later.
+        val online = if (!useGemini) true else try {
+            val cm = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
+                as? android.net.ConnectivityManager
+            val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+            caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        } catch (_: Throwable) { true }
+        val offlineNote = if (useGemini && !online)
+            "No internet \u2014 on-device result shown" else ""
         // Hybrid: ML Kit instant composing first (realtime feel), then
         // Gemini translation replaces it when it arrives — only if the
         // source text is unchanged. Typing again cancels this effect
         // (stale Gemini request abandoned, result discarded).
         if (correctionMode) {
-            if (geminiAppliedFor != geminiAppliedKey) { output = text; status = "" }
-        } else if (packReady) mlKitTranslate(text, appliedKey = geminiAppliedKey)
+            if (geminiAppliedFor != geminiAppliedKey) { output = text; status = offlineNote }
+        } else if (packReady) mlKitTranslate(text, fallbackNote = offlineNote, appliedKey = geminiAppliedKey)
         if (!useGemini) {
             geminiState = GeminiIndicatorState.Idle
             if (correctionMode) status = "Add API key in Settings for better translation"
@@ -466,18 +487,11 @@ fun TranslateHeaderView(
             return@LaunchedEffect
         }
         // Offline: no cloud request at all, on-device result stays.
-        // Error shows ONCE per offline stretch, not on every keystroke.
-        val online = try {
-            val cm = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
-                as? android.net.ConnectivityManager
-            val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
-            caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-        } catch (_: Throwable) { true }
+        // The note was already handed to the ML Kit call above (or set
+        // directly when no on-device call runs: pack not ready).
         if (!online) {
-            if (!offlineErrorShown || isRegen) {
-                status = "No internet \u2014 on-device result shown"
-                offlineErrorShown = true
-            }
+            if (!packReady && !correctionMode) status = offlineNote
+            offlineErrorShown = true
             geminiState = GeminiIndicatorState.Idle
             busy = false
             return@LaunchedEffect
@@ -523,7 +537,7 @@ fun TranslateHeaderView(
         // Quota saver: one request after typing stops (900ms), not per
         // keystroke. Sentence end (space/punctuation) triggers sooner.
         // Logo-tap regenerate: immediate, no debounce.
-        if (!isRegen) delay(if (text.lastOrNull() in listOf(' ', '.', '!', '?', '।', ',')) 450 else 900)
+        if (!isRegen) delay(if (input.lastOrNull() in listOf(' ', '.', '!', '?', '।', ',') || text.lastOrNull() in listOf('.', '!', '?', '।', ',')) 450 else 900)
         if (currentInput.trim() != text) return@LaunchedEffect
         busy = true
         val geminiT0 = System.currentTimeMillis()
@@ -550,6 +564,8 @@ fun TranslateHeaderView(
                     else groqTranslate(otherKey, resolveProviderModel("groq", geminiModel, groqModel), text, effectiveSource.label, effectiveTarget.label, appliedMode)
                     if (fb.first != null) { result = fb.first; geminiError = "" }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (_: Throwable) {}
         }
         if (currentInput.trim() != text) return@LaunchedEffect
@@ -888,7 +904,7 @@ fun TranslateHeaderView(
                             Spacer(Modifier.height(6.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                 row.forEach { lang ->
-                                    val selected = lang == if (sectionForSource) source else target
+                                    val selected = lang == if (sectionForSource) source else effectiveTarget
                                     LangPill(lang.label,
                                         if (selected) accent else colorScheme.keyBackground,
                                         if (selected) onAccent else colorScheme.keyForeground,
@@ -1440,6 +1456,16 @@ private suspend fun groqTranslate(
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Authorization", "Bearer $safeKey")
         }
+        // Typing again cancels this request: disconnect so it stops
+        // consuming quota instead of running to timeout in parallel
+        // with the next request (Gemini path already does this).
+        val cancelHandle = kotlinx.coroutines.currentCoroutineContext()[
+            kotlinx.coroutines.Job]?.invokeOnCompletion { cause ->
+            if (cause is kotlinx.coroutines.CancellationException) {
+                try { conn.disconnect() } catch (_: Throwable) {}
+            }
+        }
+        try {
         conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
         val code = conn.responseCode
         if (code !in 200..299) { conn.disconnect(); return@withContext (null to "HTTP $code") }
@@ -1450,6 +1476,7 @@ private suspend fun groqTranslate(
             ?.optJSONObject("message")?.optString("content")?.trim()
             ?.takeIf { it.isNotEmpty() }
         if (out != null) out to "" else null to "empty"
+        } finally { cancelHandle?.dispose() }
     } catch (e: kotlinx.coroutines.CancellationException) { throw e }
     catch (e: Throwable) { null to e.javaClass.simpleName }
 }

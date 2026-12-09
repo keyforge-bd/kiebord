@@ -781,6 +781,11 @@ class KiebordService : InputMethodService() {
             val compactHardwareMode = isCompactHardwareBarMode()
             androidx.compose.runtime.LaunchedEffect(preferencesState.isFloatingMode, compactHardwareMode) {
                 updateWindowLayoutForFloating(preferencesState.isFloatingMode)
+                // Floating uses a transparent window background, docked an
+                // opaque inset one: toggling must re-apply it (and clear
+                // dim), else docked->floating keeps the opaque slab over
+                // the chat and floating->docked stays see-through/teal.
+                enforceOpaqueNoDimWindow()
                 syncNavigationBarAppearance()
                 window?.window?.decorView?.requestLayout()
             }
@@ -1672,6 +1677,9 @@ class KiebordService : InputMethodService() {
             (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
                 ?.removePrimaryClipChangedListener(clipboardListener)
         } catch (_: Exception) {}
+        if (::recentScreenshotManager.isInitialized) {
+            recentScreenshotManager.clear()
+        }
         serviceScope.cancel()
         lifecycleOwner.onDestroy()
     }
