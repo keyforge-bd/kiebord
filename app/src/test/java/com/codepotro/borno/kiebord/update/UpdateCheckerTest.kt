@@ -25,6 +25,19 @@ class UpdateCheckerTest {
     }
 
     @Test
+    fun apkFileName_singleDotBeforeApk() {
+        // Only one dot in the whole name: the one before "apk", so Android
+        // file managers always see an installable .apk (no manual rename).
+        assertEquals("Kiebord-0-3-6-35.apk", UpdateChecker.apkFileName("0.3.6.35"))
+        assertEquals("Kiebord-0-3-7.apk", UpdateChecker.apkFileName("0.3.7"))
+        assertEquals(
+            "Kiebord-0-3-6-screenshot-19.apk",
+            UpdateChecker.apkFileName("0.3.6-screenshot.19")
+        )
+        assertEquals(1, UpdateChecker.apkFileName("0.3.6.35").count { it == '.' })
+    }
+
+    @Test
     fun isUpdateAvailable_onlyWhenNewer() {
         assertTrue(UpdateChecker.isUpdateAvailable(47, 48))
         assertFalse(UpdateChecker.isUpdateAvailable(48, 48))

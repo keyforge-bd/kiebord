@@ -140,12 +140,25 @@ object UpdateChecker {
         throw lastError ?: IllegalStateException("Update check failed")
     }
 
+    /**
+     * Release APK file name for a version: "0.3.6.35" -> "Kiebord-0-3-6-35.apk".
+     * Version dots become dashes so the ONLY dot in the name is the one
+     * before "apk" — with dotted names (Kiebord-0.3.6.35.apk) some Android
+     * file managers/downloads lose the .apk extension and the file no
+     * longer shows as an installable app until renamed by hand.
+     * CI (release-build.yml) names the asset exactly this way, and also
+     * uploads the old dotted name so already-installed older updaters
+     * (which construct the dotted name) keep working.
+     */
+    fun apkFileName(versionName: String): String =
+        "Kiebord-" + versionName.replace('.', '-') + ".apk"
+
     /** First atom entry tag -> ReleaseInfo with constructed APK URL. */
     fun parseReleaseAtom(xml: String): ReleaseInfo? {
         val tag = Regex("""releases/tag/([^"<\s]+)""").find(xml)?.groupValues?.get(1)
             ?: return null
         val (code, name) = parseTag(tag) ?: return null
-        val apkName = "Kiebord-$name.apk"
+        val apkName = apkFileName(name)
         return ReleaseInfo(
             versionCode = code, versionName = name,
             apkUrl = "https://github.com/$RELEASES_REPO/releases/download/$tag/$apkName",

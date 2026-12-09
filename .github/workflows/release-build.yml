@@ -104,7 +104,25 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           mkdir -p artifacts
+          # APK file name: version dots -> dashes, so the ONLY dot is the
+          # one before "apk" (Kiebord-0-3-6-35.apk). With the dotted name
+          # (Kiebord-0.3.6.35.apk) some Android file managers/downloads
+          # lose the .apk extension and the file does not show as an
+          # installable app until renamed by hand. Must match
+          # UpdateChecker.apkFileName() in the app.
+          FILE_VERSION="${VERSION//./-}"
+          APK_NAME="Kiebord-$FILE_VERSION.apk"
+          case "$APK_NAME" in
+            *.*.*) echo "APK name must contain exactly one dot: $APK_NAME"; exit 1 ;;
+            *.apk) ;;
+            *) echo "APK name must end in .apk: $APK_NAME"; exit 1 ;;
+          esac
+          cp "$APK" "artifacts/$APK_NAME"
+          # Legacy dotted copy: already-installed older updaters construct
+          # Kiebord-<version>.apk from the tag, so keep that asset too or
+          # their update download 404s.
           cp "$APK" "artifacts/Kiebord-$VERSION.apk"
+          echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
           ls -lh artifacts/
 
       - name: Upload signed APK artifact
@@ -124,12 +142,16 @@ jobs:
           CODE: ${{ steps.apk.outputs.code }}
         run: |
           TAG="v${CODE}-${VERSION}"
-          APK="artifacts/Kiebord-${VERSION}.apk"
+          # Primary asset: single-dot name (Kiebord-0-3-6-35.apk) so file
+          # managers see an installable .apk. Legacy dotted asset kept for
+          # older in-app updaters that construct that name from the tag.
+          APK="artifacts/Kiebord-${VERSION//./-}.apk"
+          LEGACY_APK="artifacts/Kiebord-${VERSION}.apk"
           NOTES="Kiebord ${VERSION} (versionCode ${CODE}) — signed arm64 APK. Install over the previous version; settings and clipboard stay."
           if gh release view "$TAG" --repo keyforge-bd/kiebord-releases > /dev/null 2>&1; then
-            gh release upload "$TAG" "$APK" --repo keyforge-bd/kiebord-releases --clobber
+            gh release upload "$TAG" "$APK" "$LEGACY_APK" --repo keyforge-bd/kiebord-releases --clobber
           else
-            gh release create "$TAG" "$APK" --repo keyforge-bd/kiebord-releases \
+            gh release create "$TAG" "$APK" "$LEGACY_APK" --repo keyforge-bd/kiebord-releases \
               --title "Kiebord ${VERSION}" --notes "$NOTES" --latest
           fi
           echo "Published $TAG to keyforge-bd/kiebord-releases"
