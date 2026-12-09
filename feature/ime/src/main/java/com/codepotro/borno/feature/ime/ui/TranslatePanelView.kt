@@ -1,6 +1,8 @@
 package com.codepotro.borno.feature.ime.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -56,7 +58,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.SwapHoriz
-import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
@@ -167,6 +168,7 @@ internal fun detectTranslateLanguage(text: String): String? {
  * KeyboardRootView); check / enter inserts, X closes. On-device ML Kit
  * only — typing never leaves the phone; language pack downloads once.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TranslateHeaderView(
     sizePercent: Int = 85,
@@ -283,11 +285,25 @@ fun TranslateHeaderView(
     val effectiveTarget = if (isAutoSource && !targetExplicit && target.code == effectiveSource.code) {
         if (effectiveSource.code == TranslateLanguage.BENGALI) LANGUAGES[1] else LANGUAGES[0]
     } else target
-    // Reverse FROM/TO (bar swap + popup swap button). Swap with Auto:
-    // source becomes old target, target becomes the detected language.
+    // Reverse FROM/TO (bar swap + Compact chip long-press).
+    // Auto -> BN reverses to BN -> EN. Auto -> other target reverses
+    // that target with the detected language, or BN when nothing is
+    // detected yet (never same-language).
     fun swapLanguages() {
-        val oldSource = effectiveSource
-        source = target; target = oldSource; targetExplicit = true
+        if (isAutoSource) {
+            val oldTarget = target
+            target = when {
+                detectedCode != null && detectedCode != oldTarget.code ->
+                    LANGUAGES.firstOrNull { it.code == detectedCode } ?: LANGUAGES[0]
+                oldTarget.code == TranslateLanguage.BENGALI -> LANGUAGES[1]
+                else -> LANGUAGES[0]
+            }
+            source = oldTarget
+        } else {
+            val oldSource = source
+            source = target; target = oldSource
+        }
+        targetExplicit = true
         onLanguagesChange(source.code, target.code, true)
         if (output.isNotBlank()) onInputChange(output)
         output = ""
@@ -622,7 +638,12 @@ fun TranslateHeaderView(
                 val srcShort = if (isAutoSource) "Auto" else source.code.uppercase()
                 Box(
                     modifier = Modifier.clip(RoundedCornerShape(50)).background(accent)
-                        .clickable { togglePicker(true) }
+                        // Tap: language popup (as before). Long-press:
+                        // reverse FROM/TO.
+                        .combinedClickable(
+                            onClick = { togglePicker(true) },
+                            onLongClick = { swapLanguages() }
+                        )
                         .padding(horizontal = (13 * scale).dp, vertical = (13 * scale).dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -854,27 +875,6 @@ fun TranslateHeaderView(
                         // single list for the tapped pill.
                         val sections = if (compactBar) listOf(true, false) else listOf(forSource)
                         sections.forEach { sectionForSource ->
-                        if (compactBar && !sectionForSource) {
-                            // Reverse/swap button between FROM and TO:
-                            // chip tap opens this popup, so reverse
-                            // must live here too (Compact has no bar swap).
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier.size(40.dp).clip(CircleShape)
-                                        .background(accent)
-                                        .clickable { swapLanguages() },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.SwapVert, "Swap languages",
-                                        tint = onAccent, modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
-                        }
                         if (compactBar) {
                             Text(
                                 if (sectionForSource) "TRANSLATE FROM" else "TRANSLATE TO",
