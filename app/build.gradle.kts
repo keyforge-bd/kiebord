@@ -13,8 +13,8 @@ android {
         applicationId = "com.codepotro.borno.kiebord"
         minSdk = 24
         targetSdk = 36
-        versionCode = 65
-        versionName = "0.3.6.36"
+        versionCode = 66
+        versionName = "0.3.6.37"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Optimized for the user's arm64 phone (CMF Phone 1): dropping

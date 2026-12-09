@@ -1595,17 +1595,6 @@ fun KeyboardRootView(
         // show the keys through them mid-exit = ghost.
         var toolsPanelShown by remember { mutableStateOf(false) }
         var suggestionsPanelShown by remember { mutableStateOf(false) }
-        // Hiding the keyboard mid-exit freezes the frame clock; without
-        // this reset the old panel flashes and sinks on reopen in the
-        // next field. New input session = fresh keyboard, no exit state.
-        LaunchedEffect(inputSessionId) {
-            if (inputSessionId > 0) {
-                displayedPanel = "keyboard"
-                panelExiting = false
-                toolsPanelShown = false
-                suggestionsPanelShown = false
-            }
-        }
         val suggestionsWanted =
             suggestionBarMode != KiebordPreferences.SUGGESTION_BAR_MODE_SCROLLABLE &&
                 isSuggestionsExpanded && suggestions.isNotEmpty()
@@ -2251,7 +2240,7 @@ fun KeyboardRootView(
                         .padding(start = keyboardStartInset, end = keyboardEndInset)
                 ) {
                     val isAnyPanelOpen = (isSuggestionsExpanded && suggestions.isNotEmpty()) || isToolsDrawerOpen || isClipboardOpen || isEmojiOpen
-                    val areKeysInteractive = isKeysInteractive && !isAnyPanelOpen && !toolsPanelShown && !suggestionsPanelShown
+                    val areKeysInteractive = isKeysInteractive && !isAnyPanelOpen
                     var keyboardColumnCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
                     val handleKeyPress: (KeyDef) -> Unit = { keyDef ->
@@ -3016,7 +3005,6 @@ fun KeyboardRootView(
             }
 
             // 2. Full-screen panels (Tools Drawer, Clipboard, Emoji)
-            key("tools-$inputSessionId") {
             PanelAnimatedVisibility(
                 visible = isToolsDrawerOpen,
                 onShownChange = { toolsPanelShown = it }
@@ -3049,10 +3037,8 @@ fun KeyboardRootView(
                     }
                 )
               }
-            }
 
             // 3. Expanded Suggestions Panel: overlay on top of keyboard keys
-            key("suggestions-$inputSessionId") {
             PanelAnimatedVisibility(
                 visible = suggestionsWanted,
                 onShownChange = { suggestionsPanelShown = it }
@@ -3084,7 +3070,6 @@ fun KeyboardRootView(
                         .zIndex(10f)
                 )
               }
-            }
           } // Column (keyboard panel vertical flow)
           } // PanelSlideIn (keyboard rise)
         }
