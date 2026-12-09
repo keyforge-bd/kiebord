@@ -39,6 +39,22 @@ data class KeyboardColorScheme(
     /** User Key Roundness override (dp); wins over theme/spec radius when set. */
     val keyRoundnessOverrideDp: Float? = null
 ) {
+
+    // Translucent key colours (e.g. #21ffffff white at 13% over a dark
+    // container) must be composited over the container before contrast
+    // math; treating them as opaque white flipped white labels to black
+    // on dark themes (Oceanic Abyss preview, unreadable).
+    private fun compositeOver(fg: Color, bg: Color): Color {
+        if (fg == Color.Unspecified) return bg
+        val a = fg.alpha.coerceIn(0f, 1f)
+        return Color(
+            red = fg.red * a + bg.red * (1f - a),
+            green = fg.green * a + bg.green * (1f - a),
+            blue = fg.blue * a + bg.blue * (1f - a),
+            alpha = 1f
+        )
+    }
+
     fun withKeyRoundness(dp: Float): KeyboardColorScheme =
         copy(keyRoundnessOverrideDp = dp.coerceIn(0f, 32f))
 
@@ -213,8 +229,8 @@ data class KeyboardColorScheme(
                 // labels on light enter/pressed colours (contrast <3).
                 foregroundColor = ThemeColorUtils.ensureContrast(
                     fgColor,
-                    if (activeBgColor.alpha > 0.05f) activeBgColor else containerBackground,
-                    minContrast = 3.0f
+                    compositeOver(activeBgColor, containerBackground),
+                    minContrast = 3.5f
                 ),
                 strokeColor = strokeColor,
                 strokeWidthDp = strokeWidth,
@@ -279,8 +295,8 @@ data class KeyboardColorScheme(
             backgroundBrush = null,
             foregroundColor = ThemeColorUtils.ensureContrast(
                 fg,
-                if (activeBackground.alpha > 0.05f) activeBackground else containerBackground,
-                minContrast = 3.0f
+                compositeOver(activeBackground, containerBackground),
+                minContrast = 3.5f
             ),
             strokeColor = strokeCol,
             strokeWidthDp = strokeWidth,
