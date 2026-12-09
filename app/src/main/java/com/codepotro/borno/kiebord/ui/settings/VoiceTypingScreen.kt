@@ -41,6 +41,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.codepotro.borno.data.prefs.KiebordPreferences
 
 @Composable
@@ -66,6 +68,13 @@ fun VoiceTypingScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasMicPermission = granted
+    }
+    // Grant/revoke in Android Settings must reflect on return.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        hasMicPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     Column(

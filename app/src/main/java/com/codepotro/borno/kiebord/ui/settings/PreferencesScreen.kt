@@ -758,8 +758,10 @@ fun PreferencesScreen(
                     }
                     Spacer(Modifier.height(12.dp))
                     // Gemini test: key/model/latency check user can run.
-                    var testResult by remember { mutableStateOf("") }
-                    var testing by remember { mutableStateOf(false) }
+                    // Keyed by provider: Groq's "Works" result was still
+                    // shown under "Test Gemini" after switching tabs.
+                    var testResult by remember(isGroq) { mutableStateOf("") }
+                    var testing by remember(isGroq) { mutableStateOf(false) }
                     val testScope = rememberCoroutineScope()
                     Box(
                         modifier = Modifier.clip(RoundedCornerShape(50))

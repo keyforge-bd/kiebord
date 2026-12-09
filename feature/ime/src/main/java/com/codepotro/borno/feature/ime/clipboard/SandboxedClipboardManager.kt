@@ -45,6 +45,13 @@ class SandboxedClipboardManager internal constructor(
     private var lastSyncedText: String? = null
     private var lastSyncedTimestamp: Long = 0L
 
+    // Set by the IME service from the current editor: while a password or
+    // incognito field is focused, nothing may enter plaintext history or
+    // the quick-paste pill, whichever path (clip listener, panel open,
+    // TextEdit copy) tries to capture it.
+    @Volatile
+    var captureSuppressed: Boolean = false
+
     @Volatile
     private var autoDeleteRecentClipsEnabled: Boolean = false
     @Volatile
@@ -113,6 +120,7 @@ class SandboxedClipboardManager internal constructor(
         try {
             purgeExpiredOtps()
             purgeExpiredRecentClipsFromPrefs()
+            if (captureSuppressed) return
             val cm = (callingContext?.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
                 ?: (appContext?.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
                 ?: systemClipboard
@@ -168,6 +176,7 @@ class SandboxedClipboardManager internal constructor(
         notifyQuickPaste: Boolean = true,
         timestamp: Long = System.currentTimeMillis()
     ): ClipboardEntry? {
+        if (captureSuppressed) return null
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return null
 
@@ -190,12 +199,7 @@ class SandboxedClipboardManager internal constructor(
             newEntry
         }
 
-        // Limit unpinned clips to 50
-        val unpinned = clips.filter { !it.isPinned }
-        if (unpinned.size > 50) {
-            val lastUnpinned = unpinned.last()
-            clips.remove(lastUnpinned)
-        }
+        trimUnpinnedToLimit()
 
         if (notifyQuickPaste) {
             quickPasteClip = entry
@@ -275,9 +279,12 @@ class SandboxedClipboardManager internal constructor(
                     deduplicated.add(
                         ClipboardEntry(
                             text = trimmed,
-                            timestamp = if (item.timestamp > 0) item.timestamp else System.currentTimeMillis(),
+                            // Refresh: keeping backup timestamps let the
+                            // 1-48h auto-delete purge the restore on the
+                            // next sync, right after "Imported N".
+                            timestamp = System.currentTimeMillis(),
                             isPinned = item.isPinned,
-                            isOtp = false
+                            isOtp = isPotentialOtp(trimmed)
                         )
                     )
                 } else if (item.isPinned) {
@@ -289,6 +296,7 @@ class SandboxedClipboardManager internal constructor(
                 }
             }
             clips.addAll(deduplicated)
+            trimUnpinnedToLimit()
             saveClipsToDiskAwait()
             BornoImportResult(
                 totalFound = items.size,
@@ -334,15 +342,19 @@ class SandboxedClipboardManager internal constructor(
                     toAdd.add(
                         ClipboardEntry(
                             text = trimmed,
-                            timestamp = if (item.timestamp > 0) item.timestamp else System.currentTimeMillis(),
+                            timestamp = System.currentTimeMillis(),
                             isPinned = item.isPinned,
-                            isOtp = false
+                            isOtp = isPotentialOtp(trimmed)
                         )
                     )
                     importedCount++
                 }
             }
             clips.addAll(0, toAdd)
+            // Merge import could leave quick-paste pointing at a replaced
+            // entry; and the 50-unpinned cap was bypassed entirely.
+            quickPasteClip = null
+            trimUnpinnedToLimit()
             saveClipsToDiskAwait()
             BornoImportResult(
                 totalFound = items.size,
@@ -488,27 +500,52 @@ class SandboxedClipboardManager internal constructor(
             val tempFile = File(filesDir, "kiebord_clipboard_v1.tmp")
             tempFile.writeText(sb.toString())
             if (tempFile.exists()) {
-                if (storageFile.exists()) {
-                    storageFile.delete()
+                // Rename over the old file atomically; deleting first left
+                // a window where a crash lost the whole history.
+                if (!tempFile.renameTo(storageFile)) {
+                    if (storageFile.exists()) storageFile.delete()
+                    tempFile.renameTo(storageFile)
                 }
-                tempFile.renameTo(storageFile)
             }
         } catch (_: Exception) {}
     }
 
+    // Launch order != mutex order on the parallel IO dispatcher, so an
+    // older snapshot (pre-delete / pre-import) could write after a newer
+    // one and resurrect deleted clips on restart. Generation-check it.
+    private val saveGeneration = java.util.concurrent.atomic.AtomicLong(0)
+
     private fun saveClipsToDisk() {
         val snapshot = clips.toList()
+        val generation = saveGeneration.incrementAndGet()
         ioScope.launch {
             fileWriteMutex.withLock {
-                writeClipsToFileDirect(snapshot)
+                if (generation == saveGeneration.get()) {
+                    writeClipsToFileDirect(snapshot)
+                }
             }
         }
     }
 
-    suspend fun saveClipsToDiskAwait() = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    suspend fun saveClipsToDiskAwait() {
+        // Snapshot on the caller's (Main) thread: clips is a Compose
+        // snapshot list mutated there; copying it on IO could race.
         val snapshot = clips.toList()
-        fileWriteMutex.withLock {
-            writeClipsToFileDirect(snapshot)
+        val generation = saveGeneration.incrementAndGet()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            fileWriteMutex.withLock {
+                if (generation == saveGeneration.get()) {
+                    writeClipsToFileDirect(snapshot)
+                }
+            }
+        }
+    }
+
+    private fun trimUnpinnedToLimit() {
+        val unpinned = clips.filter { !it.isPinned }
+        if (unpinned.size > 50) {
+            val excess = unpinned.drop(50).map { it.id }.toSet()
+            clips.removeAll { it.id in excess }
         }
     }
 

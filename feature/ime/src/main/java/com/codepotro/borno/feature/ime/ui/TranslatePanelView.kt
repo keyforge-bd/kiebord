@@ -182,6 +182,7 @@ fun TranslateHeaderView(
     geminiModel: String = "gemini-3.5-flash-lite",
     groqModel: String = "openai/gpt-oss-20b",
     isPasswordField: Boolean = false,
+    isIncognitoMode: Boolean = false,
     input: String,
     onInputChange: (String) -> Unit,
     confirmRequest: Int,
@@ -243,6 +244,10 @@ fun TranslateHeaderView(
     var lastPickerForSource by remember { mutableStateOf(true) }
     LaunchedEffect(pickerForSource) { pickerForSource?.let { lastPickerForSource = it } }
     var output by remember { mutableStateOf("") }
+    // Which input+pair+mode `output` was produced for. Without this, editing
+    // the source then pressing Enter/X/swap before the new translation
+    // landed committed the OLD translation and cleared the new source.
+    var outputFor by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     // Gemini working indicator: Idle (dim) / Working (pulsing sparkle +
@@ -308,8 +313,11 @@ fun TranslateHeaderView(
         }
         targetExplicit = true
         onLanguagesChange(source.code, target.code, true)
-        if (output.isNotBlank()) onInputChange(output)
-        output = ""
+        // Only a fresh output becomes the new source; a stale one would
+        // replace the user's edited text with the old translation.
+        val freshKey = "$appliedMode|${effectiveSource.code}>${effectiveTarget.code}|${input.trim()}"
+        if (output.isNotBlank() && outputFor == freshKey) onInputChange(output)
+        output = ""; outputFor = ""
     }
     // Pack state is keyed by the EFFECTIVE pair: with Auto source the raw
     // source code is "auto", which never matches a downloaded pair and
@@ -346,7 +354,9 @@ fun TranslateHeaderView(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var offlineErrorShown by remember { mutableStateOf(false) }
-    val useGemini = (engine == "gemini" || engine == "groq" || engine == "auto") && !isPasswordField
+    // Incognito fields promise no personalized learning: on-device only,
+    // same as password fields. Source text must not go to Gemini/Groq.
+    val useGemini = (engine == "gemini" || engine == "groq" || engine == "auto") && !isPasswordField && !isIncognitoMode
     LaunchedEffect(input) { selection = null }
 
     val translator = remember(effectiveSource, effectiveTarget) {
@@ -410,7 +420,7 @@ fun TranslateHeaderView(
         val client = translator
         val pair = effectivePair
         if (client == null) {
-            output = text; status = fallbackNote; busy = false; return
+            output = text; outputFor = appliedKey; status = fallbackNote; busy = false; return
         }
         try {
         client.translate(text)
@@ -420,7 +430,7 @@ fun TranslateHeaderView(
                 // with unchanged input. Error status (offline/cloud) is
                 // not erased by the on-device result arriving after it.
                 if (currentInput.trim() == text && currentPair == pair && geminiAppliedFor != appliedKey) {
-                    output = result
+                    output = result; outputFor = appliedKey
                     if (fallbackNote.isNotEmpty() || status.isEmpty()) status = fallbackNote
                     busy = false
                 }
@@ -441,7 +451,7 @@ fun TranslateHeaderView(
     // Pair changed: previous Gemini result must not block ML Kit for the
     // new pair (e.g. Bangla->Bangla corrected, then target -> English).
     LaunchedEffect(effectiveSource, effectiveTarget) {
-        geminiAppliedFor = ""; output = ""; status = ""; busy = false
+        geminiAppliedFor = ""; output = ""; outputFor = ""; status = ""; busy = false
         geminiState = GeminiIndicatorState.Idle
     }
 
@@ -462,6 +472,10 @@ fun TranslateHeaderView(
         // typed text itself and Gemini corrects it.
         val correctionMode = !isAutoSource && source.code == target.code
         val geminiAppliedKey = "$appliedMode|${effectiveSource.code}>${effectiveTarget.code}|$text"
+        // Source edited: the previous output is stale. Clear it (and its
+        // composing text in the editor) so Enter/X/close cannot commit it
+        // while the new translation is still pending.
+        if (output.isNotEmpty() && outputFor != geminiAppliedKey) { output = ""; outputFor = "" }
         // Connectivity checked BEFORE the on-device call so the offline
         // note rides with its result; setting it afterwards was erased
         // when the ML Kit callback landed moments later.
@@ -478,7 +492,7 @@ fun TranslateHeaderView(
         // source text is unchanged. Typing again cancels this effect
         // (stale Gemini request abandoned, result discarded).
         if (correctionMode) {
-            if (geminiAppliedFor != geminiAppliedKey) { output = text; status = offlineNote }
+            if (geminiAppliedFor != geminiAppliedKey) { output = text; outputFor = geminiAppliedKey; status = offlineNote }
         } else if (packReady) mlKitTranslate(text, fallbackNote = offlineNote, appliedKey = geminiAppliedKey)
         if (!useGemini) {
             geminiState = GeminiIndicatorState.Idle
@@ -523,12 +537,14 @@ fun TranslateHeaderView(
         val providerCacheKey = providerCacheKey(effectiveEngine, providerModel, geminiAppliedKey)
         activeProvider = effectiveEngine
         if (geminiKey == null) {
-            if (!packReady || correctionMode) { status = "Add API key in Settings for better translation"; busy = false }
+            // Always explain the amber indicator, even when the on-device
+            // pack is ready and a result is showing.
+            status = "Add API key in Settings for better translation"; busy = false
             geminiState = GeminiIndicatorState.Error
             return@LaunchedEffect
         }
         if (!isRegen) geminiCache[providerCacheKey]?.let { cached ->
-            output = cached; status = ""; busy = false
+            output = cached; outputFor = geminiAppliedKey; status = ""; busy = false
             geminiAppliedFor = geminiAppliedKey
             geminiState = GeminiIndicatorState.Done
             com.codepotro.borno.data.DebugLog.log(context, "gemini cache hit, no request")
@@ -549,7 +565,9 @@ fun TranslateHeaderView(
         } catch (e: Throwable) {
             null to e.javaClass.simpleName
         }
-        if (result == null && geminiError.contains("429") && engine == "auto") {
+        if (result == null && engine == "auto") {
+            // Settings promises "Groq first, Gemini backup": a bad/expired
+            // primary key (401/403) or 5xx must fall back too, not only 429.
             // Quota fallback: try the other provider once if its key exists.
             try {
                 val otherKey = withContext(Dispatchers.IO) {
@@ -578,7 +596,7 @@ fun TranslateHeaderView(
         if (result != null) {
             geminiCache[providerCacheKey] = result
             geminiAppliedFor = geminiAppliedKey
-            output = result; status = ""
+            output = result; outputFor = geminiAppliedKey; status = ""
         } else {
             // Always show WHY amber: error reason was discarded before, so
             // user saw yellow -> grey with no explanation.
@@ -621,12 +639,16 @@ fun TranslateHeaderView(
     fun confirm() {
         // Enter commits the translated text and clears the source, but the
         // translator STAYS OPEN for the next line. Only X closes it.
+        // Stale output (source edited, new translation pending) never
+        // commits and never clears the edited source.
+        val freshKey = "$appliedMode|${effectiveSource.code}>${effectiveTarget.code}|${input.trim()}"
+        if (outputFor != freshKey) return
         val text = currentOutput.trim()
         if (text.isNotEmpty()) {
             composingClosed = true
             onCommitComposing()
             onInputChange("")
-            output = ""
+            output = ""; outputFor = ""
             lastComposingSent = ""
             composingClosed = false
         }

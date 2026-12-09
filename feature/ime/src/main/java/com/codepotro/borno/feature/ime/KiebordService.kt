@@ -1167,7 +1167,8 @@ class KiebordService : InputMethodService() {
         syncNavigationBarAppearance()
         window?.window?.decorView?.let { ViewCompat.requestApplyInsets(it) }
         val info = currentEditorInfoState ?: currentInputEditorInfo
-        if (!InputModeResolver.isPasswordField(info)) {
+        updateClipboardCaptureGate(info)
+        if (!clipboardManager.captureSuppressed) {
             clipboardManager.syncFromSystemClipboard(this)
             serviceScope.launch {
                 delay(150)
@@ -1237,8 +1238,18 @@ class KiebordService : InputMethodService() {
         super.onFinishInput()
     }
 
+    // Clipboard capture follows the CURRENT editor: password/incognito
+    // fields suppress every capture path (listener, panel, TextEdit).
+    private fun updateClipboardCaptureGate(info: EditorInfo?) {
+        clipboardManager.captureSuppressed =
+            InputModeResolver.isPasswordField(info) || InputModeResolver.isIncognitoMode(info)
+    }
+
     private fun initializeInputSession(info: EditorInfo?, restarting: Boolean) {
         currentEditorInfoState = info
+        updateClipboardCaptureGate(info)
+        // A pending gesture decode belongs to the previous field.
+        gestureCommitJob?.cancel()
         lastDeletedBatchState = null
         val isPass = InputModeResolver.isPasswordField(info)
         if (PredefinedLayouts.isBornoEasy(activeLayout.id) && !isPass) {
@@ -1405,7 +1416,8 @@ class KiebordService : InputMethodService() {
             colorScheme = com.codepotro.borno.theme.ThemeRepository.getInstance(this).getColorScheme(preferencesState.theme, this, isDark = isDark, tintAmount = preferencesState.themeTintAmount, keyRoundnessDp = preferencesState.keyRoundnessDp)
         }
         syncNavigationBarAppearance()
-        val isPass = InputModeResolver.isPasswordField(info)
+        updateClipboardCaptureGate(info)
+        val isPass = InputModeResolver.isPasswordField(info) || InputModeResolver.isIncognitoMode(info)
         if (!isPass) {
             clipboardManager.syncFromSystemClipboard(this)
             // Catch a screenshot taken in the last hour so it can be sent in one tap.
@@ -1629,6 +1641,7 @@ class KiebordService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        gestureCommitJob?.cancel()
         recentScreenshotManager.stopObserving()
         translatorComposingActive = false
         translatorOpen = false
@@ -3828,9 +3841,20 @@ class KiebordService : InputMethodService() {
                 selectionCursor = null
                 finishComposing()
                 lastGestureCommittedWord = ""
-                val sysClip = (getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
-                    ?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
-                val textToPaste = sysClip ?: clipboardManager.clips.firstOrNull()?.text
+                // Text items only: coerceToText turned an image/screenshot
+                // clip into a literal "content://..." paste. No text item
+                // falls through to the editor's own paste below.
+                val sysClipData = (getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
+                    ?.primaryClip
+                val sysClip = sysClipData?.let { data ->
+                    (0 until data.itemCount).firstNotNullOfOrNull { i ->
+                        data.getItemAt(i)?.text?.toString()?.takeIf { it.isNotEmpty() }
+                    }
+                }
+                // History fallback only when there is no system clip at
+                // all; an image clip must reach the editor's own paste.
+                val textToPaste = sysClip ?: if (sysClipData == null || sysClipData.itemCount == 0)
+                    clipboardManager.clips.firstOrNull()?.text else null
                 if (!textToPaste.isNullOrEmpty()) {
                     ic.commitText(textToPaste, 1)
                     finishComposing()
@@ -4246,6 +4270,9 @@ class KiebordService : InputMethodService() {
         if (trail.size < 2 || centroids.isEmpty()) return
 
         gestureCommitJob?.cancel()
+        val gestureSession = inputSessionId
+        val gestureSelStart = lastKnownSelStart
+        val gestureSelEnd = lastKnownSelEnd
         gestureCommitJob = serviceScope.launch(kotlinx.coroutines.Dispatchers.Default) {
             val lang = getGestureLanguage(activeLayout)
             val learnedWords = if (preferencesState.learnedWordsEnabled) {
@@ -4261,7 +4288,15 @@ class KiebordService : InputMethodService() {
             val candidates = filterCandidatesForLayout(rawCandidates)
 
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                if (candidates.isNotEmpty()) {
+                // Decode is async: if the user switched field/app (incl.
+                // into a password field) or moved the cursor meanwhile,
+                // the word must not land in the new place.
+                val nowInfo = currentEditorInfoState ?: currentInputEditorInfo
+                val stillSamePlace = gestureSession == inputSessionId &&
+                    gestureSelStart == lastKnownSelStart && gestureSelEnd == lastKnownSelEnd &&
+                    !InputModeResolver.isPasswordField(nowInfo) &&
+                    !InputModeResolver.isDirectCommit(nowInfo)
+                if (stillSamePlace && candidates.isNotEmpty()) {
                     val primary = candidates.first()
                     val primaryText = primary.text.trim()
                     val activeLang = activeLayout.language.ifEmpty {

@@ -736,7 +736,7 @@ fun KeyboardRootView(
         if (voiceInputState is VoiceInputState.Listening) {
             onDismissVoiceTyping()
         }
-        if (isTranslateOpen && key.type != KeyType.SHIFT && key.type != KeyType.SYMBOLS &&
+        if (isTranslateOpen && !isEmojiSearchOpen && key.type != KeyType.SHIFT && key.type != KeyType.SYMBOLS &&
             key.type != KeyType.SWITCH_LANGUAGE && key.type != KeyType.EMOJI
         ) {
             // Gboard-style: typing edits the translator source text, not the editor.
@@ -764,10 +764,10 @@ fun KeyboardRootView(
                     emojiSearchQuery += text
                 }
                 KeyType.DELETE -> {
+                    // Empty query: no-op. Falling through deleted a
+                    // character in the editor behind the search card.
                     if (emojiSearchQuery.isNotEmpty()) {
                         emojiSearchQuery = emojiSearchQuery.dropLast(1)
-                    } else {
-                        onKeyTap(key)
                     }
                 }
                 KeyType.SPACE -> {
@@ -808,9 +808,9 @@ fun KeyboardRootView(
     }
     val handleKeyLongPressUnified: (KeyDef) -> Unit = { key ->
         when {
-            isTranslateOpen && key.type == KeyType.DELETE -> deleteTranslateSourceChar()
             isEmojiSearchOpen && key.type == KeyType.DELETE ->
                 emojiSearchQuery = emojiSearchQuery.dropLast(1)
+            isTranslateOpen && key.type == KeyType.DELETE -> deleteTranslateSourceChar()
             isEmojiSearchOpen && key.type == KeyType.CHARACTER ->
                 emojiSearchQuery += key.commitText ?: key.label
             else -> onKeyLongPress(key)
@@ -821,8 +821,8 @@ fun KeyboardRootView(
     }
     val handleDeleteSwipeEndUnified: () -> Unit = {
         when {
-            isTranslateOpen -> deleteTranslateSourceWord()
             isEmojiSearchOpen -> deleteEmojiSearchWord()
+            isTranslateOpen -> deleteTranslateSourceWord()
             else -> onDeleteSwipeEnd()
         }
     }
@@ -1739,6 +1739,7 @@ fun KeyboardRootView(
                     geminiModel = translatorGeminiModel,
                     groqModel = translatorGroqModel,
                     isPasswordField = isPasswordField,
+                    isIncognitoMode = isIncognitoMode,
                     input = translateInput,
                     onInputChange = { translateRawInput = it; translateCursorRaw = it.length; refreshTranslateInput() },
                     cursorIndex = translateCursorDisplay,

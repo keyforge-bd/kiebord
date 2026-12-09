@@ -161,6 +161,7 @@ object BornoClipboardBackupHelper {
 
         private class StringParser(private val s: String) {
             private var idx = 0
+            private var depth = 0
 
             private fun skipWhitespace() {
                 while (idx < s.length && s[idx].isWhitespace()) {
@@ -171,9 +172,12 @@ object BornoClipboardBackupHelper {
             fun parseValue(): Any? {
                 skipWhitespace()
                 if (idx >= s.length) return null
+                // Crafted backup of nested brackets recursed until
+                // StackOverflowError, which catch (Exception) cannot catch.
+                if (depth > 64) return null
                 return when (s[idx]) {
-                    '{' -> parseObject()
-                    '[' -> parseArray()
+                    '{' -> { depth++; val v = parseObject(); depth--; v }
+                    '[' -> { depth++; val v = parseArray(); depth--; v }
                     '"' -> parseString()
                     't', 'f' -> parseBoolean()
                     'n' -> parseNull()

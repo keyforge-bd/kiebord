@@ -13,6 +13,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -168,6 +170,13 @@ fun ClipboardSettingsScreen(
             ContextCompat.checkSelfPermission(context, screenshotPermission) ==
                 PackageManager.PERMISSION_GRANTED
         )
+    }
+    // Grant/revoke in Android Settings must reflect on return; the
+    // launcher callback alone left this card stale.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        hasPhotoPermission =
+            ContextCompat.checkSelfPermission(context, screenshotPermission) ==
+                PackageManager.PERMISSION_GRANTED
     }
     val photoPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
