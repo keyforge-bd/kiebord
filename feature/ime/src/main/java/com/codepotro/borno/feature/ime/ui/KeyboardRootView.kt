@@ -1630,16 +1630,11 @@ fun KeyboardRootView(
           // (toolbar hidden behind the number row). Column restores the
           // vertical flow while keeping the panel slide+fade transition.
           Column(modifier = Modifier.fillMaxWidth()) {
-            AnimatedVisibility(
-                visible = isTranslateOpen,
-                // expand/shrink animates layout height frame-by-frame so the
-                // IME window (and chat above) moves smoothly, no height jump.
-                // ONE animation for card + background together: slide/fade
-                // on top of shrink made the card leave first and the
-                // background panel close later (glitch look).
-                enter = expandVertically(tween(260, easing = LinearOutSlowInEasing), expandFrom = Alignment.Top),
-                exit = shrinkVertically(tween(190, easing = FastOutLinearInEasing), shrinkTowards = Alignment.Top)
-            ) {
+            // INSTANT opaque swap (v26): expand/shrink resized the IME
+            // window every frame for 260ms; on device that flashed the
+            // whole screen teal and ghosted/height-jumped (user video).
+            // One instant height change, no alpha, no per-frame resize.
+            if (isTranslateOpen) {
                 TranslateHeaderView(
                     sizePercent = translatorBarSizePercent,
                     engine = translatorEngine,
@@ -1686,13 +1681,7 @@ fun KeyboardRootView(
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 )
             }
-            // Expand/shrink animates layout height in sync with the IME
-            // window; a plain if + slide transform jumped the height.
-            AnimatedVisibility(
-                visible = isEmojiSearchOpen,
-                enter = expandVertically(tween(260, easing = LinearOutSlowInEasing), expandFrom = Alignment.Top),
-                exit = shrinkVertically(tween(190, easing = FastOutLinearInEasing), shrinkTowards = Alignment.Top)
-            ) {
+            if (isEmojiSearchOpen) {
                 EmojiSearchCardView(
                     query = emojiSearchQuery,
                     onQueryChange = { emojiSearchQuery = it },
@@ -1714,11 +1703,7 @@ fun KeyboardRootView(
                         .padding(start = topBarStartInset, end = topBarEndInset)
                 )
             }
-            AnimatedVisibility(
-                visible = showEmojiRow && !isEmojiSearchOpen,
-                enter = expandVertically(tween(260, easing = LinearOutSlowInEasing), expandFrom = Alignment.Top),
-                exit = shrinkVertically(tween(190, easing = FastOutLinearInEasing), shrinkTowards = Alignment.Top)
-            ) {
+            if (showEmojiRow && !isEmojiSearchOpen) {
                 EmojiRowBar(
                     recentEmojis = recentEmojis,
                     onEmojiClick = { emoji ->
@@ -1740,11 +1725,6 @@ fun KeyboardRootView(
             }
 
             if (voiceInputState is VoiceInputState.Listening) {
-              AnimatedVisibility(
-                visible = true,
-                enter = expandVertically(tween(260, easing = LinearOutSlowInEasing)),
-                exit = shrinkVertically(tween(190, easing = FastOutLinearInEasing))
-              ) {
                 SpeakNowBar(
                     statusText = voiceInputState.statusText,
                     colorScheme = colorScheme,
@@ -1767,7 +1747,6 @@ fun KeyboardRootView(
                     },
                     onMic = { onDismissVoiceTyping() }
                 )
-              }
             } else Row(
                 modifier = Modifier
                     .fillMaxWidth()

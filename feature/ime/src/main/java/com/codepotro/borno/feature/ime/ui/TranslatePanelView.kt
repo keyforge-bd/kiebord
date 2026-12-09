@@ -710,18 +710,14 @@ fun TranslateHeaderView(
                 onDismissRequest = { pickerForSource = null },
                 properties = PopupProperties(focusable = false)
             ) {
-                AnimatedVisibility(
-                    visible = true,
-                    enter = fadeIn(tween(160, easing = FastOutSlowInEasing)) +
-                        scaleIn(tween(200, easing = FastOutSlowInEasing), initialScale = 0.92f),
-                    exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = 0.94f)
-                ) {
+                // Instant opaque popup: fade/scale alpha ghosted over keys.
+                run {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth(0.94f)
                             .shadow(12.dp, RoundedCornerShape(20.dp))
                             .clip(RoundedCornerShape(20.dp))
-                            .background(colorScheme.containerBackground)
+                            .background(colorScheme.containerBackground.copy(alpha = 1f))
                             .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.18f), RoundedCornerShape(20.dp))
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
