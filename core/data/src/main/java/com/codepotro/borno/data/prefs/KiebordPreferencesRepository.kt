@@ -31,6 +31,8 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         return KiebordPreferences(setupCompleted = isSetupCompletedSync())
     }
 
+    private val TRANSLATOR_LANG_CODES = setOf("auto", "bn", "en", "hi", "ar", "ur", "es", "fr", "de")
+
     private object PreferencesKeys {
         val THEME = stringPreferencesKey("pref_theme")
         val KEYBOARD_HEIGHT_SCALE = floatPreferencesKey("pref_keyboard_height_scale")
@@ -113,6 +115,9 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         val TRANSLATOR_BAR_SIZE_PERCENT = intPreferencesKey("pref_translator_bar_size_percent")
         val TRANSLATOR_ENGINE = stringPreferencesKey("pref_translator_engine")
         val TRANSLATOR_MODE = stringPreferencesKey("pref_translator_mode")
+        val TRANSLATOR_SOURCE_LANG = stringPreferencesKey("pref_translator_source_lang")
+        val TRANSLATOR_TARGET_LANG = stringPreferencesKey("pref_translator_target_lang")
+        val TRANSLATOR_TARGET_EXPLICIT = booleanPreferencesKey("pref_translator_target_explicit")
         val TRANSLATOR_GEMINI_MODEL = stringPreferencesKey("pref_translator_gemini_model")
         val TRANSLATOR_GROQ_MODEL = stringPreferencesKey("pref_translator_groq_model")
         val TRANSLATOR_KEEP_OPEN = booleanPreferencesKey("pref_translator_keep_open")
@@ -277,6 +282,11 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                 translatorBarSizePercent = (prefs[PreferencesKeys.TRANSLATOR_BAR_SIZE_PERCENT] ?: 85).coerceIn(60, 110),
                 translatorEngine = prefs[PreferencesKeys.TRANSLATOR_ENGINE] ?: "mlkit",
                 translatorMode = if (prefs[PreferencesKeys.TRANSLATOR_MODE] == "literal") "literal" else "idiomatic",
+                translatorSourceLang = prefs[PreferencesKeys.TRANSLATOR_SOURCE_LANG]
+                    ?.takeIf { it in TRANSLATOR_LANG_CODES } ?: "auto",
+                translatorTargetLang = prefs[PreferencesKeys.TRANSLATOR_TARGET_LANG]
+                    ?.takeIf { it in TRANSLATOR_LANG_CODES && it != "auto" } ?: "bn",
+                translatorTargetExplicit = prefs[PreferencesKeys.TRANSLATOR_TARGET_EXPLICIT] ?: false,
                 translatorKeepOpen = prefs[PreferencesKeys.TRANSLATOR_KEEP_OPEN] ?: false,
                 translatorGeminiModel = prefs[PreferencesKeys.TRANSLATOR_GEMINI_MODEL]
                     ?.trim()?.removePrefix("models/")
@@ -791,6 +801,16 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         context.kiebordDataStore.edit {
             it[PreferencesKeys.TRANSLATOR_ENGINE] =
                 if (engine in setOf("mlkit", "auto", "gemini", "groq")) engine else "mlkit"
+        }
+    }
+
+    suspend fun updateTranslatorLanguages(source: String, target: String, targetExplicit: Boolean) {
+        context.kiebordDataStore.edit {
+            it[PreferencesKeys.TRANSLATOR_SOURCE_LANG] =
+                if (source in TRANSLATOR_LANG_CODES) source else "auto"
+            it[PreferencesKeys.TRANSLATOR_TARGET_LANG] =
+                if (target in TRANSLATOR_LANG_CODES && target != "auto") target else "bn"
+            it[PreferencesKeys.TRANSLATOR_TARGET_EXPLICIT] = targetExplicit
         }
     }
 

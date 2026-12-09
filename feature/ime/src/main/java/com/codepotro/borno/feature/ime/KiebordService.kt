@@ -913,6 +913,14 @@ class KiebordService : InputMethodService() {
                     translatorBarSizePercent = preferencesState.translatorBarSizePercent,
                     translatorEngine = preferencesState.translatorEngine,
                     translatorMode = preferencesState.translatorMode,
+                    translatorSourceLang = preferencesState.translatorSourceLang,
+                    translatorTargetLang = preferencesState.translatorTargetLang,
+                    translatorTargetExplicit = preferencesState.translatorTargetExplicit,
+                    onTranslatorLanguagesChange = { source, target, explicit ->
+                        serviceScope.launch {
+                            preferencesRepo.updateTranslatorLanguages(source, target, explicit)
+                        }
+                    },
                     onTranslatorModeChange = { mode ->
                         serviceScope.launch { preferencesRepo.updateTranslatorMode(mode) }
                     },

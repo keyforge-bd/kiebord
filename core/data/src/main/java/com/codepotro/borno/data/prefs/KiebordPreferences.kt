@@ -117,6 +117,12 @@ data class KiebordPreferences(
     // Gemini translation mode: "idiomatic" (default, natural sense-for-sense)
     // or "literal" (close word-for-word).
     val translatorMode: String = "idiomatic",
+    // Last user-selected translator languages; default Auto -> Bangla
+    // only on first ever open, then the user's pick sticks across
+    // close/reopen and restarts.
+    val translatorSourceLang: String = "auto",
+    val translatorTargetLang: String = "bn",
+    val translatorTargetExplicit: Boolean = false,
     // Editable Gemini model name; alias tracks latest stable Flash.
     val translatorGeminiModel: String = "gemini-3.5-flash-lite",
     // Groq model is a SEPARATE pref: sharing one model field made Groq

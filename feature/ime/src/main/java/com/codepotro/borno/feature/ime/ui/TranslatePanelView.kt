@@ -56,6 +56,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
@@ -172,6 +173,10 @@ fun TranslateHeaderView(
     engine: String = "mlkit",
     translationMode: String = "idiomatic",
     onTranslationModeChange: (String) -> Unit = {},
+    initialSourceCode: String = "auto",
+    initialTargetCode: String = "bn",
+    initialTargetExplicit: Boolean = false,
+    onLanguagesChange: (String, String, Boolean) -> Unit = { _, _, _ -> },
     geminiModel: String = "gemini-3.5-flash-lite",
     groqModel: String = "openai/gpt-oss-20b",
     isPasswordField: Boolean = false,
@@ -208,13 +213,21 @@ fun TranslateHeaderView(
     // default to 85, making pills/swap/typing bar oversized ("mota").
     // Compact keeps its own percent scale, unchanged.
     val scale = if (compactBar) sizePercent.coerceIn(60, 110) / 100f else 0.70f
-    var source by remember { mutableStateOf(AUTO_LANGUAGE) }
-    // Default first open: source Auto, target Bangla (BN).
-    var target by remember { mutableStateOf(LANGUAGES[0]) }
+    // First ever open: source Auto, target Bangla (BN). After that the
+    // user's last pick is restored from preferences on every reopen.
+    var source by remember {
+        mutableStateOf(
+            if (initialSourceCode == AUTO_LANGUAGE.code) AUTO_LANGUAGE
+            else LANGUAGES.firstOrNull { it.code == initialSourceCode } ?: AUTO_LANGUAGE
+        )
+    }
+    var target by remember {
+        mutableStateOf(LANGUAGES.firstOrNull { it.code == initialTargetCode } ?: LANGUAGES[0])
+    }
     // Once the user picks a target explicitly it must stick — Auto
     // detection must never flip it back (e.g. choosing Bangla while the
     // empty-input assumption is Bangla flipped the pill to English).
-    var targetExplicit by remember { mutableStateOf(false) }
+    var targetExplicit by remember { mutableStateOf(initialTargetExplicit) }
     var pickerForSource by remember { mutableStateOf<Boolean?>(null) }
     // Toggle guard: tapping the chip while the popup is open fires BOTH
     // popup outside-dismiss and the chip click; without this the click
@@ -270,6 +283,15 @@ fun TranslateHeaderView(
     val effectiveTarget = if (isAutoSource && !targetExplicit && target.code == effectiveSource.code) {
         if (effectiveSource.code == TranslateLanguage.BENGALI) LANGUAGES[1] else LANGUAGES[0]
     } else target
+    // Reverse FROM/TO (bar swap + popup swap button). Swap with Auto:
+    // source becomes old target, target becomes the detected language.
+    fun swapLanguages() {
+        val oldSource = effectiveSource
+        source = target; target = oldSource; targetExplicit = true
+        onLanguagesChange(source.code, target.code, true)
+        if (output.isNotBlank()) onInputChange(output)
+        output = ""
+    }
     // Pack state is keyed by the EFFECTIVE pair: with Auto source the raw
     // source code is "auto", which never matches a downloaded pair and
     // left the header stuck on "Downloading..." after a language change.
@@ -620,14 +642,7 @@ fun TranslateHeaderView(
             Box(
                 modifier = Modifier.size((48 * scale).dp).clip(CircleShape)
                     .background(accent)
-                    .clickable {
-                        // Swap with Auto: source becomes old target, target
-                        // becomes the detected language.
-                        val oldSource = effectiveSource
-                        source = target; target = oldSource; targetExplicit = true
-                        if (output.isNotBlank()) onInputChange(output)
-                        output = ""
-                    },
+                    .clickable { swapLanguages() },
                 contentAlignment = Alignment.Center
             ) { Icon(Icons.Outlined.SwapHoriz, "Swap languages", tint = onAccent, modifier = Modifier.size((24 * scale).dp)) }
             LangDropdown(effectiveTarget.label, colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f), scale) {
@@ -839,6 +854,27 @@ fun TranslateHeaderView(
                         // single list for the tapped pill.
                         val sections = if (compactBar) listOf(true, false) else listOf(forSource)
                         sections.forEach { sectionForSource ->
+                        if (compactBar && !sectionForSource) {
+                            // Reverse/swap button between FROM and TO:
+                            // chip tap opens this popup, so reverse
+                            // must live here too (Compact has no bar swap).
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(40.dp).clip(CircleShape)
+                                        .background(accent)
+                                        .clickable { swapLanguages() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.SwapVert, "Swap languages",
+                                        tint = onAccent, modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
                         if (compactBar) {
                             Text(
                                 if (sectionForSource) "TRANSLATE FROM" else "TRANSLATE TO",
@@ -857,7 +893,13 @@ fun TranslateHeaderView(
                                         if (selected) accent else colorScheme.keyBackground,
                                         if (selected) onAccent else colorScheme.keyForeground,
                                         Modifier.weight(1f)) {
-                                        if (sectionForSource) source = lang else { target = lang; targetExplicit = true }
+                                        if (sectionForSource) {
+                                            source = lang
+                                            onLanguagesChange(lang.code, target.code, targetExplicit)
+                                        } else {
+                                            target = lang; targetExplicit = true
+                                            onLanguagesChange(source.code, lang.code, true)
+                                        }
                                         if (!compactBar || !sectionForSource) pickerForSource = null
                                     }
                                 }
