@@ -181,6 +181,7 @@ fun TranslateHeaderView(
     onCommitComposing: () -> Unit = {},
     onCancelComposing: () -> Unit = {},
     onSourceLanguageChange: (String) -> Unit = {},
+    onStatusChange: (String) -> Unit = {},
     cursorIndex: Int = input.length,
     onCursorTap: (Int) -> Unit = {},
     onReplaceDisplayRange: (Int, Int, String) -> Unit = { _, _, _ -> },
@@ -275,6 +276,16 @@ fun TranslateHeaderView(
     // from elapsed time (asymptotic, capped at 95% until success = 100%).
     var packProgress by remember(effectivePair) { mutableStateOf(if (packReady) 1f else 0f) }
     var packElapsedSec by remember(effectivePair) { mutableStateOf(0) }
+    // All translator messages (status / pack download / pack error) go to
+    // the reserved bottom strip in the parent — never grow the bar.
+    LaunchedEffect(status, packError, packReady, packProgress) {
+        onStatusChange(when {
+            packError.isNotEmpty() -> packError
+            status.isNotEmpty() -> status
+            !packReady -> "Downloading ${effectiveTarget.label} language pack\u2026 ${(packProgress * 100).toInt()}%"
+            else -> ""
+        })
+    }
     val currentPair by rememberUpdatedState(effectivePair)
     val currentInput by rememberUpdatedState(input)
     // Keyboard layout must match the source language (Bangla source = Bangla typing).
@@ -405,7 +416,7 @@ fun TranslateHeaderView(
         } else if (packReady) mlKitTranslate(text, appliedKey = geminiAppliedKey)
         if (!useGemini) {
             geminiState = GeminiIndicatorState.Idle
-            if (correctionMode) status = "Spelling correction needs the Gemini engine"
+            if (correctionMode) status = "Spelling correction needs an API key — check Settings"
             if (!packReady) busy = false
             return@LaunchedEffect
         }
@@ -435,7 +446,7 @@ fun TranslateHeaderView(
         val providerCacheKey = providerCacheKey(effectiveEngine, providerModel, geminiAppliedKey)
         activeProvider = effectiveEngine
         if (geminiKey == null) {
-            if (!packReady || correctionMode) { status = "No ${engine.replaceFirstChar { it.uppercase() }} API key saved"; busy = false }
+            if (!packReady || correctionMode) { status = "API key missing — add it in Settings"; busy = false }
             geminiState = GeminiIndicatorState.Error
             return@LaunchedEffect
         }
@@ -492,13 +503,20 @@ fun TranslateHeaderView(
         } else {
             // Always show WHY amber: error reason was discarded before, so
             // user saw yellow -> grey with no explanation.
+            val err = geminiError
+            val timedOut = err.contains("SocketTimeout", true) || err.contains("timeout", true)
+            val noNet = listOf("UnknownHost", "ConnectException", "Unable to resolve", "Network is unreachable", "Failed to connect")
+                .any { err.contains(it, ignoreCase = true) }
+            val suffix = if (correctionMode) "text left unchanged" else "on-device result shown"
             status = when {
-                geminiError.contains("429") -> "Gemini limit reached (429) — on-device result shown"
-                geminiError.contains("400") || geminiError.contains("403") ->
-                    "Gemini key/model rejected ($geminiError) — check Settings > Gemini test"
-                geminiError.contains("404") -> "Gemini model not found — check Settings > Gemini test"
-                correctionMode -> "Gemini failed ($geminiError) — text left unchanged"
-                else -> "Gemini failed ($geminiError) — on-device result shown"
+                timedOut -> "Request timed out — $suffix"
+                noNet -> "No internet — $suffix"
+                err.contains("429") -> "Quota finished — $suffix"
+                err.contains("empty key") || err.contains("401") || err.contains("403") ->
+                    "API key missing or wrong — check Settings"
+                err.contains("400") || err.contains("404") -> "Model not available — check Settings"
+                err.isBlank() || err.contains("empty", true) -> "No translation found — $suffix"
+                else -> "No translation found — $suffix"
             }
         }
     }
@@ -975,39 +993,6 @@ fun TranslateHeaderView(
                     }
                 }
             }
-        }
-        // Pack/status messages live below the fixed-height bar so typing
-        // never changes the bar height.
-        if (packError.isNotEmpty()) {
-            Spacer(Modifier.height(6.dp))
-            Text(packError, color = Color(0xFFFF8A80), fontSize = 12.sp)
-            Spacer(Modifier.height(4.dp))
-            Box(
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(accent)
-                    .clickable { packRetry++ }
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
-            ) { Text("Retry download", color = onAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
-        } else if (!packReady) {
-            Spacer(Modifier.height(6.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Downloading ${effectiveTarget.label} language pack\u2026 (one time, then offline)",
-                    color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            Box(
-                Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50))
-                    .background(colorScheme.keyForeground.copy(alpha = 0.15f))
-            ) {
-                Box(
-                    Modifier.fillMaxWidth(packProgress.coerceIn(0f, 1f)).height(4.dp)
-                        .clip(RoundedCornerShape(50)).background(accent)
-                )
-            }
-        } else if (status.isNotEmpty()) {
-            Spacer(Modifier.height(6.dp))
-            Text(status, color = colorScheme.keyForeground.copy(alpha = 0.7f), fontSize = 12.sp)
         }
     }
 }

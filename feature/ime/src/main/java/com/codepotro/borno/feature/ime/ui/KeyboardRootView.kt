@@ -1538,6 +1538,7 @@ fun KeyboardRootView(
         label = "moreKeysOverlayAlpha"
     )
 
+    var translatorStatus by remember { mutableStateOf("") }
     val KeyboardInnerContent: @Composable () -> Unit = {
         val topBarStartInset = if (isFloating) 0.dp else oneHandedStart
         val topBarEndInset = if (isFloating) 0.dp else oneHandedEnd
@@ -1653,6 +1654,7 @@ fun KeyboardRootView(
                     engine = translatorEngine,
                     translationMode = translatorMode,
                     onTranslationModeChange = onTranslatorModeChange,
+                    onStatusChange = { translatorStatus = it },
                     geminiModel = translatorGeminiModel,
                     groqModel = translatorGroqModel,
                     isPasswordField = isPasswordField,
@@ -3081,6 +3083,35 @@ fun KeyboardRootView(
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         KeyboardInnerContent()
+                    }
+                }
+
+                // Translator status at the very bottom of the keyboard:
+                // absolute overlay in reserved space, fade in/out only —
+                // appearing/disappearing never moves the keyboard/bar.
+                val statusAlpha by animateFloatAsState(
+                    targetValue = if (isTranslateOpen && translatorStatus.isNotEmpty()) 1f else 0f,
+                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                    label = "translatorStatusAlpha"
+                )
+                if (statusAlpha > 0.01f && translatorStatus.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = totalBottomPadding + 1.dp, start = 16.dp, end = 16.dp)
+                            .zIndex(90f)
+                            .graphicsLayer { alpha = statusAlpha }
+                            .clip(RoundedCornerShape(50))
+                            .background(colorScheme.containerBackground.copy(alpha = 0.92f))
+                            .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.18f), RoundedCornerShape(50))
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            translatorStatus,
+                            color = colorScheme.keyForeground.copy(alpha = 0.85f),
+                            fontSize = 10.sp, maxLines = 1, softWrap = false,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
                     }
                 }
 
