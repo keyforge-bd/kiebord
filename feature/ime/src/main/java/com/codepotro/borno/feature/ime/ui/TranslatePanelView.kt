@@ -301,6 +301,7 @@ fun TranslateHeaderView(
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var offlineErrorShown by remember { mutableStateOf(false) }
     val useGemini = (engine == "gemini" || engine == "groq" || engine == "auto") && !isPasswordField
     LaunchedEffect(input) { selection = null }
 
@@ -423,6 +424,24 @@ fun TranslateHeaderView(
             if (!packReady) busy = false
             return@LaunchedEffect
         }
+        // Offline: no cloud request at all, on-device result stays.
+        // Error shows ONCE per offline stretch, not on every keystroke.
+        val online = try {
+            val cm = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
+                as? android.net.ConnectivityManager
+            val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+            caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        } catch (_: Throwable) { true }
+        if (!online) {
+            if (!offlineErrorShown || isRegen) {
+                status = "No internet \u2014 on-device result shown"
+                offlineErrorShown = true
+            }
+            geminiState = GeminiIndicatorState.Idle
+            busy = false
+            return@LaunchedEffect
+        }
+        offlineErrorShown = false
         // Indicator starts at debounce, not only when the request fires,
         // so the user sees Gemini is on it right after typing stops.
         geminiWorkingSince = System.currentTimeMillis()
