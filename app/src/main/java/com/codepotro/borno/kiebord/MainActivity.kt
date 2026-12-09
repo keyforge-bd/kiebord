@@ -52,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -341,12 +342,30 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * Animation OFF (v33): settings screens swap instantly, one opaque
- * screen at a time. No slide, no fade, no layout resize, no ghost.
+ * Settings screen enter (v34): same single slide type as the keyboard
+ * panels — content rises 12dp into place, 200ms ease-out, alpha always
+ * 1 (no fade = no ghost), one opaque screen at a time over the opaque
+ * settings background, clipped to its bounds. Keyed by screen at the
+ * call site, so every navigation (forward and back) replays it.
+ * Progress is read only in the graphicsLayer lambda (draw phase).
  */
 @Composable
 private fun SmoothScreenEnter(content: @Composable () -> Unit) {
-    Box(modifier = Modifier.fillMaxSize()) { content() }
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        progress.animateTo(1f, tween(200, easing = LinearOutSlowInEasing))
+    }
+    val slidePx = with(LocalDensity.current) { 12.dp.toPx() }
+    Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationY = (1f - progress.value) * slidePx
+                    alpha = 1f
+                }
+        ) { content() }
+    }
 }
 
 @Composable

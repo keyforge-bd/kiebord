@@ -1,46 +1,104 @@
 package com.codepotro.borno.feature.ime.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Animation OFF (v33, user direction after repeated device glitches):
- * instant opaque swap for every panel. No slide, no fade, no clip, no
- * height/window resize — content appears/disappears in one frame at its
- * final bounds, fully opaque, one panel at a time. Design/size unchanged.
- * slideDistance/durationMillis kept only so call sites stay untouched.
+ * Borno-like smooth panel motion (v34) — ONE animation type everywhere,
+ * kept stable from now on (skill rule 6: do not change type per build).
+ *
+ * Enter: content rises 12dp into place, 200ms ease-out.
+ * Exit:  content sinks 12dp, 160ms ease-in, then is removed.
+ *
+ * Anti-glitch rules baked in (learned from device videos v19-v33):
+ * - Alpha is ALWAYS 1. No fade: semi-transparent panel over keys IS the
+ *   ghost/double-row glitch.
+ * - No height/window resize: the slot is final size from frame 1, only a
+ *   graphicsLayer translation settles inside it. Per-frame IME window
+ *   resize caused the teal flash + chat shift.
+ * - Outer Box clips to bounds: sliding content never overlaps the rows
+ *   below/above its slot (v32 had no outer clip, so the panel bottom
+ *   overlapped what was underneath). The strip revealed at the top
+ *   during the rise is the opaque theme background behind the panel,
+ *   same colour family as the panel itself — no blank slab, no ghost.
+ * - One panel composed at a time; exit finishes before the caller swaps
+ *   the next panel/keyboard in (onExitFinished).
+ * - Progress is read only inside the graphicsLayer lambda (draw phase),
+ *   so animation frames never recompose the panel or slow typing.
+ * Design/size/colours unchanged — only the transition.
  */
+private const val PANEL_ENTER_MS = 200
+private const val PANEL_EXIT_MS = 160
+
 @Composable
 fun PanelSlideIn(
     modifier: Modifier = Modifier,
-    slideDistance: Dp = 6.dp,
-    durationMillis: Int = 140,
+    slideDistance: Dp = 12.dp,
+    durationMillis: Int = PANEL_ENTER_MS,
     content: @Composable () -> Unit
 ) {
-    Box(modifier = modifier) { content() }
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        progress.animateTo(1f, tween(durationMillis, easing = LinearOutSlowInEasing))
+    }
+    val slidePx = with(LocalDensity.current) { slideDistance.toPx() }
+    Box(modifier = modifier.clipToBounds()) {
+        Box(
+            modifier = Modifier.graphicsLayer {
+                translationY = (1f - progress.value) * slidePx
+                alpha = 1f
+            }
+        ) { content() }
+    }
 }
 
 @Composable
 fun PanelAnimatedVisibility(
     visible: Boolean,
     modifier: Modifier = Modifier,
-    slideDistance: Dp = 6.dp,
+    slideDistance: Dp = 12.dp,
     onShownChange: (Boolean) -> Unit = {},
     onExitFinished: () -> Unit = {},
     content: @Composable () -> Unit
 ) {
-    // Instant swap: report shown/hidden and finish exit immediately so
-    // callers (displayedPanel, tools/suggestions shown flags) update in
-    // the same frame the panel disappears — never a blank/ghost frame.
+    var composed by remember { mutableStateOf(visible) }
+    val progress = remember { Animatable(0f) }
     LaunchedEffect(visible) {
-        onShownChange(visible)
-        if (!visible) onExitFinished()
+        if (visible) {
+            composed = true
+            onShownChange(true)
+            progress.animateTo(1f, tween(PANEL_ENTER_MS, easing = LinearOutSlowInEasing))
+        } else if (composed) {
+            progress.animateTo(0f, tween(PANEL_EXIT_MS, easing = FastOutLinearInEasing))
+            composed = false
+            onShownChange(false)
+            onExitFinished()
+        }
     }
-    if (visible) {
-        Box(modifier = modifier) { content() }
+    if (composed) {
+        val slidePx = with(LocalDensity.current) { slideDistance.toPx() }
+        Box(modifier = modifier.clipToBounds()) {
+            Box(
+                modifier = Modifier.graphicsLayer {
+                    translationY = (1f - progress.value) * slidePx
+                    alpha = 1f
+                }
+            ) { content() }
+        }
     }
 }

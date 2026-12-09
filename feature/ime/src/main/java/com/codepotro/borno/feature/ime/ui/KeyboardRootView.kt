@@ -1554,22 +1554,43 @@ fun KeyboardRootView(
             com.codepotro.borno.data.DebugLog.log(panelLogContext,
                 "panel=$activePanel translator=$isTranslateOpen tools=$isToolsDrawerOpen")
         }
-        // Single-panel instant swap: AnimatedContent kept BOTH old and new
-        // panels composed during its SizeTransform (even with Enter/Exit
-        // None), so transparent panels ghosted over the keys on device.
-        // Panels are the same height as the keyboard, so an instant swap
-        // has no height jump and never shows two panels at once.
-        // Animation OFF (v33): panel state derived directly, so the swap
-        // happens in the same frame — no exit-lag blank/ghost frame.
-        val displayedPanel = activePanel
-        val toolsPanelShown = isToolsDrawerOpen
-        val suggestionsPanelShown =
+        // Single panel at a time (v34 smooth slide): AnimatedContent kept
+        // BOTH old and new panels composed during its SizeTransform, so
+        // panels ghosted over the keys on device. Here exactly one of
+        // keyboard / textedit / clipboard / emoji is composed. Opening a
+        // panel swaps instantly and the panel rises into place; closing
+        // keeps the panel composed while it sinks (panelExiting), and
+        // only then does the keyboard swap back in and rise. Panels are
+        // the same height as the keyboard, so no height jump, and two
+        // panels are never visible at once.
+        var displayedPanel by remember { mutableStateOf(activePanel) }
+        var panelExiting by remember { mutableStateOf(false) }
+        LaunchedEffect(activePanel) {
+            when {
+                activePanel == displayedPanel -> panelExiting = false
+                activePanel == "keyboard" -> panelExiting = true
+                else -> {
+                    panelExiting = false
+                    displayedPanel = activePanel
+                }
+            }
+        }
+        // Tools/suggestions overlay the keys: keys stay hidden until the
+        // exit slide has fully finished (shown flags flip in
+        // onShownChange), otherwise transparent-on-gradient panels would
+        // show the keys through them mid-exit = ghost.
+        var toolsPanelShown by remember { mutableStateOf(false) }
+        var suggestionsPanelShown by remember { mutableStateOf(false) }
+        val suggestionsWanted =
             suggestionBarMode != KiebordPreferences.SUGGESTION_BAR_MODE_SCROLLABLE &&
                 isSuggestionsExpanded && suggestions.isNotEmpty()
         run {
             val panel = displayedPanel
         if (panel == "textedit") {
-          PanelAnimatedVisibility(visible = activePanel == "textedit") {
+          PanelAnimatedVisibility(
+            visible = !panelExiting,
+            onExitFinished = { displayedPanel = "keyboard"; panelExiting = false }
+          ) {
             TextEditPanelView(
                 onTextAction = { action, isSelecting -> onTextAction(action, isSelecting) },
                 onClose = { isTextEditOpen = false },
@@ -1578,7 +1599,10 @@ fun KeyboardRootView(
             )
           }
         } else if (panel == "clipboard") {
-          PanelAnimatedVisibility(visible = activePanel == "clipboard") {
+          PanelAnimatedVisibility(
+            visible = !panelExiting,
+            onExitFinished = { displayedPanel = "keyboard"; panelExiting = false }
+          ) {
             ClipboardPanelView(
                 clips = clipboardManager?.clips ?: emptyList(),
                 onClipClick = { clip ->
@@ -1602,7 +1626,10 @@ fun KeyboardRootView(
             )
           }
         } else if (panel == "emoji") {
-          PanelAnimatedVisibility(visible = activePanel == "emoji") {
+          PanelAnimatedVisibility(
+            visible = !panelExiting,
+            onExitFinished = { displayedPanel = "keyboard"; panelExiting = false }
+          ) {
             EmojiPanelView(
                 onEmojiSelected = { emoji ->
                     val keyDef = KeyDef(label = emoji, commitText = emoji, type = KeyType.CHARACTER)
@@ -1638,15 +1665,15 @@ fun KeyboardRootView(
             )
           }
         } else {
-          // AnimatedContent content is a Box scope: without this Column the
-          // translator/toolbar/keyboard rows stack on top of each other
-          // (toolbar hidden behind the number row). Column restores the
-          // vertical flow while keeping the panel slide+fade transition.
+          // Keyboard rises back in with the same slide as the panels
+          // (v34) after a panel exit finishes. Column keeps the
+          // translator/toolbar/keyboard rows in vertical flow (without
+          // it they stack and the toolbar hides behind the number row).
+          PanelSlideIn(modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.fillMaxWidth()) {
-            // Smooth enter, no resize (v27): height changes ONCE to its
-            // final value; content slides/fades inside its own clipped
-            // bounds over the opaque container (PanelSlideIn). No
-            // expand/shrink per-frame window resize = no teal flash.
+            // Translator slot: height changes ONCE to its final value;
+            // the card rises/sinks inside its clipped slot (v34 slide,
+            // alpha always 1). No per-frame window resize = no flash.
             PanelAnimatedVisibility(visible = isTranslateOpen) {
                 TranslateHeaderView(
                     sizePercent = translatorBarSizePercent,
@@ -2960,7 +2987,10 @@ fun KeyboardRootView(
             }
 
             // 2. Full-screen panels (Tools Drawer, Clipboard, Emoji)
-            PanelAnimatedVisibility(visible = isToolsDrawerOpen) {
+            PanelAnimatedVisibility(
+                visible = isToolsDrawerOpen,
+                onShownChange = { toolsPanelShown = it }
+            ) {
                 ToolsDrawerView(
                     drawerTools = drawerTools,
                     onDrawerToolsChange = { updateTools(pinnedTools, it) },
@@ -2991,7 +3021,10 @@ fun KeyboardRootView(
               }
 
             // 3. Expanded Suggestions Panel: overlay on top of keyboard keys
-            PanelAnimatedVisibility(visible = suggestionsPanelShown) {
+            PanelAnimatedVisibility(
+                visible = suggestionsWanted,
+                onShownChange = { suggestionsPanelShown = it }
+            ) {
                 ExpandedSuggestionsPanelView(
                     candidates = suggestions,
                     onCandidateClick = { candidate ->
@@ -3020,6 +3053,7 @@ fun KeyboardRootView(
                 )
               }
           } // Column (keyboard panel vertical flow)
+          } // PanelSlideIn (keyboard rise)
         }
         } // single-panel swap
     }
