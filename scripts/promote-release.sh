@@ -45,8 +45,14 @@ gh release edit "$TAG" --repo "$REPO" \
   --title "Kiebord ${VERSION}"
 
 # Verify: public, latest, and visible in the updater's atom feed.
-gh release view "$TAG" --repo "$REPO" --json isDraft,isLatest,tagName,url \
-  --jq '"promoted: \(.tagName) draft=\(.isDraft) latest=\(.isLatest) \(.url)"'
+gh release view "$TAG" --repo "$REPO" --json isDraft,tagName,url \
+  --jq '"promoted: \(.tagName) draft=\(.isDraft) \(.url)"'
+LATEST_TAG=$(gh api "repos/$REPO/releases/latest" --jq .tag_name)
+if [ "$LATEST_TAG" != "$TAG" ]; then
+  echo "WARNING: latest release is $LATEST_TAG, not $TAG." >&2
+  exit 1
+fi
+echo "latest release is $TAG."
 if curl -fsSL -A "Kiebord-UpdateCheck/1.0 (Android)" \
      "https://github.com/$REPO/releases.atom" | grep -q "releases/tag/$TAG"; then
   echo "atom feed contains $TAG — in-app updater will offer it."
