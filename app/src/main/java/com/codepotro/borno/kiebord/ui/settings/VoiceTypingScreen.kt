@@ -126,18 +126,8 @@ fun VoiceTypingScreen(
                 title = "Google Speech Recognizer",
                 subtitle = "Default speech recognition engine with live continuous dictation",
                 selected = preferences.voiceTypingProvider == KiebordPreferences.VOICE_PROVIDER_GOOGLE,
-                position = GroupPosition.TOP,
+                position = GroupPosition.ALONE,
                 onSelect = { onUpdateVoiceTypingProvider(KiebordPreferences.VOICE_PROVIDER_GOOGLE) }
-            )
-
-            SettingsRadioOption(
-                title = "Offline models (Coming Soon)",
-                subtitle = "",
-                selected = false,
-                position = GroupPosition.BOTTOM,
-                onSelect = {
-                    // Coming soon notice
-                }
             )
         }
 
