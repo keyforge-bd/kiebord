@@ -13,8 +13,8 @@ android {
         applicationId = "com.codepotro.borno.kiebord"
         minSdk = 24
         targetSdk = 36
-        versionCode = 107
-        versionName = "0.3.47"
+        versionCode = 108
+        versionName = "0.3.48"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Universal ARM build: arm64-v8a + armeabi-v7a. 32-bit Android
@@ -53,6 +53,17 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    packaging {
+        jniLibs {
+            // Compress native libs in the APK (extracted at install).
+            // Stored uncompressed, ONNX Runtime + ML Kit translate
+            // libs alone were ~90 MB and the 0.3.46 APK hit 111 MB;
+            // compressed they are ~26 MB. Download size matters more
+            // than the one-time install extraction for sideload users.
+            useLegacyPackaging = true
+        }
     }
 
     // Dictionaries are copied to filesDir on first use, so let them

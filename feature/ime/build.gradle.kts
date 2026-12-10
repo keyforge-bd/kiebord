@@ -120,8 +120,11 @@ dependencies {
     implementation("com.google.mlkit:translate:17.0.3")
     // On-device Bangla voice punctuation (YellowMIST int8 ONNX model
     // in assets/punct, Apache-2.0). Fully offline; dictated text
-    // never leaves the phone.
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
+    // never leaves the phone. Runtime pinned to 1.20.0: 1.32's
+    // native libs are ~62 MB for the two ARM ABIs (0.3.46 APK was
+    // 111 MB); 1.20 is ~32 MB and runs this opset-17 model fine
+    // (verified locally with onnxruntime 1.20.1).
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
 
     testImplementation(libs.junit)
 }
