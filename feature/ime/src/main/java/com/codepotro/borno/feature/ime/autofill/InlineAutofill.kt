@@ -7,6 +7,9 @@ import android.graphics.Paint
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.ViewGroup
 import android.util.Size
 import android.util.TypedValue
 import android.view.View
@@ -23,8 +26,23 @@ import androidx.autofill.inline.common.ViewStyle
 import androidx.autofill.inline.v1.InlineSuggestionUi
 
 /**
- * One inline autofill suggestion (password / credential chip) ready to
- * be hosted in the toolbar row.
+ * One inline autofill suggestion (password / credential chip) whose
+ * system-rendered view is already inflated and ready to be hosted in
+ * the toolbar row.
+ *
+ * Chips are inflated BEFORE they are published to the UI, and only
+ * chips that inflated successfully are ever shown. The first version
+ * published un-inflated items and inflated them inside the Compose
+ * AndroidView factory: on the user's phone (2026-12-11, Google
+ * sign-in field) the toolbar centre went blank - the strip replaced
+ * the toolbar icons but no chip surface ever drew, and the claimed
+ * inline suggestions also suppressed the classic dropdown, so
+ * autofill was lost entirely. A chip surface attached while its host
+ * is not yet attached/visible can give up its surface for good, so
+ * inflation now happens up front (wrap-content width, the size the
+ * platform chooses) and the inflated view goes straight into the
+ * already-visible toolbar row. If inflation fails or never answers,
+ * nothing is published and the normal toolbar stays.
  *
  * The Compose UI only ever sees this interface, never the API-30
  * [InlineSuggestion] type, so the keyboard classes stay loadable on
@@ -40,59 +58,16 @@ interface InlineAutofillItem {
     /** Pinned suggestions (password-manager icon) stay at the row end. */
     val isPinned: Boolean
 
-    /**
-     * Inflate the system-rendered chip view at exactly
-     * [widthPx] x [heightPx]. [onInflated] is called on the main
-     * thread; it may never be called if the suggestion is stale.
-     */
-    fun inflateInto(
-        context: Context,
-        widthPx: Int,
-        heightPx: Int,
-        onInflated: (View) -> Unit
-    )
+    /** Already-inflated system chip view, ready to attach. */
+    val view: View
 }
 
 @RequiresApi(Build.VERSION_CODES.R)
 private class PlatformInlineAutofillItem(
     override val id: Long,
-    private val suggestion: InlineSuggestion
-) : InlineAutofillItem {
-
-    override val isPinned: Boolean
-        get() = try {
-            suggestion.info.isPinned
-        } catch (_: Throwable) {
-            false
-        }
-
-    override fun inflateInto(
-        context: Context,
-        widthPx: Int,
-        heightPx: Int,
-        onInflated: (View) -> Unit
-    ) {
-        try {
-            suggestion.inflate(
-                context,
-                Size(widthPx, heightPx),
-                context.mainExecutor
-            ) { view ->
-                try {
-                    // The chip surface must draw above the toolbar
-                    // background; without this it can stay invisible
-                    // behind the IME window content on some devices.
-                    view.setZOrderedOnTop(true)
-                } catch (_: Throwable) {
-                }
-                onInflated(view)
-            }
-        } catch (_: Throwable) {
-            // Stale suggestion (field already left): leave the slot
-            // empty; the next response / finish-input clears the row.
-        }
-    }
-}
+    override val isPinned: Boolean,
+    override val view: View
+) : InlineAutofillItem
 
 /**
  * Builds the inline-suggestions request the system sends to the
@@ -137,16 +112,84 @@ object InlineAutofill {
             .build()
     }
 
+    /**
+     * Inflate every suggestion in [response] and call [onReady] once
+     * with the chips that inflated successfully (pinned last), on the
+     * main thread. [onReady] is called with an empty list when the
+     * response is empty, every inflation fails, or inflation does
+     * not answer within [INFLATE_TIMEOUT_MS] - the caller then keeps
+     * the normal toolbar instead of a blank strip.
+     */
     @RequiresApi(Build.VERSION_CODES.R)
-    fun itemsFromResponse(response: InlineSuggestionsResponse): List<InlineAutofillItem> {
-        return try {
-            response.inlineSuggestions.map { suggestion ->
-                PlatformInlineAutofillItem(nextItemId++, suggestion)
-            }
+    fun inflateItems(
+        context: Context,
+        response: InlineSuggestionsResponse,
+        onReady: (List<InlineAutofillItem>) -> Unit
+    ) {
+        val suggestions = try {
+            response.inlineSuggestions
         } catch (_: Throwable) {
             emptyList()
         }
+        if (suggestions.isEmpty()) {
+            onReady(emptyList())
+            return
+        }
+        val density = context.resources.displayMetrics.density
+        val chipHeightPx = (InlineAutofillLayout.CHIP_HEIGHT_DP * density)
+            .toInt().coerceAtLeast(1)
+        val inflated = arrayOfNulls<InlineAutofillItem>(suggestions.size)
+        var remaining = suggestions.size
+        var published = false
+        val handler = Handler(Looper.getMainLooper())
+
+        fun publish() {
+            if (published) return
+            published = true
+            handler.removeCallbacksAndMessages(null)
+            // Pinned chips (password-manager entry point) go last so
+            // they stay visible at the end of the row.
+            onReady(inflated.filterNotNull().sortedBy { it.isPinned })
+        }
+
+        handler.postDelayed({ publish() }, INFLATE_TIMEOUT_MS)
+        suggestions.forEachIndexed { index, suggestion ->
+            val pinned = try {
+                suggestion.info.isPinned
+            } catch (_: Throwable) {
+                false
+            }
+            try {
+                suggestion.inflate(
+                    context,
+                    Size(ViewGroup.LayoutParams.WRAP_CONTENT, chipHeightPx),
+                    context.mainExecutor
+                ) { view ->
+                    if (view != null) {
+                        try {
+                            // The chip surface must draw above the
+                            // toolbar background; without this the
+                            // opaque toolbar row hides it.
+                            view.setZOrderedOnTop(true)
+                        } catch (_: Throwable) {
+                        }
+                        inflated[index] = PlatformInlineAutofillItem(
+                            id = nextItemId++,
+                            isPinned = pinned,
+                            view = view
+                        )
+                    }
+                    if (--remaining == 0) publish()
+                }
+            } catch (_: Throwable) {
+                // Stale suggestion (field already left): skip this
+                // chip, the rest can still show.
+                if (--remaining == 0) publish()
+            }
+        }
     }
+
+    private const val INFLATE_TIMEOUT_MS = 1500L
 
     private fun buildStyle(
         density: Float,

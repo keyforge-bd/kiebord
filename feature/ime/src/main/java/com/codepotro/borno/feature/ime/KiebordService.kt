@@ -382,6 +382,10 @@ class KiebordService : InputMethodService() {
     // Borno-te pass autofill chilo, ekhane nai). Content is rendered
     // by the autofill service; the keyboard never sees the password.
     private var inlineAutofillItems by mutableStateOf<List<InlineAutofillItem>>(emptyList())
+    // Bumped on every response / clear so chips still inflating for a
+    // field the user already left are dropped instead of appearing
+    // in the next app.
+    private var inlineAutofillGeneration = 0
     private lateinit var clipboardManager: SandboxedClipboardManager
     private lateinit var recentScreenshotManager: RecentScreenshotManager
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
@@ -1578,11 +1582,23 @@ class KiebordService : InputMethodService() {
         response: InlineSuggestionsResponse
     ): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
-        inlineAutofillItems = InlineAutofill.itemsFromResponse(response)
+        // Inflate first, publish only chips that really inflated:
+        // publishing un-inflated items left a blank toolbar centre
+        // on device (2026-12-11) and suppressed the dropdown too.
+        val generation = ++inlineAutofillGeneration
+        InlineAutofill.inflateItems(this, response) { items ->
+            if (generation == inlineAutofillGeneration) {
+                com.codepotro.borno.data.DebugLog.log(
+                    this, "inline autofill chips inflated=" + items.size
+                )
+                inlineAutofillItems = items
+            }
+        }
         return true
     }
 
     private fun clearInlineAutofill() {
+        inlineAutofillGeneration++
         if (inlineAutofillItems.isNotEmpty()) {
             inlineAutofillItems = emptyList()
         }
