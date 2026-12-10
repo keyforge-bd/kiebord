@@ -1343,9 +1343,9 @@ class KiebordService : InputMethodService() {
                     onRecordRecentEmoji = { emoji ->
                         serviceScope.launch { preferencesRepo.recordRecentEmoji(emoji) }
                     },
-                    defaultTraditionalMode = preferencesState.traditionalMode,
+                    defaultTraditionalMode = preferencesState.traditionalModeFor(activeLayout.id),
                     onTraditionalModeToggle = { enabled ->
-                        serviceScope.launch { preferencesRepo.updateTraditionalMode(enabled) }
+                        serviceScope.launch { preferencesRepo.updateTraditionalMode(activeLayout.id, enabled) }
                     },
                     initialPinnedTools = pinnedToolbarActions,
                     initialDrawerTools = drawerToolbarActions,
@@ -2949,7 +2949,7 @@ class KiebordService : InputMethodService() {
                         }
                     }
                     // Bengali Probhat layout
-                    activeLayout.id == "bn_probhat" -> {
+                    activeLayout.id == "bn_probhat" && !preferencesState.traditionalModeFor(activeLayout.id) -> {
                         if (isBengaliChar(text)) {
                             if (composingBuffer.isEmpty() || composingCursorOffset == composingBuffer.length) {
                                 composingBuffer.append(text)
@@ -3011,7 +3011,7 @@ class KiebordService : InputMethodService() {
                         if (isBengaliChar(text)) {
                             if (composingBuffer.isEmpty() || composingCursorOffset == composingBuffer.length) {
                                 composingBuffer.append(text)
-                                val isTraditional = preferencesState.traditionalMode
+                                val isTraditional = preferencesState.traditionalModeFor(activeLayout.id)
                                 val transformed = if (text == "র্" && isTraditional) {
                                     BengaliBstiEngine.applyRephReordering(composingBuffer.toString())
                                 } else {

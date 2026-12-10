@@ -128,6 +128,7 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         val AUTO_SPACE_AFTER_PUNCTUATION = booleanPreferencesKey("pref_auto_space_after_punctuation")
         val REMOVE_SPACE_BEFORE_PUNCTUATION = booleanPreferencesKey("pref_remove_space_before_punctuation")
         val TRADITIONAL_MODE = booleanPreferencesKey("pref_traditional_mode")
+        val TRADITIONAL_MODE_OVERRIDES = stringPreferencesKey("pref_traditional_mode_overrides")
         val SUGGESTION_BAR_MODE = stringPreferencesKey("pref_suggestion_bar_mode")
         val EMOJI_SUGGESTIONS = booleanPreferencesKey("pref_emoji_suggestions")
 
@@ -265,6 +266,12 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                 autoSpaceAfterPunctuation = prefs[PreferencesKeys.AUTO_SPACE_AFTER_PUNCTUATION] ?: true,
                 removeSpaceBeforePunctuation = prefs[PreferencesKeys.REMOVE_SPACE_BEFORE_PUNCTUATION] ?: true,
                 traditionalMode = prefs[PreferencesKeys.TRADITIONAL_MODE] ?: true,
+                traditionalModeOverrides = prefs[PreferencesKeys.TRADITIONAL_MODE_OVERRIDES]
+                    ?.split(",")?.mapNotNull { entry ->
+                        val parts = entry.split("=")
+                        if (parts.size == 2 && parts[0].isNotBlank())
+                            parts[0] to (parts[1] == "1") else null
+                    }?.toMap() ?: emptyMap(),
                 suggestionBarMode = prefs[PreferencesKeys.SUGGESTION_BAR_MODE] ?: KiebordPreferences.SUGGESTION_BAR_MODE_SCROLLABLE,
                 emojiSuggestions = prefs[PreferencesKeys.EMOJI_SUGGESTIONS] ?: true,
 
@@ -734,8 +741,17 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         context.kiebordDataStore.edit { it[PreferencesKeys.REMOVE_SPACE_BEFORE_PUNCTUATION] = enabled }
     }
 
-    suspend fun updateTraditionalMode(enabled: Boolean) {
-        context.kiebordDataStore.edit { it[PreferencesKeys.TRADITIONAL_MODE] = enabled }
+    suspend fun updateTraditionalMode(layoutId: String, enabled: Boolean) {
+        context.kiebordDataStore.edit { prefs ->
+            val current = prefs[PreferencesKeys.TRADITIONAL_MODE_OVERRIDES]
+                ?.split(",")?.mapNotNull { entry ->
+                    val parts = entry.split("=")
+                    if (parts.size == 2 && parts[0].isNotBlank()) parts[0] to parts[1] else null
+                }?.toMap()?.toMutableMap() ?: mutableMapOf()
+            current[layoutId] = if (enabled) "1" else "0"
+            prefs[PreferencesKeys.TRADITIONAL_MODE_OVERRIDES] =
+                current.entries.joinToString(",") { "${it.key}=${it.value}" }
+        }
     }
 
     suspend fun updateSuggestionBarMode(mode: String) {

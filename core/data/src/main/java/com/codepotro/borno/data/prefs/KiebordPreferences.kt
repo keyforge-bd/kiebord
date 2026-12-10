@@ -90,10 +90,14 @@ data class KiebordPreferences(
     val autoSpaceAfterSuggestionDisabledLanguages: Set<String> = emptySet(),
     val autoSpaceAfterPunctuation: Boolean = true,
     val removeSpaceBeforePunctuation: Boolean = true,
-    // Default ON: জাতীয় (BSTI) follows Bijoy key positions, so users type
-    // ি/ে before the consonant; with this off ি+ক gave িক and the layout
-    // looked broken. Only affects bn_fixed layouts; toggle stays in tools.
+    // Traditional (Bijoy-order) mode is PER LAYOUT. Default ON only for
+    // জাতীয় (BSTI/2004), which follow Bijoy key positions (ি/ে typed before
+    // the consonant); default OFF for প্রভাত and downloadable packs, which
+    // use modern order — a global ON flipped their kar onto the next
+    // consonant (কেমন -> কমেন). Overrides remember the user's toggle per
+    // layout; the legacy global value only seeds the জাতীয় layouts.
     val traditionalMode: Boolean = true,
+    val traditionalModeOverrides: Map<String, Boolean> = emptyMap(),
     val suggestionBarMode: String = SUGGESTION_BAR_MODE_SCROLLABLE,
     val emojiSuggestions: Boolean = true,
 
@@ -173,7 +177,14 @@ data class KiebordPreferences(
         return isAutoSpaceAfterSuggestionLanguageEnabled(languageCode)
     }
 
+    /** Effective Traditional mode for [layoutId]: user override, else per-layout default. */
+    fun traditionalModeFor(layoutId: String): Boolean =
+        traditionalModeOverrides[layoutId]
+            ?: if (layoutId in TRADITIONAL_DEFAULT_LAYOUTS) traditionalMode else false
+
     companion object {
+        /** Layouts whose key positions follow Bijoy order (Traditional default ON). */
+        val TRADITIONAL_DEFAULT_LAYOUTS = setOf("bn_national", "bn_national_2004")
         const val VOICE_PROVIDER_GOOGLE = "google"
 
         const val THEME_DEFAULT_DARK = "default_dark"

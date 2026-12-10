@@ -216,4 +216,27 @@ class KiebordPreferencesTest {
         assertEquals(true, updated.showEmojiRow)
         assertEquals(listOf("😊", "🔥"), updated.recentEmojis)
     }
+
+    @Test
+    fun testTraditionalModePerLayoutDefaults() {
+        val prefs = KiebordPreferences()
+        // Jatiyo follows Bijoy order: Traditional ON by default.
+        assertEquals(true, prefs.traditionalModeFor("bn_national"))
+        assertEquals(true, prefs.traditionalModeFor("bn_national_2004"))
+        // Probhat and packs use modern order: OFF, kar must not flip.
+        assertEquals(false, prefs.traditionalModeFor("bn_probhat"))
+        assertEquals(false, prefs.traditionalModeFor("bn_akkhor"))
+        assertEquals(false, prefs.traditionalModeFor("en_qwerty"))
+        // Legacy global OFF seeds Jatiyo only, never turns Probhat on.
+        val legacyOff = KiebordPreferences(traditionalMode = false)
+        assertEquals(false, legacyOff.traditionalModeFor("bn_national"))
+        assertEquals(false, legacyOff.traditionalModeFor("bn_probhat"))
+        // Per-layout override wins both ways.
+        val overridden = KiebordPreferences(
+            traditionalModeOverrides = mapOf("bn_probhat" to true, "bn_national" to false)
+        )
+        assertEquals(true, overridden.traditionalModeFor("bn_probhat"))
+        assertEquals(false, overridden.traditionalModeFor("bn_national"))
+        assertEquals(true, overridden.traditionalModeFor("bn_national_2004"))
+    }
 }
