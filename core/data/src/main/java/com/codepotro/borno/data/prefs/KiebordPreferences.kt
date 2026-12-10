@@ -90,7 +90,10 @@ data class KiebordPreferences(
     val autoSpaceAfterSuggestionDisabledLanguages: Set<String> = emptySet(),
     val autoSpaceAfterPunctuation: Boolean = true,
     val removeSpaceBeforePunctuation: Boolean = true,
-    val traditionalMode: Boolean = false,
+    // Default ON: জাতীয় (BSTI) follows Bijoy key positions, so users type
+    // ি/ে before the consonant; with this off ি+ক gave িক and the layout
+    // looked broken. Only affects bn_fixed layouts; toggle stays in tools.
+    val traditionalMode: Boolean = true,
     val suggestionBarMode: String = SUGGESTION_BAR_MODE_SCROLLABLE,
     val emojiSuggestions: Boolean = true,
 

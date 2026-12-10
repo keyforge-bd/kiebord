@@ -92,8 +92,41 @@ class BengaliBstiEngineTest {
 
     @Test
     fun testParkedPreKarWithZwsp() {
-        // Typing 'keli': কে + ি + ল -> কে + (parked ি) + ল -> কেলি
-        assertEquals("কেলি", simulateTyping(listOf("ক", "ে", "ি", "ল"), isTraditional = true))
+        // Typing 'kali': কা + ি + ল -> কা + (parked ি) + ল -> কালি
+        assertEquals("কালি", simulateTyping(listOf("ক", "া", "ি", "ল"), isTraditional = true))
+        // Bijoy visual order for 'keli' is ে + ক + ি + ল, but ে+ক+ি is the
+        // dual-kar ৈ syllable (কৈ), so this is কৈল — dual-kar wins, as in Bijoy.
+        assertEquals("কৈল", simulateTyping(listOf("ে", "ক", "ি", "ল"), isTraditional = true))
+    }
+
+    @Test
+    fun testDualKarAiFullWord() {
+        // বৈঠক in Bijoy order: ে + ব + ি + ঠ + ক (was বেঠিক)
+        assertEquals("বৈঠক", simulateTyping(listOf("ে", "ব", "ি", "ঠ", "ক"), isTraditional = true))
+        // Conjunct dual-kar: ে + ক + ্ + ল + ি -> ক্লৈ
+        assertEquals("ক্লৈ", simulateTyping(listOf("ে", "ক", "্", "ল", "ি"), isTraditional = true))
+    }
+
+    @Test
+    fun testChandrabinduBeforePreKar() {
+        // Facebook report: চাঁদের was coming out চােঁদর
+        assertEquals("চাঁদের", simulateTyping(listOf("চ", "া", "ঁ", "ে", "দ", "র"), isTraditional = true))
+        assertEquals("তাঁদের", simulateTyping(listOf("ত", "া", "ঁ", "ে", "দ", "র"), isTraditional = true))
+        // ঁ + ি + দ -> ঁদি part
+        assertEquals("চাঁদি", simulateTyping(listOf("চ", "া", "ঁ", "ি", "দ"), isTraditional = true))
+        // Plain chandrabindu still works
+        assertEquals("চাঁদ", simulateTyping(listOf("চ", "া", "ঁ", "দ"), isTraditional = true))
+    }
+
+    @Test
+    fun testTraditionalRegressionWords() {
+        assertEquals("কি", simulateTyping(listOf("ি", "ক"), isTraditional = true))
+        assertEquals("কে", simulateTyping(listOf("ে", "ক"), isTraditional = true))
+        assertEquals("কো", simulateTyping(listOf("ে", "ক", "া"), isTraditional = true))
+        assertEquals("কৌ", simulateTyping(listOf("ে", "ক", "ৗ"), isTraditional = true))
+        assertEquals("কর্ম", simulateTyping(listOf("ক", "ম", "র্"), isTraditional = true))
+        assertEquals("ক্ষ", simulateTyping(listOf("ক", "্", "ষ"), isTraditional = true))
+        assertEquals("বিদ্যা", simulateTyping(listOf("ি", "ব", "দ", "্য", "া"), isTraditional = true))
     }
 
     @Test

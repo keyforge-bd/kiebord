@@ -45,7 +45,13 @@ object BengaliBstiEngine {
 
     private val PATTERN_RA_PRE_KAR_JA_PHALA = Pattern.compile("\\u09B0\\u09CD($PRE_KARS)\\u09AF$")
     private val PATTERN_CHANDRABINDU_PHALA = Pattern.compile("(\\u0981)(\\u09CD[\\u09B0\\u09AF]|\\u09BC?\\u09CD[\\u09B0\\u09AF])$")
-    private val PATTERN_CHANDRABINDU_KAR = Pattern.compile("(\\u0981)($ALL_KARS)$")
+    // Only non-pre kars swap after chandrabindu (ঁ + া -> া + ঁ). A pre-kar
+    // (ি/ে/ৈ/ো/ৌ) typed after ঁ belongs to the NEXT consonant (চাঁ + ে + দ
+    // = চাঁদের); swapping it before ঁ corrupts the word (চােঁদর).
+    private val PATTERN_CHANDRABINDU_KAR = Pattern.compile("(\\u0981)([\\u09BE\\u09C0-\\u09C3\\u09D7])$")
+    // Pre-kar typed right after chandrabindu parks with ZWSP and jumps over
+    // the next cluster (চাঁ + ে + দ -> চাঁদের, তাঁ + ে + দ -> তাঁদের).
+    private val PATTERN_INSERT_ZWSP_AFTER_CHANDRABINDU = Pattern.compile("(\\u0981)($PRE_KARS)$")
     private val PATTERN_DUAL_KAR_O = Pattern.compile("($CLUSTER)\\u09C7\\u09BE$")
     // ৌ (09CC) is a dedicated key in BSTI — only the Au Length Mark ৗ (09D7) completes the dual-kar
     private val PATTERN_DUAL_KAR_AU = Pattern.compile("($CLUSTER)\\u09C7\\u09D7$")
@@ -169,15 +175,27 @@ object BengaliBstiEngine {
         var m: Matcher
 
         if (isBengaliPreKar(primaryCode)) {
-            m = PATTERN_INSERT_ZWSP.matcher(result)
-            if (m.find()) {
-                result = m.replaceFirst("$1\u200B$2")
-            } else {
-                // New pre-kar typed after a cluster+kar block (e.g. কে + ি):
-                // park it with ZWSP so dual-kar rules cannot collapse it with the existing kar.
-                m = PATTERN_INSERT_ZWSP_AFTER_KAR.matcher(result)
+            // Dual-kar ৈ: ে + cluster + ি is ONE syllable in Bijoy order
+            // (ে + ব + ি = বৈ, বৈঠক). Parking this ি for the next consonant
+            // broke it (বেঠিক), so let PATTERN_DUAL_KAR_AI collapse it below.
+            val isDualKarAi = primaryCode == BENGALI_KAR_I &&
+                PATTERN_DUAL_KAR_AI.matcher(result).find()
+            if (!isDualKarAi) {
+                m = PATTERN_INSERT_ZWSP_AFTER_CHANDRABINDU.matcher(result)
                 if (m.find()) {
                     result = m.replaceFirst("$1\u200B$2")
+                } else {
+                    m = PATTERN_INSERT_ZWSP.matcher(result)
+                    if (m.find()) {
+                        result = m.replaceFirst("$1\u200B$2")
+                    } else {
+                        // New pre-kar typed after a cluster+kar block (e.g. কা + ি):
+                        // park it with ZWSP so it jumps over the next consonant.
+                        m = PATTERN_INSERT_ZWSP_AFTER_KAR.matcher(result)
+                        if (m.find()) {
+                            result = m.replaceFirst("$1\u200B$2")
+                        }
+                    }
                 }
             }
         }
