@@ -37,7 +37,10 @@ data class ThemeOptionItem(
 
 data class ParsedThemeBundle(
     val definitions: List<CustomThemeDef>,
-    val stagingDir: File? = null
+    val stagingDir: File? = null,
+    /** Parsed rich specs, NOT yet committed to the repository: previewing
+     *  an import must not mutate live theme state before confirm. */
+    val richSpecs: Map<String, KeyboardThemeSpec> = emptyMap()
 )
 
 class ThemeRepository private constructor(private val context: Context) {
@@ -398,7 +401,24 @@ class ThemeRepository private constructor(private val context: Context) {
         }
     }
 
-    fun parseThemeFile(jsonContent: String): Result<List<CustomThemeDef>> {
+    private fun recordParsedSpec(
+        spec: KeyboardThemeSpec,
+        sink: MutableMap<String, KeyboardThemeSpec>?
+    ) {
+        if (sink != null) sink[spec.id] = spec else richThemes[spec.id] = spec
+    }
+
+    /** An imported theme must never hijack a bundled/original id (it
+     *  would overwrite that theme in memory and on every restart). */
+    private fun importIdFor(id: String): String =
+        if ((bundledThemes.containsKey(id) || originalThemes.containsKey(id)) &&
+            !customThemes.containsKey(id)
+        ) "custom_import_${System.currentTimeMillis()}" else id
+
+    fun parseThemeFile(
+        jsonContent: String,
+        parsedSpecs: MutableMap<String, KeyboardThemeSpec>? = null
+    ): Result<List<CustomThemeDef>> {
         return runCatching {
             var trimmed = jsonContent.trim().removePrefix("\uFEFF").trim()
             if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
@@ -444,7 +464,7 @@ class ThemeRepository private constructor(private val context: Context) {
                                 )
                             }
                         }
-                        richThemes[spec.id] = spec
+                        recordParsedSpec(spec, parsedSpecs)
                         return@runCatching listOf(spec.toCustomThemeDef())
                     } catch (_: Exception) {}
                 }
@@ -458,7 +478,7 @@ class ThemeRepository private constructor(private val context: Context) {
                         } else exported.backgroundPath
                         val def = exported.toCustomThemeDef(resolvedImagePath = imagePath)
                         val richSpec = exported.toKeyboardThemeSpec(customId = def.id, resolvedImagePath = imagePath)
-                        richThemes[def.id] = richSpec
+                        recordParsedSpec(richSpec, parsedSpecs)
                         return@runCatching listOf(def)
                     } catch (_: Exception) {}
                 }
@@ -477,7 +497,7 @@ class ThemeRepository private constructor(private val context: Context) {
                             )
                         }
                     }
-                    richThemes[spec.id] = spec
+                    recordParsedSpec(spec, parsedSpecs)
                     return@runCatching listOf(spec.toCustomThemeDef())
                 } catch (_: Exception) {}
 
@@ -489,7 +509,7 @@ class ThemeRepository private constructor(private val context: Context) {
                     } else exported.backgroundPath
                     val def = exported.toCustomThemeDef(resolvedImagePath = imagePath)
                     val richSpec = exported.toKeyboardThemeSpec(customId = def.id, resolvedImagePath = imagePath)
-                    richThemes[def.id] = richSpec
+                    recordParsedSpec(richSpec, parsedSpecs)
                     return@runCatching listOf(def)
                 } catch (_: Exception) {}
 
@@ -499,7 +519,7 @@ class ThemeRepository private constructor(private val context: Context) {
                         val color = json.decodeFromJsonElement<BornoColorTheme>(jsonElement)
                         val def = color.toCustomThemeDef("custom_${System.currentTimeMillis()}_${color.id ?: color.name.hashCode()}")
                         val richSpec = color.toKeyboardThemeSpec(def.id)
-                        richThemes[def.id] = richSpec
+                        recordParsedSpec(richSpec, parsedSpecs)
                         return@runCatching listOf(def)
                     } catch (_: Exception) {}
                 }
@@ -508,7 +528,7 @@ class ThemeRepository private constructor(private val context: Context) {
                 try {
                     val customDef = json.decodeFromJsonElement<CustomThemeDef>(jsonElement)
                     val richSpec = customDef.toKeyboardThemeSpec()
-                    richThemes[customDef.id] = richSpec
+                    recordParsedSpec(richSpec, parsedSpecs)
                     return@runCatching listOf(customDef)
                 } catch (_: Exception) {}
             }
@@ -521,7 +541,7 @@ class ThemeRepository private constructor(private val context: Context) {
                     for (color in group.colors) {
                         val def = color.toCustomThemeDef("custom_${System.currentTimeMillis()}_${color.id ?: color.name.hashCode()}")
                         val richSpec = color.toKeyboardThemeSpec(def.id)
-                        richThemes[def.id] = richSpec
+                        recordParsedSpec(richSpec, parsedSpecs)
                         list.add(def)
                     }
                 }
@@ -536,8 +556,20 @@ class ThemeRepository private constructor(private val context: Context) {
         val parseResult = parseThemeFile(jsonContent)
         return parseResult.mapCatching { list ->
             val importedItems = mutableListOf<ThemeOptionItem>()
-            for (def in list) {
-                val richSpec = richThemes[def.id]
+            for (parsedDef in list) {
+                var def = parsedDef
+                var richSpec = richThemes[def.id]
+                val importId = importIdFor(def.id)
+                if (importId != def.id) {
+                    // Undo the parse-time overwrite of the bundled spec.
+                    val bundled = bundledThemes[def.id]
+                    if (bundled != null) richThemes[def.id] = bundled.toKeyboardThemeSpec()
+                    else richThemes.remove(def.id)
+                    schemeCache.remove(def.id)
+                    def = def.copy(id = importId)
+                    richSpec = richSpec?.copy(id = importId)
+                    if (richSpec != null) richThemes[importId] = richSpec
+                }
                 val versionTag = if (richSpec?.schemaVersion == 2) "v2" else "v1"
                 val file = requireNotNull(safeThemeChild("${def.id}.bornotheme")) { "Invalid theme id: ${def.id}" }
                 if (richSpec != null) {
@@ -627,14 +659,28 @@ class ThemeRepository private constructor(private val context: Context) {
                     mkdirs()
                 }
                 ThemeZipUtils.extractZipSafe(bytes, stagingDir)
-                val spec = ThemeZipUtils.discoverAndNormalizeThemePackage(stagingDir, json)
-                richThemes[spec.id] = spec
+                val parsedSpec = ThemeZipUtils.discoverAndNormalizeThemePackage(stagingDir, json)
+                val spec = parsedSpec.copy(id = importIdFor(parsedSpec.id))
                 val def = spec.toCustomThemeDef()
-                ParsedThemeBundle(definitions = listOf(def), stagingDir = stagingDir)
+                ParsedThemeBundle(
+                    definitions = listOf(def),
+                    stagingDir = stagingDir,
+                    richSpecs = mapOf(spec.id to spec)
+                )
             }
         }
         val text = bytes.toString(Charsets.UTF_8)
-        return parseThemeFile(text).map { ParsedThemeBundle(definitions = it, stagingDir = null) }
+        val sink = mutableMapOf<String, KeyboardThemeSpec>()
+        return parseThemeFile(text, sink).map { list ->
+            val defs = list.map { def ->
+                val importId = importIdFor(def.id)
+                if (importId == def.id) def else {
+                    sink.remove(def.id)?.let { sink[importId] = it.copy(id = importId) }
+                    def.copy(id = importId)
+                }
+            }
+            ParsedThemeBundle(definitions = defs, stagingDir = null, richSpecs = sink)
+        }
     }
 
     fun importStagedTheme(themeId: String, stagingDir: File): Result<ThemeOptionItem> {
@@ -646,7 +692,7 @@ class ThemeRepository private constructor(private val context: Context) {
             try { stagingDir.deleteRecursively() } catch (_: Exception) {}
 
             val spec = ThemeZipUtils.discoverAndNormalizeThemePackage(destDir, json)
-            val versionedSpec = spec.copy(schemaVersion = 2)
+            val versionedSpec = spec.copy(schemaVersion = 2, id = themeId)
             richThemes[versionedSpec.id] = versionedSpec
             val def = versionedSpec.toCustomThemeDef()
             customThemes[versionedSpec.id] = def
@@ -676,7 +722,7 @@ class ThemeRepository private constructor(private val context: Context) {
                 }
                 ThemeZipUtils.extractZipSafe(bytes, tempDir)
                 val parsedSpec = ThemeZipUtils.discoverAndNormalizeThemePackage(tempDir, json)
-                val item = importStagedTheme(parsedSpec.id, tempDir).getOrThrow()
+                val item = importStagedTheme(importIdFor(parsedSpec.id), tempDir).getOrThrow()
                 listOf(item)
             }
         }
@@ -778,6 +824,9 @@ class ThemeRepository private constructor(private val context: Context) {
         }
         customThemes.remove(id)
         richThemes.remove(id)
+        // If a custom theme had shadowed a bundled id, restore the
+        // bundled rich spec instead of leaving it missing until restart.
+        bundledThemes[id]?.let { richThemes[id] = it.toKeyboardThemeSpec() }
         schemeCache.remove(id)
         return anyDeleted || files.none { it.exists() }
     }

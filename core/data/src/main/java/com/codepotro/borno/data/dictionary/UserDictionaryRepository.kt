@@ -35,6 +35,10 @@ class UserDictionaryRepository internal constructor(private val baseDir: File) {
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var saveJob: Job? = null
+    // See PersonalDictionaryRepository: async load must not resurrect
+    // cleared learnt words or be overwritten by an early save.
+    @Volatile private var loadComplete = false
+    @Volatile private var loadGeneration = 0
 
     // In-memory data structures for O(1) instant querying
     // 1. Unigrams: word -> usage count
@@ -288,6 +292,8 @@ class UserDictionaryRepository internal constructor(private val baseDir: File) {
      * Clears all learned words, ngrams, and personalized prediction history from memory and disk.
      */
     fun clearAll() {
+        loadGeneration++
+        saveJob?.cancel()
         wordFrequencies.clear()
         bigramFrequencies.clear()
         gestureWords.clear()
@@ -311,6 +317,10 @@ class UserDictionaryRepository internal constructor(private val baseDir: File) {
     }
 
     private fun saveToDisk() {
+        if (!loadComplete) {
+            scheduleDebouncedSave()
+            return
+        }
         try {
             val root = JSONObject()
             root.put("version", 1)
@@ -359,11 +369,13 @@ class UserDictionaryRepository internal constructor(private val baseDir: File) {
     }
 
     private fun loadFromDisk() {
+        val generation = loadGeneration
         scope.launch {
             try {
                 if (!storageFile.exists()) return@launch
                 val content = storageFile.readText()
                 if (content.isBlank()) return@launch
+                if (generation != loadGeneration) return@launch
 
                 val root = JSONObject(content)
 
@@ -375,7 +387,9 @@ class UserDictionaryRepository internal constructor(private val baseDir: File) {
                         val word = keys.next()
                         val count = wordsObj.optInt(word, 0)
                         if (word.length >= MIN_LEARN_LENGTH && count >= MIN_LEARN_OCCURRENCES) {
-                            wordFrequencies[word] = count
+                            // Merge, never overwrite counts recorded
+                            // while the load was in flight.
+                            wordFrequencies.merge(word, count) { old, loaded -> maxOf(old, loaded) }
                         }
                     }
                 }
@@ -399,7 +413,10 @@ class UserDictionaryRepository internal constructor(private val baseDir: File) {
                                 }
                             }
                             if (nextMap.isNotEmpty()) {
-                                bigramFrequencies[prev] = nextMap
+                                val existing = bigramFrequencies.computeIfAbsent(prev) { ConcurrentHashMap() }
+                                nextMap.forEach { (next, count) ->
+                                    existing.merge(next, count) { old, loaded -> maxOf(old, loaded) }
+                                }
                             }
                         }
                     }
@@ -413,12 +430,15 @@ class UserDictionaryRepository internal constructor(private val baseDir: File) {
                         val word = keys.next()
                         val count = gesturesObj.optInt(word, 0)
                         if (word.length >= MIN_LEARN_LENGTH && count >= MIN_LEARN_OCCURRENCES) {
-                            gestureWords[word] = count
+                            gestureWords.merge(word, count) { old, loaded -> maxOf(old, loaded) }
                         }
                     }
                 }
-                refreshLearnedWordsFlow()
-            } catch (_: Throwable) {}
+                if (generation == loadGeneration) refreshLearnedWordsFlow()
+            } catch (_: Throwable) {
+            } finally {
+                loadComplete = true
+            }
         }
     }
 

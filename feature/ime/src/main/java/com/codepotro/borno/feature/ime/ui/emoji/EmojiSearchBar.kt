@@ -128,6 +128,9 @@ fun EmojiSearchResultsGrid(
         }
     } else {
         LazyHorizontalGrid(
+            // Fresh state per query: otherwise the scroll position of the
+            // previous result set hides the new top matches off-screen.
+            state = remember(query) { androidx.compose.foundation.lazy.grid.LazyGridState() },
             rows = GridCells.Fixed(2),
             modifier = modifier
                 .fillMaxWidth()

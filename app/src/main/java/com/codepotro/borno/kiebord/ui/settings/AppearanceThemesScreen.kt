@@ -84,6 +84,7 @@ import com.codepotro.borno.feature.ime.ui.ScaledKeyboardPreview
 import com.codepotro.borno.theme.KiebordTheme
 import com.codepotro.borno.theme.ThemeCategory
 import com.codepotro.borno.theme.ThemeColorUtils
+import com.codepotro.borno.theme.ThemeColorUtils.toKeyboardColorScheme
 import com.codepotro.borno.theme.ThemeOptionItem
 import com.codepotro.borno.theme.ThemeRepository
 
@@ -142,17 +143,24 @@ fun AppearanceThemesScreen(
                         out.toByteArray()
                     }
                 }
-                if (bytes.isNullOrEmpty()) {
+                // ByteArray has no isNullOrEmpty() extension; the previous
+                // hunt's capped-read code did not compile in :app.
+                if (bytes == null || bytes.isEmpty()) {
                     Toast.makeText(context, "Invalid theme file: empty file", Toast.LENGTH_LONG).show()
                 } else {
+                    val themeBytes = bytes
                     val parseResult = withContext(Dispatchers.IO) {
-                        themeRepo.parseThemeBytes(bytes)
+                        themeRepo.parseThemeBytes(themeBytes)
                     }
                     parseResult.onSuccess { bundle ->
                         if (bundle.definitions.isNotEmpty()) {
                             val firstDef = bundle.definitions.first()
-                            val richSpec = themeRepo.getRichTheme(firstDef.id)
-                            val scheme = themeRepo.getColorScheme(firstDef.id)
+                            // Preview from the parsed bundle only: reading
+                            // live repo state here meant a cancelled import
+                            // had already overwritten the existing theme.
+                            val richSpec = bundle.richSpecs[firstDef.id]
+                            val scheme = richSpec?.toKeyboardColorScheme()
+                                ?: firstDef.toKeyboardColorScheme()
                             val previewItem = ThemeOptionItem(
                                 id = firstDef.id,
                                 name = firstDef.name,
@@ -162,7 +170,7 @@ fun AppearanceThemesScreen(
                                 category = ThemeCategory.CUSTOM
                             )
                             previewThemeOption = null
-                            val rawJson = if (bundle.stagingDir == null) bytes.toString(Charsets.UTF_8) else null
+                            val rawJson = if (bundle.stagingDir == null) themeBytes.toString(Charsets.UTF_8) else null
                             pendingImportTheme = PendingImportData(
                                 option = previewItem,
                                 rawJson = rawJson,

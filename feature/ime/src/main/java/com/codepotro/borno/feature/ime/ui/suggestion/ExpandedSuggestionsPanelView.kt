@@ -61,7 +61,9 @@ fun ExpandedSuggestionsPanelView(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = KiebordTheme.colorScheme
-    val scrollState = rememberScrollState()
+    // Keyed by candidates: a changed result set (e.g. panel Delete key)
+    // must open at the top, not at the previous scroll position.
+    val scrollState = remember(candidates) { androidx.compose.foundation.ScrollState(0) }
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
     val panelInteractionSource = remember { MutableInteractionSource() }

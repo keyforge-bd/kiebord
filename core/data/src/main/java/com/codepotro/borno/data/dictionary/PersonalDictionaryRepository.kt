@@ -57,6 +57,11 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var saveJob: Job? = null
     private val saveLock = Any()
+    // Async initial load vs early mutation: a save before load finishes
+    // would overwrite the on-disk dictionary with only the new entries,
+    // and clearAll during load would be undone by the load applying.
+    @Volatile private var loadComplete = false
+    @Volatile private var loadGeneration = 0
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -285,6 +290,8 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
      * Clears all personal dictionary entries.
      */
     fun clearAll() {
+        loadGeneration++
+        saveJob?.cancel()
         entriesMap.clear()
         shortcutIndex.clear()
         notifyStateChanged()
@@ -476,6 +483,11 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
                 val element = json.parseToJsonElement(trimmed)
                 extractEntriesFromJsonElement(element, list)
             } catch (_: Exception) {}
+            // JSON input must never fall through to the TSV/CSV parser:
+            // a valid EMPTY backup (last word deleted) otherwise re-parses
+            // every pretty-printed JSON line as a dictionary word on the
+            // next start, resurrecting ~15 junk entries.
+            return list
         }
 
         // If JSON parsing yielded nothing, attempt line-by-line TSV/CSV parsing
@@ -586,6 +598,11 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
     }
 
     private fun saveToDiskImmediate() {
+        if (!loadComplete) {
+            // Defer until the initial load has merged disk entries.
+            scheduleDebouncedSave()
+            return
+        }
         // Import (IO) and the debounced save can race: serialize writers so
         // they never interleave on the same temp file or delete the storage
         // file under each other.
@@ -621,14 +638,17 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
     }
 
     private fun loadFromDisk() {
+        val generation = loadGeneration
         scope.launch {
             try {
                 if (!storageFile.exists()) return@launch
                 val content = storageFile.readText()
                 if (content.isBlank()) return@launch
+                if (generation != loadGeneration) return@launch
 
                 val parsed = parseEntriesFromContent(content)
                 for (entry in parsed) {
+                    if (generation != loadGeneration) return@launch
                     val cleanWord = PersonalDictionaryEntry.normalizeWord(entry.word)
                     val cleanShortcut = PersonalDictionaryEntry.normalizeShortcut(entry.shortcut)
                     val cleanLang = entry.language.lowercase().trim().ifEmpty { PersonalDictionaryEntry.LANG_ALL }
@@ -638,11 +658,17 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
                         shortcut = cleanShortcut,
                         language = cleanLang
                     )
-                    entriesMap[validEntry.id] = validEntry
-                    addEntryToIndices(validEntry)
+                    // putIfAbsent: an entry added/updated while loading
+                    // is newer than the disk copy and must win.
+                    if (entriesMap.putIfAbsent(validEntry.id, validEntry) == null) {
+                        addEntryToIndices(validEntry)
+                    }
                 }
                 notifyStateChanged()
-            } catch (_: Throwable) {}
+            } catch (_: Throwable) {
+            } finally {
+                loadComplete = true
+            }
         }
     }
 

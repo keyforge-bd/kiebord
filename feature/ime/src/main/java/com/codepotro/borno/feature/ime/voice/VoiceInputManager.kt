@@ -47,6 +47,7 @@ class VoiceInputManager(private val context: Context) {
     private var currentIntent: Intent? = null
     private var activeSessionId: Long = 0L
     private var lastEmittedPartial: String = ""
+    private var consecutiveErrorCount = 0
     private var pendingRestartRunnable: Runnable? = null
     private var pendingErrorResetRunnable: Runnable? = null
 
@@ -119,6 +120,7 @@ class VoiceInputManager(private val context: Context) {
 
     fun start(layoutLanguage: String) {
         currentLanguage = layoutLanguage
+        consecutiveErrorCount = 0
         cancelPendingCallbacks()
         lastEmittedPartial = ""
 
@@ -247,6 +249,28 @@ class VoiceInputManager(private val context: Context) {
                 if (sessionId != activeSessionId) return
                 activeSessionId++
                 lastEmittedPartial = ""
+                // Persistent errors (unsupported language, no network,
+                // rate limit) used to restart every 0.4-1.2s forever:
+                // mic churn + stuck "Reconnecting" until manual dismiss.
+                // Silence (NO_MATCH/TIMEOUT) is normal continuous
+                // listening and does not count toward the cap.
+                val isSilence = error == SpeechRecognizer.ERROR_NO_MATCH ||
+                    error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                if (!isSilence) consecutiveErrorCount++
+                val isTerminal = error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                    error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
+                    error == SpeechRecognizer.ERROR_AUDIO ||
+                    error == SpeechRecognizer.ERROR_TOO_MANY_REQUESTS
+                if (isTerminal || consecutiveErrorCount >= 5) {
+                    onSpeechDismissed?.invoke()
+                    stop()
+                    _state.value = VoiceInputState.Error(
+                        if (isTerminal) "Voice typing unavailable for this language"
+                        else "Voice typing stopped — check connection and try again"
+                    )
+                    return
+                }
+                val backoffMs = (400L shl (consecutiveErrorCount - 1).coerceIn(0, 4)).coerceAtMost(8000L)
                 when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH,
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
@@ -260,7 +284,7 @@ class VoiceInputManager(private val context: Context) {
                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
                         onSpeechDismissed?.invoke()
                         if (isListeningActive) {
-                            restartListening(recreate = true, delayMs = 150L)
+                            restartListening(recreate = true, delayMs = maxOf(150L, backoffMs))
                         }
                     }
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
@@ -272,13 +296,13 @@ class VoiceInputManager(private val context: Context) {
                         onSpeechDismissed?.invoke()
                         if (isListeningActive) {
                             _state.value = VoiceInputState.Listening("Reconnecting...")
-                            restartListening(delayMs = 1200L)
+                            restartListening(delayMs = maxOf(1200L, backoffMs))
                         }
                     }
                     else -> {
                         onSpeechDismissed?.invoke()
                         if (isListeningActive) {
-                            restartListening(delayMs = 400L)
+                            restartListening(delayMs = backoffMs)
                         }
                     }
                 }
@@ -286,6 +310,7 @@ class VoiceInputManager(private val context: Context) {
 
             override fun onResults(results: Bundle?) {
                 if (sessionId != activeSessionId) return
+                consecutiveErrorCount = 0
                 activeSessionId++
                 lastEmittedPartial = ""
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -311,6 +336,7 @@ class VoiceInputManager(private val context: Context) {
                     partialResults?.getStringArrayList(EXTRA_UNSTABLE_TEXT)?.firstOrNull()?.trim().orEmpty()
                 }
                 if (text.isNotEmpty() && text != lastEmittedPartial) {
+                    consecutiveErrorCount = 0
                     lastEmittedPartial = text
                     _state.value = VoiceInputState.Listening("Listening...")
                     onPartialResult?.invoke(text)

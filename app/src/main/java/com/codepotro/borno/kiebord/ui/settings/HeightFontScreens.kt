@@ -39,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +59,7 @@ import com.codepotro.borno.common.model.ShiftState
 import com.codepotro.borno.theme.KiebordTheme
 import com.codepotro.borno.theme.ThemeRepository
 import java.io.File
+import kotlinx.coroutines.launch
 
 @Composable
 private fun SizingSlider(
@@ -249,26 +251,56 @@ fun FontEmojiManagerScreen(
         )
     }
 
+    val importScope = rememberCoroutineScope()
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        try {
-            val name = uri.lastPathSegment?.substringAfterLast('/') ?: "emoji-font"
-            if (!name.lowercase().endsWith(".ttf") && !name.lowercase().endsWith(".otf")) {
-                Toast.makeText(context, "Please choose a .ttf or .otf color emoji font", Toast.LENGTH_LONG).show()
-                return@rememberLauncherForActivityResult
+        val name = uri.lastPathSegment?.substringAfterLast('/') ?: "emoji-font"
+        if (!name.lowercase().endsWith(".ttf") && !name.lowercase().endsWith(".otf")) {
+            Toast.makeText(context, "Please choose a .ttf or .otf color emoji font", Toast.LENGTH_LONG).show()
+            return@rememberLauncherForActivityResult
+        }
+        // Copy on IO with a size cap: the picker is */*, so a multi-GB
+        // file renamed .ttf previously ANR'd Settings on the main thread
+        // and filled storage (other imports already cap; this one missed).
+        importScope.launch {
+            var dest: File? = null
+            try {
+                val imported = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val dir = File(context.filesDir, "fonts").apply { mkdirs() }
+                    val target = File(dir, "emoji-${System.currentTimeMillis()}-${name}")
+                    dest = target
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("Could not read file")
+                    input.use { stream ->
+                        target.outputStream().use { out ->
+                            val buffer = ByteArray(8192)
+                            var total = 0L
+                            while (true) {
+                                val read = stream.read(buffer)
+                                if (read < 0) break
+                                total += read
+                                require(total <= 30L * 1024 * 1024) { "Font file is too large" }
+                                out.write(buffer, 0, read)
+                            }
+                        }
+                    }
+                    // Validate it is a real font before applying.
+                    if (Typeface.createFromFile(target) == null) {
+                        throw IllegalStateException("Invalid font file")
+                    }
+                    target
+                }
+                val previousPath = preferences.emojiFontPath
+                onUpdateEmojiFont(imported.absolutePath, name)
+                // Re-import must not orphan the previous font file.
+                if (previousPath.isNotBlank() && previousPath != imported.absolutePath) {
+                    deleteImportedEmojiFont(context, previousPath)
+                }
+                Toast.makeText(context, "Emoji font imported: $name", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                dest?.let { try { it.delete() } catch (_: Exception) {} }
+                Toast.makeText(context, "Import failed: ${e.message ?: "invalid font"}", Toast.LENGTH_LONG).show()
             }
-            val dir = File(context.filesDir, "fonts").apply { mkdirs() }
-            val dest = File(dir, "emoji-${System.currentTimeMillis()}-${name}")
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                dest.outputStream().use { input.copyTo(it) }
-            } ?: throw IllegalStateException("Could not read file")
-            // Validate it is a real font before applying.
-            val typeface = Typeface.createFromFile(dest)
-            if (typeface == null) throw IllegalStateException("Invalid font file")
-            onUpdateEmojiFont(dest.absolutePath, name)
-            Toast.makeText(context, "Emoji font imported: $name", Toast.LENGTH_SHORT).show()
-        } catch (e: Exception) {
-            Toast.makeText(context, "Import failed: ${e.message ?: "invalid font"}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -375,7 +407,7 @@ fun FontEmojiManagerScreen(
                             ) { Text("Use System Default") }
                             Button(
                                 onClick = {
-                                    try { File(preferences.emojiFontPath).delete() } catch (_: Exception) {}
+                                    deleteImportedEmojiFont(context, preferences.emojiFontPath)
                                     onUpdateEmojiFont("", "")
                                 },
                                 shape = CircleShape,
@@ -408,4 +440,17 @@ fun FontEmojiManagerScreen(
         }
         Spacer(Modifier.height(24.dp))
     }
+}
+
+
+/** Deletes an imported emoji font only if it canonically lives inside
+ *  files/fonts — a restored/migrated preference path must never delete
+ *  an unrelated app file. */
+private fun deleteImportedEmojiFont(context: android.content.Context, path: String) {
+    try {
+        if (path.isBlank()) return
+        val fontsDir = File(context.filesDir, "fonts").canonicalFile
+        val target = File(path).canonicalFile
+        if (target.parentFile == fontsDir) target.delete()
+    } catch (_: Exception) {}
 }

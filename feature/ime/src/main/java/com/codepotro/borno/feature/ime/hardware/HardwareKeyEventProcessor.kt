@@ -44,6 +44,9 @@ interface HardwareImeHost {
 
     fun isPasswordOrNullInput(): Boolean
     fun isDirectCommitEditor(): Boolean
+    /** Terminal / non-text (number, phone, datetime) editor: raw hardware
+     *  keys must pass through untouched whatever the active layout is. */
+    fun isRawPassthroughEditor(): Boolean
     fun isPrecededByDigit(): Boolean
 
     fun handleHardwareCharacter(text: String)
@@ -145,6 +148,13 @@ class HardwareKeyEventProcessor(
             }
         }
 
+        // Terminal/number/phone fields: never layout-map hardware keys
+        // (Bangla layout in Termux turned `ls` into transliteration).
+        // URL/code/search direct-commit keeps the English-only bypass so
+        // Bangla hardware typing still works there.
+        if (host.isRawPassthroughEditor()) {
+            return false
+        }
         if (host.activeLayout.id == "en_qwerty" && host.isDirectCommitEditor()) {
             return false
         }

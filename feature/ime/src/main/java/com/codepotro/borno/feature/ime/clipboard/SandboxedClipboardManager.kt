@@ -115,13 +115,16 @@ class SandboxedClipboardManager internal constructor(
         return null
     }
 
-    private fun clearSystemClipboardIfMatching(predicate: (String) -> Boolean) {
+    private fun clearSystemClipboardIfMatching(predicate: (String, Long) -> Boolean) {
         try {
             val cm = (appContext?.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
                 ?: systemClipboard
                 ?: return
             val currentText = extractPrimaryClipText(cm)?.trim() ?: return
-            if (predicate(currentText)) {
+            val clipTimestamp = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                try { cm.primaryClipDescription?.timestamp ?: 0L } catch (_: Exception) { 0L }
+            } else 0L
+            if (predicate(currentText, clipTimestamp)) {
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
                     cm.clearPrimaryClip()
                 } else {
@@ -180,7 +183,7 @@ class SandboxedClipboardManager internal constructor(
                 val cutoff = now - (autoDeleteRecentClipsDurationHours.coerceIn(1, 48) * 3600_000L)
                 val isPinnedMatch = clips.any { it.isPinned && it.text == trimmed }
                 if (!isPinnedMatch && clipTimestamp < cutoff) {
-                    clearSystemClipboardIfMatching { it == trimmed }
+                    clearSystemClipboardIfMatching { text, _ -> text == trimmed }
                     return
                 }
             }
@@ -255,7 +258,7 @@ class SandboxedClipboardManager internal constructor(
         if (quickPasteClip?.id == entry.id) {
             quickPasteClip = null
         }
-        clearSystemClipboardIfMatching { it == entry.text.trim() }
+        clearSystemClipboardIfMatching { text, _ -> text == entry.text.trim() }
         saveClipsToDisk()
     }
 
@@ -267,7 +270,7 @@ class SandboxedClipboardManager internal constructor(
         if (quickPasteClip?.id in idSet) {
             quickPasteClip = null
         }
-        clearSystemClipboardIfMatching { it in deletedTexts }
+        clearSystemClipboardIfMatching { text, _ -> text in deletedTexts }
         saveClipsToDisk()
     }
 
@@ -277,14 +280,14 @@ class SandboxedClipboardManager internal constructor(
         if (quickPasteClip?.isPinned == false) {
             quickPasteClip = null
         }
-        clearSystemClipboardIfMatching { it in unpinnedTexts }
+        clearSystemClipboardIfMatching { text, _ -> text in unpinnedTexts }
         saveClipsToDisk()
     }
 
     fun clearAll() {
         clips.clear()
         quickPasteClip = null
-        clearSystemClipboardIfMatching { true }
+        clearSystemClipboardIfMatching { _, _ -> true }
         saveClipsToDisk()
     }
 
@@ -433,12 +436,16 @@ class SandboxedClipboardManager internal constructor(
         val expiredOtps = clips.filter { it.isOtp && !it.isPinned && (now - it.timestamp > fiveMinutes) }
         if (expiredOtps.isNotEmpty()) {
             val expiredIds = expiredOtps.map { it.id }.toSet()
-            val expiredTexts = expiredOtps.map { it.text.trim() }.toSet()
             clips.removeAll { it.id in expiredIds }
             if (quickPasteClip?.id in expiredIds) {
                 quickPasteClip = null
             }
-            clearSystemClipboardIfMatching { it in expiredTexts }
+            // Match by text AND age: a fresh re-copy of the same OTP
+            // (newer clip timestamp than the expired entry) must not be
+            // cleared before syncFromSystemClipboard can read it.
+            clearSystemClipboardIfMatching { text, clipTs ->
+                expiredOtps.any { it.text.trim() == text && (clipTs == 0L || clipTs <= it.timestamp) }
+            }
             saveClipsToDisk()
         }
     }
@@ -473,12 +480,13 @@ class SandboxedClipboardManager internal constructor(
         val expired = clips.filter { !it.isPinned && it.timestamp < cutoff }
         if (expired.isNotEmpty()) {
             val expiredIds = expired.map { it.id }.toSet()
-            val expiredTexts = expired.map { it.text.trim() }.toSet()
             clips.removeAll { it.id in expiredIds }
             if (quickPasteClip?.id in expiredIds) {
                 quickPasteClip = null
             }
-            clearSystemClipboardIfMatching { it in expiredTexts }
+            clearSystemClipboardIfMatching { text, clipTs ->
+                expired.any { it.text.trim() == text && (clipTs == 0L || clipTs <= it.timestamp) }
+            }
             saveClipsToDisk()
         }
     }

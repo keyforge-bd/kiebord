@@ -641,15 +641,17 @@ fun TranslateHeaderView(
     // after finishComposingText would start a new composing region and
     // the next output would append beside the committed text).
     var composingClosed by remember { mutableStateOf(false) }
-    var lastComposingSent by remember { mutableStateOf<String?>(null) }
+    // (sessionKey, text): the same output must be re-sent once into a
+    // NEW editor session, so dedupe is per session, not per text alone.
+    var lastComposingSent by remember { mutableStateOf<Pair<Int, String>?>(null) }
     LaunchedEffect(output, sessionKey) {
         if (composingClosed) return@LaunchedEffect
         // Initial empty output: sending setComposingText("") here erased
         // the editor's uncommitted composing word on translator open.
         // Empty only clears a translation we previously sent.
-        if (output.isEmpty() && lastComposingSent.isNullOrEmpty()) return@LaunchedEffect
-        if (output == lastComposingSent) return@LaunchedEffect
-        lastComposingSent = output
+        if (output.isEmpty() && lastComposingSent?.second.isNullOrEmpty()) return@LaunchedEffect
+        if (lastComposingSent?.first == sessionKey && output == lastComposingSent?.second) return@LaunchedEffect
+        lastComposingSent = sessionKey to output
         onComposingText(output)
     }
 
@@ -666,7 +668,7 @@ fun TranslateHeaderView(
             onCommitComposing()
             onInputChange("")
             output = ""; outputFor = ""
-            lastComposingSent = ""
+            lastComposingSent = sessionKey to ""
             composingClosed = false
         }
     }

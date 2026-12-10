@@ -65,13 +65,20 @@ object GeminiKeyStore {
         )
         String(cipher.doFinal(Base64.decode(ct, Base64.NO_WRAP)), Charsets.UTF_8)
             .takeIf { it.isNotBlank() }
+    } catch (_: javax.crypto.AEADBadTagException) {
+        // Ciphertext no longer decrypts (restored backup / invalidated
+        // Keystore key): drop it so Settings stops claiming a key is
+        // saved while the translator can never use it.
+        clear(context)
+        null
+    } catch (_: javax.crypto.BadPaddingException) {
+        clear(context)
+        null
     } catch (_: Exception) {
         null
     }
 
-    fun hasKey(context: Context): Boolean = try {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).contains(KEY_CT)
-    } catch (_: Exception) { false }
+    fun hasKey(context: Context): Boolean = load(context) != null
 
     fun clear(context: Context) {
         try {

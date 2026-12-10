@@ -379,6 +379,11 @@ class KiebordService : InputMethodService() {
             return InputModeResolver.isDirectCommit(info) || isUrlOrCodeField()
         }
 
+        override fun isRawPassthroughEditor(): Boolean {
+            val info = currentEditorInfoState ?: currentInputEditorInfo
+            return InputModeResolver.isDirectCommit(info)
+        }
+
         override fun isPrecededByDigit(): Boolean {
             val prev = currentInputConnection?.getTextBeforeCursor(1, 0)?.lastOrNull()
             return prev != null && isDigitChar(prev)
@@ -1235,6 +1240,7 @@ class KiebordService : InputMethodService() {
 
     override fun onWindowHidden() {
         stopVoiceTypingSession()
+        resetSwipeDeleteState()
         finishComposing()
         lastDeletedBatchState = null
         super.onWindowHidden()
@@ -1244,6 +1250,9 @@ class KiebordService : InputMethodService() {
 
     override fun onFinishInput() {
         stopVoiceTypingSession()
+        resetSwipeDeleteState()
+        rawNextWordPredictions = emptyList()
+        nextWordManualShiftActive = false
         finishComposing()
         symbolModeAutoReturn.reset()
         sessionInitializedInOnStartInput = false
@@ -1327,6 +1336,13 @@ class KiebordService : InputMethodService() {
         lastKnownSelEnd = info?.initialSelEnd ?: -1
         lastGestureCommittedWord = ""
         isGestureAlternativeActive = false
+        // Next-word predictions belong to the previous field: clearing
+        // only the visible list let Shift resurrect them over a password
+        // field (and a tap inserted one into the password).
+        rawNextWordPredictions = emptyList()
+        nextWordManualShiftActive = false
+        activeSuggestions = emptyList()
+        resetSwipeDeleteState()
         lastSpaceTapTime = 0L
         lastAutoSpacePunctuationTime = 0L
         selectionAnchor = null
@@ -1685,6 +1701,9 @@ class KiebordService : InputMethodService() {
         selectionAnchor = null
         selectionCursor = null
         activeSuggestions = emptyList()
+        rawNextWordPredictions = emptyList()
+        nextWordManualShiftActive = false
+        resetSwipeDeleteState()
         if (finishingInput) {
             lifecycleOwner.onStop()
         }
@@ -1815,6 +1834,9 @@ class KiebordService : InputMethodService() {
     }
 
     fun switchToLayout(layoutId: String) {
+        // A pending gesture decode belongs to the old layout; switching
+        // changes neither session nor selection, so cancel it here.
+        gestureCommitJob?.cancel()
         finishComposing()
         returnNumberLayout = null
         isBornoEasyKarMode = false
@@ -2887,6 +2909,16 @@ class KiebordService : InputMethodService() {
     private var swipeDeleteInitialCursor = -1
     private var swipeDeleteInitialText = ""
 
+    // A swipe interrupted by a field/app change or keyboard hide must not
+    // leave the flag/snapshot stuck: onUpdateSelection and recompose
+    // early-return while it is set, and the next swipe would reuse the
+    // previous field's absolute offsets.
+    private fun resetSwipeDeleteState() {
+        isSwipeDeleting = false
+        swipeDeleteInitialCursor = -1
+        swipeDeleteInitialText = ""
+    }
+
     private fun handleDeleteSwipeMove(deltaX: Float) {
         val ic = currentInputConnection ?: return
         val editorInfo = currentEditorInfoState ?: currentInputEditorInfo
@@ -2940,9 +2972,10 @@ class KiebordService : InputMethodService() {
     }
 
     private fun handleDeleteSwipeEnd() {
+        val wasSwipeDeleting = isSwipeDeleting
+        resetSwipeDeleteState()
         val ic = currentInputConnection ?: return
-        if (isSwipeDeleting) {
-            isSwipeDeleting = false
+        if (wasSwipeDeleting) {
             val translitMgr = getTransliterationManager()
             if (translitMgr.isComposing) {
                 translitMgr.reset()
@@ -2968,13 +3001,14 @@ class KiebordService : InputMethodService() {
     }
 
     private fun handleDeleteSwipeCancel() {
+        val wasSwipeDeleting = isSwipeDeleting
+        val initialCursor = swipeDeleteInitialCursor
+        val textLen = swipeDeleteInitialText.length
+        resetSwipeDeleteState()
         val ic = currentInputConnection ?: return
-        if (isSwipeDeleting) {
-            isSwipeDeleting = false
-            val textLen = swipeDeleteInitialText.length
-            if (swipeDeleteInitialCursor != -1) {
-                val cur = swipeDeleteInitialCursor
-                ic.setSelection(cur, cur)
+        if (wasSwipeDeleting) {
+            if (initialCursor != -1) {
+                ic.setSelection(initialCursor, initialCursor)
             } else {
                 ic.setSelection(textLen, textLen)
             }
@@ -3382,6 +3416,23 @@ class KiebordService : InputMethodService() {
         }
     }
 
+    /** After a Shift+DPAD nav key, re-read the selection so the moving
+     *  cursor edge (the one that is not the anchor) stays tracked. */
+    private fun updateSelectionCursorAfterNav(ic: android.view.inputmethod.InputConnection) {
+        val anchor = selectionAnchor ?: return
+        val ext = ic.getExtractedText(ExtractedTextRequest(), 0) ?: return
+        val textLen = ext.text?.length ?: return
+        val base = ext.startOffset.coerceAtLeast(0)
+        val startAbs = base + ext.selectionStart.coerceIn(0, textLen)
+        val endAbs = base + ext.selectionEnd.coerceIn(0, textLen)
+        selectionCursor = when {
+            startAbs == anchor -> endAbs
+            endAbs == anchor -> startAbs
+            kotlin.math.abs(startAbs - anchor) >= kotlin.math.abs(endAbs - anchor) -> startAbs
+            else -> endAbs
+        }
+    }
+
     private fun handleTextAction(action: TextAction, isSelecting: Boolean): Boolean {
         val ic = currentInputConnection ?: return false
         val isCursorMoveOnly = !isSelecting && when (action) {
@@ -3428,16 +3479,24 @@ class KiebordService : InputMethodService() {
                 } else {
                     val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
                     if (extracted != null && extracted.text != null) {
-                        val textLen = extracted.text.length
+                        // ExtractedText offsets are relative to startOffset;
+                        // setSelection/selectionAnchor are absolute. In a
+                        // long document (partial extracted text) mixing the
+                        // two jumped the cursor near the document start.
+                        val base = extracted.startOffset.coerceAtLeast(0)
+                        val text = extracted.text
+                        val textLen = text.length
                         val start = extracted.selectionStart.coerceIn(0, textLen)
                         val end = extracted.selectionEnd.coerceIn(0, textLen)
                         if (isSelecting) {
-                            val anchor = selectionAnchor ?: start
-                            val cur = selectionCursor ?: if (start == end) start else if (anchor == start) end else start
+                            val anchor = selectionAnchor ?: (base + start)
+                            val curAbs = selectionCursor ?: (base + if (start == end) start else if (anchor == base + start) end else start)
+                            val cur = curAbs - base
                             if (cur <= 0) {
                                 false
                             } else {
-                                val newCur = (cur - 1).coerceIn(0, textLen)
+                                val step = if (cur >= 2 && Character.isSurrogatePair(text[cur - 2], text[cur - 1])) 2 else 1
+                                val newCur = base + (cur - step).coerceIn(0, textLen)
                                 selectionAnchor = anchor
                                 selectionCursor = newCur
                                 ic.setSelection(minOf(anchor, newCur), maxOf(anchor, newCur))
@@ -3446,10 +3505,11 @@ class KiebordService : InputMethodService() {
                         } else {
                             selectionAnchor = null
                             selectionCursor = null
-                            if (start <= 0 && end <= 0) {
+                            if (base + start <= 0 && base + end <= 0) {
                                 false
                             } else {
-                                val newPos = if (start != end) start else (start - 1).coerceIn(0, textLen)
+                                val step = if (start >= 2 && Character.isSurrogatePair(text[start - 2], text[start - 1])) 2 else 1
+                                val newPos = base + if (start != end) start else (start - step).coerceIn(0, textLen)
                                 lastKnownSelStart = newPos
                                 lastKnownSelEnd = newPos
                                 ic.setSelection(newPos, newPos)
@@ -3485,16 +3545,20 @@ class KiebordService : InputMethodService() {
                 } else {
                     val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
                     if (extracted != null && extracted.text != null) {
-                        val textLen = extracted.text.length
+                        val base = extracted.startOffset.coerceAtLeast(0)
+                        val text = extracted.text
+                        val textLen = text.length
                         val start = extracted.selectionStart.coerceIn(0, textLen)
                         val end = extracted.selectionEnd.coerceIn(0, textLen)
                         if (isSelecting) {
-                            val anchor = selectionAnchor ?: start
-                            val cur = selectionCursor ?: if (start == end) end else if (anchor == end) start else end
+                            val anchor = selectionAnchor ?: (base + start)
+                            val curAbs = selectionCursor ?: (base + if (start == end) end else if (anchor == base + end) start else end)
+                            val cur = curAbs - base
                             if (cur >= textLen) {
                                 false
                             } else {
-                                val newCur = (cur + 1).coerceIn(0, textLen)
+                                val step = if (cur + 1 < textLen && Character.isSurrogatePair(text[cur], text[cur + 1])) 2 else 1
+                                val newCur = base + (cur + step).coerceIn(0, textLen)
                                 selectionAnchor = anchor
                                 selectionCursor = newCur
                                 ic.setSelection(minOf(anchor, newCur), maxOf(anchor, newCur))
@@ -3506,7 +3570,8 @@ class KiebordService : InputMethodService() {
                             if (start >= textLen && end >= textLen) {
                                 false
                             } else {
-                                val newPos = if (start != end) end else (end + 1).coerceIn(0, textLen)
+                                val step = if (end + 1 < textLen && Character.isSurrogatePair(text[end], text[end + 1])) 2 else 1
+                                val newPos = base + if (start != end) end else (end + step).coerceIn(0, textLen)
                                 lastKnownSelStart = newPos
                                 lastKnownSelEnd = newPos
                                 ic.setSelection(newPos, newPos)
@@ -3525,13 +3590,21 @@ class KiebordService : InputMethodService() {
                 }
             }
             TextAction.MOVE_UP -> {
-                selectionAnchor = null
-                selectionCursor = null
+                // Keep the anchor while selecting: nulling it made the
+                // next Left/Right re-derive it from the selection edge
+                // and expand instead of shrinking toward the anchor.
+                if (!isSelecting) {
+                    selectionAnchor = null
+                    selectionCursor = null
+                }
                 val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
                 if (extracted != null && extracted.text != null) {
+                    val base = extracted.startOffset.coerceAtLeast(0)
                     val text = extracted.text.toString()
                     val start = extracted.selectionStart.coerceIn(0, text.length)
-                    val firstLine = !text.substring(0, start).contains('\n')
+                    // "First line" is only knowable when the extracted
+                    // window starts at the document start.
+                    val firstLine = base == 0 && !text.substring(0, start).contains('\n')
                     if (firstLine && start <= 0) {
                         false
                     } else if (firstLine && !isSelecting) {
@@ -3539,6 +3612,7 @@ class KiebordService : InputMethodService() {
                         true
                     } else {
                         sendNavKeyEvent(ic, KeyEvent.KEYCODE_DPAD_UP, isSelecting)
+                        if (isSelecting) updateSelectionCursorAfterNav(ic)
                         true
                     }
                 } else {
@@ -3552,20 +3626,24 @@ class KiebordService : InputMethodService() {
                 }
             }
             TextAction.MOVE_DOWN -> {
-                selectionAnchor = null
-                selectionCursor = null
+                if (!isSelecting) {
+                    selectionAnchor = null
+                    selectionCursor = null
+                }
                 val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
                 if (extracted != null && extracted.text != null) {
+                    val base = extracted.startOffset.coerceAtLeast(0)
                     val text = extracted.text.toString()
                     val end = extracted.selectionEnd.coerceIn(0, text.length)
                     val lastLine = !text.substring(end).contains('\n')
-                    if (lastLine && end >= text.length) {
+                    if (lastLine && end >= text.length && base == 0) {
                         false
-                    } else if (lastLine && !isSelecting) {
+                    } else if (lastLine && !isSelecting && base == 0) {
                         ic.setSelection(text.length, text.length)
                         true
                     } else {
                         sendNavKeyEvent(ic, KeyEvent.KEYCODE_DPAD_DOWN, isSelecting)
+                        if (isSelecting) updateSelectionCursorAfterNav(ic)
                         true
                     }
                 } else {
@@ -3583,9 +3661,10 @@ class KiebordService : InputMethodService() {
                 if (extracted != null && extracted.text != null) {
                     val text = extracted.text.toString()
                     val textLen = text.length
+                    val base = extracted.startOffset.coerceAtLeast(0)
                     val start = extracted.selectionStart.coerceIn(0, textLen)
                     val end = extracted.selectionEnd.coerceIn(0, textLen)
-                    val cur = if (isSelecting) (selectionCursor ?: start) else start
+                    val cur = if (isSelecting) ((selectionCursor ?: (base + start)) - base) else start
                     if (cur <= 0) {
                         false
                     } else {
@@ -3601,14 +3680,14 @@ class KiebordService : InputMethodService() {
                             false
                         } else {
                             if (isSelecting) {
-                                val anchor = selectionAnchor ?: start
+                                val anchor = selectionAnchor ?: (base + start)
                                 selectionAnchor = anchor
-                                selectionCursor = target
-                                ic.setSelection(minOf(anchor, target), maxOf(anchor, target))
+                                selectionCursor = base + target
+                                ic.setSelection(minOf(anchor, base + target), maxOf(anchor, base + target))
                             } else {
                                 selectionAnchor = null
                                 selectionCursor = null
-                                ic.setSelection(target, target)
+                                ic.setSelection(base + target, base + target)
                             }
                             true
                         }
@@ -3628,9 +3707,10 @@ class KiebordService : InputMethodService() {
                 if (extracted != null && extracted.text != null) {
                     val text = extracted.text.toString()
                     val textLen = text.length
+                    val base = extracted.startOffset.coerceAtLeast(0)
                     val start = extracted.selectionStart.coerceIn(0, textLen)
                     val end = extracted.selectionEnd.coerceIn(0, textLen)
-                    val cur = if (isSelecting) (selectionCursor ?: end) else end
+                    val cur = if (isSelecting) ((selectionCursor ?: (base + end)) - base) else end
                     if (cur >= textLen) {
                         false
                     } else {
@@ -3646,14 +3726,14 @@ class KiebordService : InputMethodService() {
                             false
                         } else {
                             if (isSelecting) {
-                                val anchor = selectionAnchor ?: start
+                                val anchor = selectionAnchor ?: (base + start)
                                 selectionAnchor = anchor
-                                selectionCursor = target
-                                ic.setSelection(minOf(anchor, target), maxOf(anchor, target))
+                                selectionCursor = base + target
+                                ic.setSelection(minOf(anchor, base + target), maxOf(anchor, base + target))
                             } else {
                                 selectionAnchor = null
                                 selectionCursor = null
-                                ic.setSelection(target, target)
+                                ic.setSelection(base + target, base + target)
                             }
                             true
                         }
@@ -3673,9 +3753,10 @@ class KiebordService : InputMethodService() {
                 if (extracted != null && extracted.text != null) {
                     val text = extracted.text.toString()
                     val textLen = text.length
+                    val base = extracted.startOffset.coerceAtLeast(0)
                     val start = extracted.selectionStart.coerceIn(0, textLen)
                     val end = extracted.selectionEnd.coerceIn(0, textLen)
-                    val cur = if (isSelecting) (selectionCursor ?: start) else start
+                    val cur = if (isSelecting) ((selectionCursor ?: (base + start)) - base) else start
                     if (cur <= 0) {
                         false
                     } else {
@@ -3685,14 +3766,14 @@ class KiebordService : InputMethodService() {
                             false
                         } else {
                             if (isSelecting) {
-                                val anchor = selectionAnchor ?: start
+                                val anchor = selectionAnchor ?: (base + start)
                                 selectionAnchor = anchor
-                                selectionCursor = target
-                                ic.setSelection(minOf(anchor, target), maxOf(anchor, target))
+                                selectionCursor = base + target
+                                ic.setSelection(minOf(anchor, base + target), maxOf(anchor, base + target))
                             } else {
                                 selectionAnchor = null
                                 selectionCursor = null
-                                ic.setSelection(target, target)
+                                ic.setSelection(base + target, base + target)
                             }
                             true
                         }
@@ -3712,9 +3793,10 @@ class KiebordService : InputMethodService() {
                 if (extracted != null && extracted.text != null) {
                     val text = extracted.text.toString()
                     val textLen = text.length
+                    val base = extracted.startOffset.coerceAtLeast(0)
                     val start = extracted.selectionStart.coerceIn(0, textLen)
                     val end = extracted.selectionEnd.coerceIn(0, textLen)
-                    val cur = if (isSelecting) (selectionCursor ?: end) else end
+                    val cur = if (isSelecting) ((selectionCursor ?: (base + end)) - base) else end
                     if (cur >= textLen) {
                         false
                     } else {
@@ -3724,14 +3806,14 @@ class KiebordService : InputMethodService() {
                             false
                         } else {
                             if (isSelecting) {
-                                val anchor = selectionAnchor ?: start
+                                val anchor = selectionAnchor ?: (base + start)
                                 selectionAnchor = anchor
-                                selectionCursor = target
-                                ic.setSelection(minOf(anchor, target), maxOf(anchor, target))
+                                selectionCursor = base + target
+                                ic.setSelection(minOf(anchor, base + target), maxOf(anchor, base + target))
                             } else {
                                 selectionAnchor = null
                                 selectionCursor = null
-                                ic.setSelection(target, target)
+                                ic.setSelection(base + target, base + target)
                             }
                             true
                         }
@@ -3751,11 +3833,12 @@ class KiebordService : InputMethodService() {
                 if (isSelecting) {
                     // Only enable select mode without selecting any text to the left.
                     if (extracted != null && extracted.text != null) {
+                        val base = extracted.startOffset.coerceAtLeast(0)
                         val textLen = extracted.text.length
                         val start = extracted.selectionStart.coerceIn(0, textLen)
                         val end = extracted.selectionEnd.coerceIn(0, textLen)
-                        selectionAnchor = start
-                        selectionCursor = end
+                        selectionAnchor = base + start
+                        selectionCursor = base + end
                     } else {
                         selectionAnchor = null
                         selectionCursor = null
@@ -3764,7 +3847,8 @@ class KiebordService : InputMethodService() {
                     selectionAnchor = null
                     selectionCursor = null
                     if (extracted != null && extracted.text != null) {
-                        val end = extracted.selectionEnd.coerceIn(0, extracted.text.length)
+                        val end = extracted.startOffset.coerceAtLeast(0) +
+                            extracted.selectionEnd.coerceIn(0, extracted.text.length)
                         ic.setSelection(end, end)
                     } else {
                         sendNavKeyEvent(ic, KeyEvent.KEYCODE_DPAD_RIGHT, false)
@@ -3773,9 +3857,20 @@ class KiebordService : InputMethodService() {
                 true
             }
             TextAction.SELECT_ALL -> {
-                selectionAnchor = null
-                selectionCursor = null
                 ic.performContextMenuAction(android.R.id.selectAll)
+                // Anchor at selection start, cursor at end: nulling both
+                // made Left/Right after Select-all dead (anchor re-derived
+                // as the edge being moved).
+                val ext = ic.getExtractedText(ExtractedTextRequest(), 0)
+                if (ext != null && ext.text != null) {
+                    val base = ext.startOffset.coerceAtLeast(0)
+                    val textLen = ext.text.length
+                    selectionAnchor = base + ext.selectionStart.coerceIn(0, textLen)
+                    selectionCursor = base + ext.selectionEnd.coerceIn(0, textLen)
+                } else {
+                    selectionAnchor = null
+                    selectionCursor = null
+                }
                 true
             }
             TextAction.CUT -> {
@@ -4056,6 +4151,16 @@ class KiebordService : InputMethodService() {
     }
 
     private fun handleCandidateSelect(candidate: SuggestionCandidate) {
+        // Defensive: a stale suggestion must never commit into a
+        // password/direct-commit field.
+        val selectEditorInfo = currentEditorInfoState ?: currentInputEditorInfo
+        if (InputModeResolver.isPasswordField(selectEditorInfo) ||
+            InputModeResolver.isDirectCommit(selectEditorInfo)) {
+            activeSuggestions = emptyList()
+            rawNextWordPredictions = emptyList()
+            nextWordManualShiftActive = false
+            return
+        }
         performKeyFeedback()
         lastDeletedBatchState = null
         if (PredefinedLayouts.isBornoEasy(activeLayout.id)) {
@@ -4298,6 +4403,7 @@ class KiebordService : InputMethodService() {
 
         gestureCommitJob?.cancel()
         val gestureSession = inputSessionId
+        val gestureLayoutId = activeLayout.id
         val gestureSelStart = lastKnownSelStart
         val gestureSelEnd = lastKnownSelEnd
         gestureCommitJob = serviceScope.launch(kotlinx.coroutines.Dispatchers.Default) {
@@ -4320,6 +4426,8 @@ class KiebordService : InputMethodService() {
                 // the word must not land in the new place.
                 val nowInfo = currentEditorInfoState ?: currentInputEditorInfo
                 val stillSamePlace = gestureSession == inputSessionId &&
+                    gestureLayoutId == activeLayout.id &&
+                    preferencesState.gestureTypingEnabled &&
                     gestureSelStart == lastKnownSelStart && gestureSelEnd == lastKnownSelEnd &&
                     !InputModeResolver.isPasswordField(nowInfo) &&
                     !InputModeResolver.isDirectCommit(nowInfo)
@@ -4421,6 +4529,16 @@ class KiebordService : InputMethodService() {
 
     private fun refreshNextWordSuggestionCasing() {
         if (rawNextWordPredictions.isEmpty() || !activeLayout.hasShiftKey()) return
+        val editorInfo = currentEditorInfoState ?: currentInputEditorInfo
+        if (!preferencesState.suggestionsEnabled ||
+            InputModeResolver.isPasswordField(editorInfo) ||
+            InputModeResolver.isDirectCommit(editorInfo) ||
+            InputModeResolver.shouldSuppressSuggestions(editorInfo)) {
+            rawNextWordPredictions = emptyList()
+            nextWordManualShiftActive = false
+            activeSuggestions = emptyList()
+            return
+        }
         val formattedMerged = rawNextWordPredictions.map {
             com.codepotro.borno.feature.ime.action.SuggestionCasingUtils.formatNextWordCandidate(
                 word = it,

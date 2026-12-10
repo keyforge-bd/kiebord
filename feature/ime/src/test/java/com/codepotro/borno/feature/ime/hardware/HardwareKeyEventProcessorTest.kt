@@ -20,6 +20,7 @@ class HardwareKeyEventProcessorTest {
         override var isComposing: Boolean = false
         var passwordOrNull: Boolean = false
         var directCommit: Boolean = false
+        var rawPassthrough: Boolean = false
         var precededByDigit: Boolean = false
 
         val typedChars = mutableListOf<String>()
@@ -30,6 +31,7 @@ class HardwareKeyEventProcessorTest {
 
         override fun isPasswordOrNullInput(): Boolean = passwordOrNull
         override fun isDirectCommitEditor(): Boolean = directCommit
+        override fun isRawPassthroughEditor(): Boolean = rawPassthrough
         override fun isPrecededByDigit(): Boolean = precededByDigit
 
         override fun handleHardwareCharacter(text: String) {
@@ -151,6 +153,18 @@ class HardwareKeyEventProcessorTest {
             buffer = BengaliBstiEngine.applyBstiRules(buffer, ch.codePointAt(0), isTraditionalMode = true)
         }
         assertEquals("কি", buffer)
+    }
+
+    @Test
+    fun banglaLayoutRawPassthroughEditorPassesThrough() {
+        // Terminal/number field with Bangla layout active: hardware keys
+        // must reach the app raw, not layout-mapped/transliterated.
+        val host = FakeHost().apply { rawPassthrough = true; directCommit = true }
+        val processor = HardwareKeyEventProcessor(host)
+
+        assertFalse(processor.onKeyDown(key(KeyEvent.KEYCODE_L, 'l')))
+        assertFalse(processor.onKeyDown(key(KeyEvent.KEYCODE_S, 's')))
+        assertTrue(host.typedChars.isEmpty())
     }
 
     @Test

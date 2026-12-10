@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Auto Backup (Android 11 and below): settings/themes may back up, but
+     clipboard history and the encrypted API-key stores must never leave
+     this phone (the Keystore key does not transfer, so a restored
+     ciphertext is undecryptable yet looked "saved"). -->
+<full-backup-content>
+    <exclude domain="file" path="kiebord_clipboard_v1.json" />
+    <exclude domain="file" path="kiebord_clipboard_v1.tmp" />
+    <exclude domain="sharedpref" path="gemini_key_store.xml" />
+    <exclude domain="sharedpref" path="groq_key_store.xml" />
+</full-backup-content>
