@@ -16,6 +16,18 @@ import org.json.JSONObject
  * No token in the app: the GitHub API for a public repo needs no auth.
  * Privacy: the only request is "latest release?" — no user data is sent.
  *
+ * Two separate channels (user 2026-12-10: "amar ta alada, sobar ta alada"):
+ *  - Public channel (everyone, default): promoted releases only, found
+ *    via releases.atom. Test builds are NEVER offered here.
+ *  - Test channel (only the user's phone, hidden opt-in: tap the
+ *    "Current version" line in Settings > About 7 times): CI uploads
+ *    every new build to ONE fixed prerelease tagged [TEST_CHANNEL_TAG]
+ *    carrying test-channel.json + the APK. The tag does not match the
+ *    v<code>-<name> format, so even old public updaters parsing the
+ *    atom feed skip it — a test build cannot leak to public users.
+ *    After the user tests and approves, scripts/promote-release.sh
+ *    publishes that same APK as the public Latest release.
+ *
  * Release tag format (set by CI): v<versionCode>-<versionName>
  * e.g. v48-0.3.6-screenshot.19
  */
@@ -25,10 +37,14 @@ object UpdateChecker {
     // Atom feed instead of api.github.com: no unauthenticated rate limit.
     private const val LATEST_RELEASE_FEED =
         "https://github.com/$RELEASES_REPO/releases.atom"
+    const val TEST_CHANNEL_TAG = "test-channel"
+    private const val TEST_CHANNEL_JSON_URL =
+        "https://github.com/$RELEASES_REPO/releases/download/$TEST_CHANNEL_TAG/test-channel.json"
     const val AUTO_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000 // once a day
     private const val MAX_APK_BYTES = 150L * 1024 * 1024
     private const val PREFS = "update_check"
     private const val KEY_LAST_CHECK = "last_check_ms"
+    private const val KEY_TEST_CHANNEL = "test_channel_enabled"
 
     data class ReleaseInfo(
         val versionCode: Int,
@@ -36,7 +52,8 @@ object UpdateChecker {
         val apkUrl: String,
         val apkName: String,
         val sizeBytes: Long,
-        val notes: String
+        val notes: String,
+        val isTest: Boolean = false
     )
 
     // ---- Pure logic (unit-tested) ----
@@ -79,7 +96,51 @@ object UpdateChecker {
         return null
     }
 
+    /**
+     * Parses the test-channel manifest CI uploads next to the test APK:
+     * {"versionCode":90,"versionName":"0.3.30","apkName":"Kiebord-0-3-30.apk"}
+     * The APK name must be exactly the constructed dash name for the
+     * version, so a tampered manifest cannot point the installer at an
+     * arbitrary file. Returns null on anything unexpected.
+     */
+    fun parseTestChannelJson(json: String): ReleaseInfo? {
+        val root = try { JSONObject(json) } catch (_: Exception) { return null }
+        val code = root.optInt("versionCode", -1)
+        val name = root.optString("versionName").trim()
+        val apkName = root.optString("apkName").trim()
+        if (code <= 0 || name.isBlank()) return null
+        if (apkName != apkFileName(name)) return null
+        return ReleaseInfo(
+            versionCode = code,
+            versionName = name,
+            apkUrl = "https://github.com/$RELEASES_REPO/releases/download/" +
+                "$TEST_CHANNEL_TAG/$apkName",
+            apkName = apkName,
+            sizeBytes = root.optLong("sizeBytes", -1L),
+            notes = "",
+            isTest = true
+        )
+    }
+
+    /** Newer of the public/test candidates; public wins ties (promoted). */
+    fun pickNewer(public: ReleaseInfo?, test: ReleaseInfo?): ReleaseInfo? = when {
+        public == null -> test
+        test == null -> public
+        test.versionCode > public.versionCode -> test
+        else -> public
+    }
+
     // ---- Android side ----
+
+    /** Test channel is OFF by default; only the user's phone opts in. */
+    fun testChannelEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_TEST_CHANNEL, false)
+
+    fun setTestChannelEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_TEST_CHANNEL, enabled).apply()
+    }
 
     fun currentVersionCode(context: Context): Int {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -102,11 +163,61 @@ object UpdateChecker {
     }
 
     /**
-     * Fetches the latest release. Blocking — call from IO dispatcher.
+     * Fetches the latest release for THIS phone's channel. Blocking —
+     * call from IO dispatcher. Public channel (default): promoted
+     * releases only. Test channel (user's phone only): also checks the
+     * test-channel manifest and offers whichever is newer, so a test
+     * build appears in his About/notification while everyone else
+     * keeps seeing only the public Latest. A test-feed failure never
+     * hides a public update.
+     */
+    fun fetchLatestRelease(context: Context): ReleaseInfo? {
+        val public = fetchLatestPublicRelease(context)
+        if (!testChannelEnabled(context)) return public
+        val test = try {
+            fetchTestChannelRelease()
+        } catch (_: Exception) {
+            null
+        }
+        return pickNewer(public, test)
+    }
+
+    /** Test-channel manifest fetch. Blocking — call from IO dispatcher. */
+    private fun fetchTestChannelRelease(): ReleaseInfo? {
+        val connection = (URL(TEST_CHANNEL_JSON_URL).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 15_000
+            instanceFollowRedirects = true
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "Kiebord-UpdateCheck/1.0 (Android)")
+        }
+        try {
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) return null
+            val body = connection.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(4096)
+                var total = 0
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    if (total > 64 * 1024) return null
+                    out.write(buffer, 0, read)
+                }
+                out.toString(Charsets.UTF_8.name())
+            }
+            return parseTestChannelJson(body)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /**
+     * Fetches the latest PUBLIC release. Blocking — call from IO.
      * Returns null when there is no release yet (404) or no APK asset.
      * Throws on network/HTTP errors so UI can show a retry message.
      */
-    fun fetchLatestRelease(context: Context): ReleaseInfo? {
+    private fun fetchLatestPublicRelease(context: Context): ReleaseInfo? {
         var lastError: Exception? = null
         repeat(2) { attempt ->
             try {

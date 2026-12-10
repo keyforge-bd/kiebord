@@ -133,37 +133,47 @@ jobs:
           path: artifacts/*.apk
           if-no-files-found: error
 
-      # TEST-FIRST release flow (user decision 2026-12-10): every build
-      # lands in the releases repo as a DRAFT release. Drafts are not
-      # public, not in releases.atom, and never "Latest", so the in-app
-      # updater/notification cannot offer a test build to anyone. The
-      # APK is delivered to the user first (chat / draft asset download);
-      # only after he tests and approves is the SAME draft promoted to
-      # public Latest with scripts/promote-release.sh <tag>. Never add
-      # --latest or drop --draft here.
-      # Tag format v<versionCode>-<versionName> is parsed by the app.
-      - name: Upload APK as DRAFT test release (not public)
+      # TEST-FIRST, TWO CHANNELS (user 2026-12-10: "amar ta alada,
+      # sobar ta alada" — his build in his About, everyone else's
+      # separate):
+      #  - Every build uploads to ONE fixed prerelease tagged
+      #    "test-channel" (test-channel.json + APK, replaced each
+      #    build). The tag does not match v<code>-<name>, so public
+      #    updaters parsing releases.atom skip it — test builds are
+      #    never offered to public users, old app versions included.
+      #  - Only a phone with the hidden test channel ON (tap
+      #    "Current version" in About 7 times) checks that manifest,
+      #    so the test build appears in the user's About/notification.
+      #  - After he tests and approves, scripts/promote-release.sh
+      #    v<code>-<version> publishes the SAME APK as public Latest.
+      # Never create a v<code>-<version> release here.
+      - name: Upload APK to test channel (not public, not latest)
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           VERSION: ${{ steps.apk.outputs.version }}
           CODE: ${{ steps.apk.outputs.code }}
         run: |
           TAG="v${CODE}-${VERSION}"
-          # Single asset: dash name (Kiebord-0-3-11.apk), the only dot is
-          # before .apk. Updater constructs this exact name.
-          APK="artifacts/Kiebord-${VERSION//./-}.apk"
-          NOTES="Kiebord ${VERSION} (versionCode ${CODE}) — signed universal ARM APK (arm64-v8a + armeabi-v7a, works on 32-bit Android Go phones). Install over the previous version; settings and clipboard stay."
+          APK_NAME="Kiebord-${VERSION//./-}.apk"
+          APK="artifacts/$APK_NAME"
+          # Refuse to overwrite an already-promoted public release.
           if gh release view "$TAG" --repo keyforge-bd/kiebord-releases > /dev/null 2>&1; then
-            IS_DRAFT=$(gh release view "$TAG" --repo keyforge-bd/kiebord-releases --json isDraft --jq .isDraft)
-            if [ "$IS_DRAFT" != "true" ]; then
-              echo "::error::$TAG is already PUBLIC (promoted). Refusing to overwrite a public release asset with a test build. Bump the version instead."
-              exit 1
-            fi
-            gh release upload "$TAG" "$APK" --repo keyforge-bd/kiebord-releases --clobber
-            gh release edit "$TAG" --repo keyforge-bd/kiebord-releases \
-              --title "Kiebord ${VERSION} (test — awaiting approval)" --notes "$NOTES"
-          else
-            gh release create "$TAG" "$APK" --repo keyforge-bd/kiebord-releases \
-              --title "Kiebord ${VERSION} (test — awaiting approval)" --notes "$NOTES" --draft
+            echo "::error::$TAG already exists as a release (promoted public or old draft). Bump the version instead of overwriting."
+            exit 1
           fi
-          echo "Draft test release $TAG uploaded (NOT public, NOT latest). Promote after user approval: scripts/promote-release.sh $TAG"
+          SIZE=$(stat -c%s "$APK")
+          printf '{"versionCode":%s,"versionName":"%s","apkName":"%s","sizeBytes":%s}\n'             "$CODE" "$VERSION" "$APK_NAME" "$SIZE" > artifacts/test-channel.json
+          cat artifacts/test-channel.json
+          NOTES="Kiebord test channel — latest test build ${VERSION} (versionCode ${CODE}), awaiting user approval. Public users get promoted releases only; this prerelease is checked only by a phone with the test channel enabled."
+          if gh release view test-channel --repo keyforge-bd/kiebord-releases > /dev/null 2>&1; then
+            gh release upload test-channel "$APK" artifacts/test-channel.json               --repo keyforge-bd/kiebord-releases --clobber
+            gh release edit test-channel --repo keyforge-bd/kiebord-releases               --title "Kiebord test channel (${VERSION})" --notes "$NOTES" --prerelease
+          else
+            gh release create test-channel "$APK" artifacts/test-channel.json               --repo keyforge-bd/kiebord-releases               --title "Kiebord test channel (${VERSION})" --notes "$NOTES" --prerelease
+          fi
+          # Keep only the newest test APK on the channel.
+          gh api "repos/keyforge-bd/kiebord-releases/releases/tags/test-channel"             --jq ".assets[] | select(.name | endswith(\".apk\")) | select(.name != \"$APK_NAME\") | .id" |
+          while read -r ASSET_ID; do
+            [ -n "$ASSET_ID" ] && gh api -X DELETE               "repos/keyforge-bd/kiebord-releases/releases/assets/$ASSET_ID" || true
+          done
+          echo "Test build $TAG on test channel (NOT public, NOT latest). Promote after user approval: scripts/promote-release.sh $TAG"

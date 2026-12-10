@@ -3,6 +3,7 @@ package com.codepotro.borno.kiebord.update
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -67,6 +68,13 @@ fun UpdateCheckCard(modifier: Modifier = Modifier) {
     var notificationsOn by remember {
         mutableStateOf(UpdateNotification.notificationsEnabled(context))
     }
+    // Test channel (user's phone only): hidden opt-in, tap the
+    // "Current version" line 7 times. Default OFF = public channel,
+    // test builds are never offered. See UpdateChecker.
+    var testChannelOn by remember {
+        mutableStateOf(UpdateChecker.testChannelEnabled(context))
+    }
+    var versionTapCount by remember { mutableIntStateOf(0) }
     // Permission is requested ONLY from this Settings button tap,
     // never on first open (user removed the first-open prompt).
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -149,8 +157,36 @@ fun UpdateCheckCard(modifier: Modifier = Modifier) {
             Text(
                 text = "Current version ${UpdateChecker.currentVersionName(context)}",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.clickable {
+                    versionTapCount++
+                    if (versionTapCount >= 7) {
+                        versionTapCount = 0
+                        testChannelOn = !testChannelOn
+                        UpdateChecker.setTestChannelEnabled(context, testChannelOn)
+                        check()
+                    }
+                }
             )
+            if (testChannelOn) {
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Test channel: On — test builds appear here",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = {
+                        testChannelOn = false
+                        UpdateChecker.setTestChannelEnabled(context, false)
+                        check()
+                    }) { Text("Turn off") }
+                }
+            }
             Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -205,8 +241,9 @@ fun UpdateCheckCard(modifier: Modifier = Modifier) {
                 }
                 is UpdateState.Available -> {
                     Text(
-                        "New version ${s.release.versionName} available" +
-                            formatSize(s.release.sizeBytes),
+                        "New version ${s.release.versionName}" +
+                            (if (s.release.isTest) " (test)" else "") +
+                            " available" + formatSize(s.release.sizeBytes),
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium
                     )
@@ -314,7 +351,8 @@ fun UpdateAutoCheckDialog() {
         text = {
             Column {
                 Text(
-                    "Kiebord ${release.versionName} is available" +
+                    "Kiebord ${release.versionName}" +
+                        (if (release.isTest) " (test)" else "") + " is available" +
                         formatSize(release.sizeBytes) +
                         ". Settings and clipboard stay as they are."
                 )

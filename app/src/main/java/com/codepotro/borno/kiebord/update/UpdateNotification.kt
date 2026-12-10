@@ -188,7 +188,7 @@ object UpdateNotification {
             )
         ) return
         if (!notificationsEnabled(context)) return
-        notifyUpdate(context, release.versionName)
+        notifyUpdate(context, release.versionName + if (release.isTest) " (test)" else "")
         prefs.edit().putInt(KEY_NOTIFIED_VERSION, release.versionCode).apply()
     }
 

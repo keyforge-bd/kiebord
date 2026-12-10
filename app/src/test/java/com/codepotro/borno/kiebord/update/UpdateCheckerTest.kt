@@ -54,6 +54,62 @@ class UpdateCheckerTest {
     }
 
     @Test
+    fun parseTestChannelJson_valid() {
+        val info = UpdateChecker.parseTestChannelJson(
+            """{"versionCode":90,"versionName":"0.3.30","apkName":"Kiebord-0-3-30.apk","sizeBytes":34944049}"""
+        )
+        assertEquals(90, info?.versionCode)
+        assertEquals("0.3.30", info?.versionName)
+        assertEquals(true, info?.isTest)
+        assertEquals(
+            "https://github.com/keyforge-bd/kiebord-releases/releases/download/" +
+                "test-channel/Kiebord-0-3-30.apk",
+            info?.apkUrl
+        )
+    }
+
+    @Test
+    fun parseTestChannelJson_rejectsTamperedOrBroken() {
+        // APK name must be the constructed dash name for the version.
+        assertNull(UpdateChecker.parseTestChannelJson(
+            """{"versionCode":90,"versionName":"0.3.30","apkName":"evil.apk"}"""))
+        assertNull(UpdateChecker.parseTestChannelJson(
+            """{"versionCode":0,"versionName":"0.3.30","apkName":"Kiebord-0-3-30.apk"}"""))
+        assertNull(UpdateChecker.parseTestChannelJson("not json"))
+        assertNull(UpdateChecker.parseTestChannelJson("{}"))
+    }
+
+    @Test
+    fun pickNewer_testOnlyWhenStrictlyNewer() {
+        fun rel(code: Int, test: Boolean) = UpdateChecker.ReleaseInfo(
+            code, "0.3.$code", "https://example.invalid/x.apk",
+            "Kiebord-0-3-$code.apk", -1L, "", test
+        )
+        assertEquals(90, UpdateChecker.pickNewer(rel(88, false), rel(90, true))?.versionCode)
+        assertEquals(false, UpdateChecker.pickNewer(rel(90, false), rel(90, true))?.isTest)
+        assertEquals(90, UpdateChecker.pickNewer(rel(90, false), rel(89, true))?.versionCode)
+        assertEquals(90, UpdateChecker.pickNewer(null, rel(90, true))?.versionCode)
+        assertEquals(88, UpdateChecker.pickNewer(rel(88, false), null)?.versionCode)
+        assertNull(UpdateChecker.pickNewer(null, null))
+    }
+
+    @Test
+    fun parseReleaseAtom_ignoresTestChannelEntry() {
+        // The fixed test-channel prerelease sits in the same atom feed;
+        // its tag must never be picked as a public update (this is what
+        // keeps test builds away from public users, old updaters too).
+        val xml = """
+            <feed>
+              <entry><link href="https://github.com/keyforge-bd/kiebord-releases/releases/tag/test-channel"/></entry>
+              <entry><link href="https://github.com/keyforge-bd/kiebord-releases/releases/tag/v88-0.3.28"/></entry>
+            </feed>
+        """.trimIndent()
+        val info = UpdateChecker.parseReleaseAtom(xml)
+        assertEquals(88, info?.versionCode)
+        assertEquals(false, info?.isTest)
+    }
+
+    @Test
     fun notifyOncePerNewVersion() {
         assertTrue(UpdateNotification.shouldNotify(73, 74, 0))
         assertFalse(UpdateNotification.shouldNotify(73, 74, 74))
