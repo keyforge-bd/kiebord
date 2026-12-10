@@ -216,6 +216,9 @@ fun UpdateAutoCheckDialog() {
     var downloading by remember { mutableStateOf(false) }
     var downloadPercent by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
+    // Downloaded APK kept when install permission is missing, so granting
+    // it and coming back offers Install instead of a dead end + re-download.
+    var downloadedFile by remember { mutableStateOf<java.io.File?>(null) }
 
     LaunchedEffect(Unit) {
         if (!UpdateChecker.shouldAutoCheck(
@@ -269,6 +272,17 @@ fun UpdateAutoCheckDialog() {
             Button(
                 enabled = !downloading,
                 onClick = {
+                    val ready = downloadedFile
+                    if (ready != null && ready.exists()) {
+                        if (UpdateChecker.canInstallPackages(context)) {
+                            available = null
+                            downloadedFile = null
+                            UpdateChecker.installApk(context, ready)
+                        } else {
+                            UpdateChecker.openInstallPermissionSettings(context)
+                        }
+                        return@Button
+                    }
                     downloading = true
                     error = null
                     downloadPercent = 0
@@ -280,10 +294,13 @@ fun UpdateAutoCheckDialog() {
                                 }
                             }
                             downloading = false
-                            available = null
                             if (UpdateChecker.canInstallPackages(context)) {
+                                available = null
                                 UpdateChecker.installApk(context, file)
                             } else {
+                                downloadedFile = file
+                                error = "Downloaded. Allow installing apps from Kiebord, " +
+                                    "then tap Install."
                                 UpdateChecker.openInstallPermissionSettings(context)
                             }
                         } catch (e: Exception) {
@@ -292,7 +309,7 @@ fun UpdateAutoCheckDialog() {
                         }
                     }
                 }
-            ) { Text("Download & install") }
+            ) { Text(if (downloadedFile != null) "Install" else "Download & install") }
         },
         dismissButton = {
             TextButton(

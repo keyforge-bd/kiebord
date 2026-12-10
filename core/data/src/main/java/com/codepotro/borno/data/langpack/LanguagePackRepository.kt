@@ -197,6 +197,14 @@ class LanguagePackRepository internal constructor(
     fun installPack(inputStream: InputStream): Result<LanguagePackMetadata> {
         return runCatching {
             val tempDir = File(langpacksDir, ".tmp_install_${UUID.randomUUID()}").apply { mkdirs() }
+            // Rollback state: a failed upgrade must not destroy the
+            // working pack. The old pack dir and any layout/rule files
+            // we overwrite are backed up until the install succeeds.
+            var backupPackDir: File? = null
+            var targetPackDir: File? = null
+            var swappedIn = false
+            val overwrittenBackups = mutableListOf<Pair<File, File?>>()
+            val fileBackupDir = File(langpacksDir, ".tmp_backup_${UUID.randomUUID()}")
             try {
                 unzipWithZipSlipProtection(inputStream, tempDir)
 
@@ -214,46 +222,88 @@ class LanguagePackRepository internal constructor(
                 require(safeId.matches(meta.id)) { "Invalid pack id: ${meta.id}" }
                 require(safeId.matches(meta.language)) { "Invalid pack language: ${meta.language}" }
 
-                val targetPackDir = requireNotNull(childInside(langpacksDir, meta.id)) {
+                val target = requireNotNull(childInside(langpacksDir, meta.id)) {
                     "Invalid pack id: ${meta.id}"
                 }
-                if (targetPackDir.exists()) {
-                    targetPackDir.deleteRecursively()
+                targetPackDir = target
+                if (target.exists()) {
+                    val backup = File(langpacksDir, ".bak_${meta.id}_${UUID.randomUUID()}")
+                    if (target.renameTo(backup)) {
+                        backupPackDir = backup
+                    } else {
+                        target.copyRecursively(backup, overwrite = true)
+                        backupPackDir = backup
+                        target.deleteRecursively()
+                    }
                 }
 
-                if (!tempDir.renameTo(targetPackDir)) {
-                    targetPackDir.mkdirs()
-                    tempDir.copyRecursively(targetPackDir, overwrite = true)
+                swappedIn = true
+                if (!tempDir.renameTo(target)) {
+                    target.mkdirs()
+                    tempDir.copyRecursively(target, overwrite = true)
                     tempDir.deleteRecursively()
                 }
 
-                val layoutsSourceDir = File(targetPackDir, "layouts")
-                if (layoutsSourceDir.exists() && layoutsSourceDir.isDirectory) {
-                    val layoutFiles = layoutsSourceDir.listFiles { f -> f.extension == "json" } ?: emptyArray()
-                    for (layoutFile in layoutFiles) {
-                        val destLayout = File(customLayoutsDir, layoutFile.name)
-                        layoutFile.copyTo(destLayout, overwrite = true)
+                fun copyWithBackup(sourceDir: File, destDir: File, jsonOnly: Boolean) {
+                    if (!sourceDir.exists() || !sourceDir.isDirectory) return
+                    val files = sourceDir.listFiles { f ->
+                        f.isFile && (!jsonOnly || f.extension == "json")
+                    } ?: emptyArray()
+                    for (file in files) {
+                        val dest = File(destDir, file.name)
+                        val backupFile = if (dest.exists()) {
+                            fileBackupDir.mkdirs()
+                            File(fileBackupDir, "${destDir.name}_${file.name}").also {
+                                dest.copyTo(it, overwrite = true)
+                            }
+                        } else null
+                        overwrittenBackups.add(dest to backupFile)
+                        file.copyTo(dest, overwrite = true)
                     }
                 }
-
-                val rulesSourceDir = File(targetPackDir, "rules")
-                if (rulesSourceDir.exists() && rulesSourceDir.isDirectory) {
-                    val ruleFiles = rulesSourceDir.listFiles() ?: emptyArray()
-                    for (ruleFile in ruleFiles) {
-                        val destRule = File(customRulesDir, ruleFile.name)
-                        ruleFile.copyTo(destRule, overwrite = true)
-                    }
-                }
+                copyWithBackup(File(target, "layouts"), customLayoutsDir, jsonOnly = true)
+                copyWithBackup(File(target, "rules"), customRulesDir, jsonOnly = false)
 
                 clearPackUninstalled(meta.id)
                 reloadInstalledCache()
                 onInvalidateLayouts()
 
+                backupPackDir?.deleteRecursively()
+                fileBackupDir.deleteRecursively()
                 meta
             } catch (t: Throwable) {
-                if (tempDir.exists()) {
-                    tempDir.deleteRecursively()
+                // Restore overwritten layout/rule files, then the old pack.
+                for ((dest, backupFile) in overwrittenBackups.asReversed()) {
+                    runCatching {
+                        if (backupFile != null && backupFile.exists()) {
+                            backupFile.copyTo(dest, overwrite = true)
+                        } else {
+                            dest.delete()
+                        }
+                    }
                 }
+                val target = targetPackDir
+                val backup = backupPackDir
+                if (target != null && backup != null && backup.exists()) {
+                    runCatching {
+                        target.deleteRecursively()
+                        if (!backup.renameTo(target)) {
+                            backup.copyRecursively(target, overwrite = true)
+                            backup.deleteRecursively()
+                        }
+                        reloadInstalledCache()
+                        onInvalidateLayouts()
+                    }
+                } else if (target != null && backup == null && swappedIn) {
+                    // Fresh install failed midway: drop the partial pack.
+                    runCatching {
+                        target.deleteRecursively()
+                        reloadInstalledCache()
+                        onInvalidateLayouts()
+                    }
+                }
+                if (tempDir.exists()) tempDir.deleteRecursively()
+                if (fileBackupDir.exists()) fileBackupDir.deleteRecursively()
                 throw t
             }
         }
@@ -265,12 +315,35 @@ class LanguagePackRepository internal constructor(
         val resolvedPackId = pack?.id ?: packId
         val targetPackDir = childInside(langpacksDir, resolvedPackId) ?: return false
 
+        // Layout/rule files live in shared dirs keyed by bare filename.
+        // If another installed pack ships/references the same filename,
+        // deleting it would break that pack: restore its copy instead,
+        // or keep the file when it only references the name.
+        fun removeSharedFile(subdir: String, fileName: String, destDir: File) {
+            val dest = childInside(destDir, fileName) ?: return
+            val otherDirs = langpacksDir.listFiles { f ->
+                f.isDirectory && !f.name.startsWith(".") && f.name != resolvedPackId
+            } ?: emptyArray()
+            for (other in otherDirs) {
+                val otherCopy = File(File(other, subdir), fileName)
+                if (otherCopy.exists() && otherCopy.isFile) {
+                    runCatching { otherCopy.copyTo(dest, overwrite = true) }
+                    return
+                }
+            }
+            if (subdir == "layouts") {
+                val layoutName = fileName.removeSuffix(".json")
+                val referencedByOther = metadataCache.values.any {
+                    it.id != resolvedPackId && layoutName in it.layouts
+                }
+                if (referencedByOther) return
+            }
+            if (dest.exists()) dest.delete()
+        }
+
         if (pack != null) {
             for (layoutName in pack.layouts) {
-                val layoutFile = childInside(customLayoutsDir, "$layoutName.json") ?: continue
-                if (layoutFile.exists()) {
-                    layoutFile.delete()
-                }
+                removeSharedFile("layouts", "$layoutName.json", customLayoutsDir)
             }
         }
 
@@ -278,10 +351,7 @@ class LanguagePackRepository internal constructor(
         if (targetLayoutsDir.exists() && targetLayoutsDir.isDirectory) {
             val layoutFiles = targetLayoutsDir.listFiles { f -> f.extension == "json" } ?: emptyArray()
             for (layoutFile in layoutFiles) {
-                val destLayout = File(customLayoutsDir, layoutFile.name)
-                if (destLayout.exists()) {
-                    destLayout.delete()
-                }
+                removeSharedFile("layouts", layoutFile.name, customLayoutsDir)
             }
         }
 
@@ -289,10 +359,7 @@ class LanguagePackRepository internal constructor(
         if (targetRulesDir.exists() && targetRulesDir.isDirectory) {
             val ruleFiles = targetRulesDir.listFiles() ?: emptyArray()
             for (ruleFile in ruleFiles) {
-                val destRule = File(customRulesDir, ruleFile.name)
-                if (destRule.exists()) {
-                    destRule.delete()
-                }
+                if (ruleFile.isFile) removeSharedFile("rules", ruleFile.name, customRulesDir)
             }
         }
 
@@ -307,6 +374,7 @@ class LanguagePackRepository internal constructor(
     suspend fun fetchCatalog(catalogUrl: String = DEFAULT_CATALOG_URL): Result<List<PackCatalogEntry>> = withContext(Dispatchers.IO) {
         runCatching {
             val url = URL(catalogUrl)
+            require(url.protocol == "https") { "Catalog URL must be https" }
             val connection = (url.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 10000
                 readTimeout = 15000
@@ -315,8 +383,17 @@ class LanguagePackRepository internal constructor(
             }
 
             connection.inputStream.use { stream ->
-                val body = stream.bufferedReader(Charsets.UTF_8).readText()
-                json.decodeFromString<List<PackCatalogEntry>>(body)
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                var total = 0L
+                while (true) {
+                    val read = stream.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    require(total <= 5L * 1024 * 1024) { "Catalog is too large" }
+                    out.write(buffer, 0, read)
+                }
+                json.decodeFromString<List<PackCatalogEntry>>(out.toString(Charsets.UTF_8.name()))
             }
         }
     }
@@ -329,6 +406,9 @@ class LanguagePackRepository internal constructor(
             val tempDownloadFile = File(langpacksDir, ".tmp_dl_${UUID.randomUUID()}.bornolang")
             try {
                 val url = URL(entry.downloadUrl)
+                // Packs install layouts/rules/dictionaries; never fetch
+                // them over plaintext (sha256 may be empty in catalog).
+                require(url.protocol == "https") { "Pack download URL must be https" }
                 val connection = (url.openConnection() as HttpURLConnection).apply {
                     connectTimeout = 15000
                     readTimeout = 30000
@@ -347,11 +427,14 @@ class LanguagePackRepository internal constructor(
                             var downloaded: Long = 0L
 
                             while (input.read(buffer).also { read = it } != -1) {
+                                downloaded += read
+                                require(downloaded <= 50L * 1024 * 1024) {
+                                    "Language pack download is too large"
+                                }
                                 digest.update(buffer, 0, read)
                                 output.write(buffer, 0, read)
-                                downloaded += read
                                 if (totalBytes > 0) {
-                                    onProgress(downloaded.toFloat() / totalBytes)
+                                    onProgress((downloaded.toFloat() / totalBytes).coerceIn(0f, 1f))
                                 }
                             }
                         }

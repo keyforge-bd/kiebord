@@ -124,12 +124,27 @@ fun AppearanceThemesScreen(
     fun processThemeUri(uri: Uri, onCompleted: (() -> Unit)? = null) {
         scope.launch {
             try {
+                // Capped read (picker is */*): a huge/wrong file must show
+                // "Invalid theme file", not OOM-crash before the zip caps
+                // in parseThemeBytes ever run.
                 val bytes = withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(uri)?.use { stream ->
-                        stream.readBytes()
+                        val out = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        var total = 0L
+                        while (true) {
+                            val read = stream.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            require(total <= 50L * 1024 * 1024) { "Theme file is too large" }
+                            out.write(buffer, 0, read)
+                        }
+                        out.toByteArray()
                     }
                 }
-                if (bytes != null && bytes.isNotEmpty()) {
+                if (bytes.isNullOrEmpty()) {
+                    Toast.makeText(context, "Invalid theme file: empty file", Toast.LENGTH_LONG).show()
+                } else {
                     val parseResult = withContext(Dispatchers.IO) {
                         themeRepo.parseThemeBytes(bytes)
                     }

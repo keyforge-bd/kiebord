@@ -792,7 +792,7 @@ fun PreferencesScreen(
                                                 else setRequestProperty("x-goog-api-key", key.filter { !it.isWhitespace() })
                                             }
                                             conn.outputStream.use { it.write(
-                                                (if (isGroq) "{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with OK\"}],\"max_tokens\":8}"
+                                                (if (isGroq) "{\"model\":" + org.json.JSONObject.quote(model) + ",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with OK\"}],\"max_tokens\":8}"
                                                  else "{\"contents\":[{\"parts\":[{\"text\":\"Reply with OK\"}]}],\"generationConfig\":{\"maxOutputTokens\":8}}")
                                                     .toByteArray(Charsets.UTF_8)) }
                                             val code = conn.responseCode

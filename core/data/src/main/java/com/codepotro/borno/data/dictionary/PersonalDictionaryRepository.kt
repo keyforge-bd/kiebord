@@ -345,9 +345,23 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
         replaceExisting: Boolean = false
     ): Result<PersonalDictImportResult> = withContext(Dispatchers.IO) {
         try {
-            val content = BufferedReader(InputStreamReader(inputStream, StandardCharsets.UTF_8)).use {
-                it.readText()
+            // Capped read: the picker accepts */*, so a huge/wrong file
+            // must fail with the error dialog, not OOM-crash the app
+            // (OutOfMemoryError is not caught by catch (Exception)).
+            val contentBytes = run {
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                var total = 0L
+                while (true) {
+                    val read = inputStream.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    require(total <= MAX_IMPORT_BYTES) { "Dictionary file is too large" }
+                    out.write(buffer, 0, read)
+                }
+                out.toByteArray()
             }
+            val content = String(contentBytes, StandardCharsets.UTF_8)
             if (content.isBlank()) {
                 return@withContext Result.failure(IllegalArgumentException("Empty input file"))
             }
@@ -366,6 +380,16 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
             var updatedCount = 0
             var skippedDuplicates = 0
 
+            // Duplicate lookup by (word, shortcut, language) key — the
+            // old per-candidate entriesMap.values.find made large imports
+            // O(n^2).
+            fun dupKey(word: String, shortcut: String?, lang: String) =
+                Triple(word, shortcut, lang.trim().lowercase())
+            val existingByKey = HashMap<Triple<String, String?, String>, PersonalDictionaryEntry>()
+            for (entry in entriesMap.values) {
+                existingByKey[dupKey(entry.word, entry.shortcut, entry.language)] = entry
+            }
+
             for (candidate in parsedEntries) {
                 val cleanWord = PersonalDictionaryEntry.normalizeWord(candidate.word)
                 if (cleanWord.isEmpty()) continue
@@ -373,29 +397,32 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
                 val cleanShortcut = PersonalDictionaryEntry.normalizeShortcut(candidate.shortcut)
                 val cleanLang = candidate.language.lowercase().trim().ifEmpty { PersonalDictionaryEntry.LANG_ALL }
 
-                // Check for duplicate or existing match (matching word, shortcut, and language)
-                val existing = entriesMap.values.find {
-                    it.word.equals(cleanWord, ignoreCase = false) &&
-                            it.shortcut == cleanShortcut &&
-                            it.language.equals(cleanLang, ignoreCase = true)
-                }
+                val key = dupKey(cleanWord, cleanShortcut, cleanLang)
+                val existing = existingByKey[key]
 
                 if (existing != null) {
                     if (replaceExisting) {
-                        entriesMap[existing.id] = existing.copy(timestamp = candidate.timestamp)
+                        val updated = existing.copy(timestamp = candidate.timestamp)
+                        entriesMap[existing.id] = updated
+                        existingByKey[key] = updated
                         updatedCount++
                     } else {
                         skippedDuplicates++
                     }
                 } else {
+                    // Always mint a fresh id: preserving the file's id let
+                    // a candidate with an existing entry's id (but a
+                    // different word) silently overwrite that entry while
+                    // its old shortcut stayed in the index until restart.
                     val newEntry = candidate.copy(
-                        id = if (candidate.id.isNotBlank()) candidate.id else java.util.UUID.randomUUID().toString(),
+                        id = java.util.UUID.randomUUID().toString(),
                         word = cleanWord,
                         shortcut = cleanShortcut,
                         language = cleanLang
                     )
                     entriesMap[newEntry.id] = newEntry
                     addEntryToIndices(newEntry)
+                    existingByKey[key] = newEntry
                     importedCount++
                 }
             }
@@ -620,6 +647,8 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
     }
 
     companion object {
+        private const val MAX_IMPORT_BYTES = 20L * 1024 * 1024
+
         @Volatile
         private var instance: PersonalDictionaryRepository? = null
 

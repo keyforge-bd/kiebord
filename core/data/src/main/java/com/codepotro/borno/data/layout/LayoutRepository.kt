@@ -79,6 +79,19 @@ class LayoutRepository private constructor(private val context: Context) {
 
     fun getCachedAvailableLayouts(): List<LayoutItemMeta>? = cachedAvailableLayouts
 
+    private val predefinedIds: Set<String> by lazy {
+        PredefinedLayouts.allPredefined.map { it.id }.toSet()
+    }
+
+    // Layout ids become filenames (custom layouts, pack layouts): only a
+    // single safe segment may ever reach File()/assets paths.
+    private fun isSafeLayoutId(id: String): Boolean =
+        Regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$").matches(id)
+
+    private fun cacheIfNotPredefined(key: String, layout: KeyboardLayoutDef) {
+        if (key !in predefinedIds) cache[key] = layout
+    }
+
     fun getLayout(id: String): KeyboardLayoutDef {
         cache[id]?.let { return it }
 
@@ -86,7 +99,7 @@ class LayoutRepository private constructor(private val context: Context) {
             id,
             id.removePrefix("bn_"),
             "bn_$id"
-        ).distinct()
+        ).distinct().filter { isSafeLayoutId(it) }
 
         // 1. Check user custom files
         for (name in candidates) {
@@ -94,10 +107,13 @@ class LayoutRepository private constructor(private val context: Context) {
             if (customFile.exists()) {
                 try {
                     val layout = json.decodeFromString<KeyboardLayoutDef>(customFile.readText(Charsets.UTF_8))
-                    cache[id] = layout
-                    cache[layout.id] = layout
-                    layout.effectiveSymbolsLayout()?.let { cache[it.id] = it }
-                    layout.effectiveMoreSymbolsLayout()?.let { cache[it.id] = it }
+                    // A custom/pack file must not hijack a predefined
+                    // layout in cache via a mismatched internal id
+                    // (file anything.json with id "en_qwerty").
+                    cacheIfNotPredefined(id, layout)
+                    if (layout.id == name) cacheIfNotPredefined(layout.id, layout)
+                    layout.effectiveSymbolsLayout()?.let { cacheIfNotPredefined(it.id, it) }
+                    layout.effectiveMoreSymbolsLayout()?.let { cacheIfNotPredefined(it.id, it) }
                     return layout
                 } catch (_: Exception) {}
             }
@@ -110,11 +126,11 @@ class LayoutRepository private constructor(private val context: Context) {
                 context.assets.open(assetPath).use { stream ->
                     val content = stream.bufferedReader(Charsets.UTF_8).readText()
                     val layout = json.decodeFromString<KeyboardLayoutDef>(content)
-                    cache[id] = layout
-                    cache[layout.id] = layout
-                    cache[name] = layout
-                    layout.effectiveSymbolsLayout()?.let { cache[it.id] = it }
-                    layout.effectiveMoreSymbolsLayout()?.let { cache[it.id] = it }
+                    cacheIfNotPredefined(id, layout)
+                    if (layout.id == name) cacheIfNotPredefined(layout.id, layout)
+                    cacheIfNotPredefined(name, layout)
+                    layout.effectiveSymbolsLayout()?.let { cacheIfNotPredefined(it.id, it) }
+                    layout.effectiveMoreSymbolsLayout()?.let { cacheIfNotPredefined(it.id, it) }
                     return layout
                 }
             } catch (_: Exception) {}
@@ -218,25 +234,33 @@ class LayoutRepository private constructor(private val context: Context) {
     fun importLayout(jsonContent: String): Result<KeyboardLayoutDef> {
         return runCatching {
             val layout = json.decodeFromString<KeyboardLayoutDef>(jsonContent)
-            require(layout.id.isNotBlank()) { "Layout id must not be blank" }
+            require(isSafeLayoutId(layout.id)) { "Invalid layout id: ${layout.id}" }
+            require(layout.id !in predefinedIds) { "Layout id is reserved: ${layout.id}" }
             require(layout.rows.isNotEmpty()) { "Layout must contain at least one row" }
             val file = File(customLayoutsDir, "${layout.id}.json")
             file.writeText(jsonContent, Charsets.UTF_8)
             cache[layout.id] = layout
-            layout.effectiveSymbolsLayout()?.let { cache[it.id] = it }
-            layout.effectiveMoreSymbolsLayout()?.let { cache[it.id] = it }
+            layout.effectiveSymbolsLayout()?.let { cacheIfNotPredefined(it.id, it) }
+            layout.effectiveMoreSymbolsLayout()?.let { cacheIfNotPredefined(it.id, it) }
             cachedAvailableLayouts = null
             layout
         }
     }
 
     fun deleteCustomLayout(id: String): Boolean {
+        if (!isSafeLayoutId(id)) return false
         val file = File(customLayoutsDir, "$id.json")
         val deleted = file.delete()
         if (deleted) {
-            val removed = cache.remove(id)
-            removed?.effectiveSymbolsLayout()?.let { cache.remove(it.id) }
-            removed?.effectiveMoreSymbolsLayout()?.let { cache.remove(it.id) }
+            if (id !in predefinedIds) {
+                val removed = cache.remove(id)
+                removed?.effectiveSymbolsLayout()?.let {
+                    if (it.id !in predefinedIds) cache.remove(it.id)
+                }
+                removed?.effectiveMoreSymbolsLayout()?.let {
+                    if (it.id !in predefinedIds) cache.remove(it.id)
+                }
+            }
             cachedAvailableLayouts = null
         }
         return deleted

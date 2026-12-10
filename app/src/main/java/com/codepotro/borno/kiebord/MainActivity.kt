@@ -128,11 +128,10 @@ class MainActivity : ComponentActivity() {
         }
         preferencesRepo = KiebordPreferencesRepository.getInstance(this)
         updateImeStatus()
-        if (isImeEnabledState && isImeSelectedState && !preferencesRepo.isSetupCompletedSync()) {
-            lifecycleScope.launch {
-                preferencesRepo.updateSetupCompleted(true)
-            }
-        }
+        // NOTE: do not auto-mark setup complete just because the IME is
+        // enabled+selected. Onboarding has layout/preference steps after
+        // that point; auto-completing here (on every recreation, e.g.
+        // rotation mid-onboarding) silently skipped them forever.
 
         setContent {
             val preferences by preferencesRepo.preferencesFlow.collectAsState(
@@ -394,9 +393,10 @@ fun KiebordSettingsApp(
     onFinishOnboarding: (showNumberRow: Boolean, showSecondaryKeys: Boolean, showKeyBorders: Boolean) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    // setupCompleted is the sole source of truth: enabled+selected only
+    // means onboarding reached its middle steps, not that it finished.
     val isSetupFinished = preferences.setupCompleted ||
-        preferencesRepo.isSetupCompletedSync() ||
-        (isImeEnabled && isImeSelected)
+        preferencesRepo.isSetupCompletedSync()
 
     var currentScreen by remember {
         val target = navigationTarget

@@ -599,7 +599,12 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
             val distinctIds = orderedIds.distinct() + missingEnabled
             prefs[PreferencesKeys.ENABLED_LAYOUT_IDS] = distinctIds.toSet()
             prefs[PreferencesKeys.ENABLED_LAYOUT_ORDER] = distinctIds.joinToString(",")
-            prefs[PreferencesKeys.PRIMARY_LAYOUT_ID] = distinctIds.first()
+            // Reordering must not clobber a tap-set Default that is not
+            // first in the list; only fall back when it is gone.
+            val currentPrimary = prefs[PreferencesKeys.PRIMARY_LAYOUT_ID]
+            prefs[PreferencesKeys.PRIMARY_LAYOUT_ID] =
+                if (currentPrimary != null && currentPrimary in distinctIds) currentPrimary
+                else distinctIds.first()
         }
     }
 
@@ -793,16 +798,23 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
     }
 
     suspend fun updateTranslatorGeminiModel(model: String) {
+        // Same validation as the read path: storing a model the reader
+        // rejects (gemini-2.5*, gemini-flash-latest, non-gemini) made the
+        // setting look saved, then silently revert to the default.
+        val clean = model.trim().removePrefix("models/")
+            .takeIf { it.startsWith("gemini-") && it != "gemini-flash-latest" && !it.startsWith("gemini-2.5") }
+            ?: "gemini-3.5-flash-lite"
         context.kiebordDataStore.edit {
-            it[PreferencesKeys.TRANSLATOR_GEMINI_MODEL] =
-                model.trim().ifBlank { "gemini-3.5-flash-lite" }
+            it[PreferencesKeys.TRANSLATOR_GEMINI_MODEL] = clean
         }
     }
 
     suspend fun updateTranslatorGroqModel(model: String) {
+        val clean = model.trim()
+            .takeIf { it.isNotBlank() && !it.startsWith("gemini") && !it.startsWith("llama") }
+            ?: "openai/gpt-oss-20b"
         context.kiebordDataStore.edit {
-            it[PreferencesKeys.TRANSLATOR_GROQ_MODEL] =
-                model.trim().ifBlank { "openai/gpt-oss-20b" }
+            it[PreferencesKeys.TRANSLATOR_GROQ_MODEL] = clean
         }
     }
 

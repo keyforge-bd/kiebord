@@ -4324,7 +4324,22 @@ class KiebordService : InputMethodService() {
                     !InputModeResolver.isPasswordField(nowInfo) &&
                     !InputModeResolver.isDirectCommit(nowInfo)
                 if (stillSamePlace && candidates.isNotEmpty()) {
-                    val primary = candidates.first()
+                    // Gesture words must follow Shift/auto-cap like typed
+                    // suggestions, and a tap-typed composing prefix is the
+                    // start of this same word, not a separate word.
+                    val translitMgr = getTransliterationManager()
+                    val composingPrefix = when {
+                        composingBuffer.isNotEmpty() -> composingBuffer.toString()
+                        translitMgr.isComposing -> translitMgr.currentRawInput
+                        else -> ""
+                    }
+                    val casedCandidates = candidates.map { cand ->
+                        cand.copy(
+                            text = com.codepotro.borno.feature.ime.action.SuggestionCasingUtils
+                                .formatCandidate(cand.text.trim(), composingPrefix, shiftState)
+                        )
+                    }
+                    val primary = casedCandidates.first()
                     val primaryText = primary.text.trim()
                     val activeLang = activeLayout.language.ifEmpty {
                         if (activeLayout.id.startsWith("bn")) "bn"
@@ -4340,18 +4355,26 @@ class KiebordService : InputMethodService() {
                     )
                     val textToCommit = if (shouldInsertSpace) "$primaryText " else primaryText
                     if (canLearnFromCurrentEditor() && preferencesState.learnedWordsEnabled && primaryText.length >= UserDictionaryRepository.MIN_LEARN_LENGTH) {
-                        val prevWord = getPrecedingWord()
+                        val prevWord = getPrecedingWord(excludeComposing = true)
                         userDictionaryRepo.recordWord(primaryText, prevWord, isGesture = false)
                     }
-                    finishComposing()
+                    // Do NOT finishComposing() first: that commits the
+                    // tap-typed prefix as its own word ("hel" + swipe
+                    // "hello" -> "helhello"). commitText replaces the
+                    // composing region, so just drop our composing state.
+                    if (translitMgr.isComposing) translitMgr.reset()
+                    if (composingBuffer.isNotEmpty()) clearComposingState()
                     lastGestureCommittedWord = textToCommit
                     isGestureAlternativeActive = true
                     ic?.commitText(textToCommit, 1)
+                    if (shiftState == ShiftState.ONE_SHOT) {
+                        shiftState = ShiftState.UNSHIFTED
+                    }
                     if (shouldInsertSpace) {
                         lastSpaceTapTime = SystemClock.uptimeMillis()
                     }
 
-                    activeSuggestions = filterAndMarkCandidates(candidates.take(12))
+                    activeSuggestions = filterAndMarkCandidates(casedCandidates.take(12))
                 }
             }
         }

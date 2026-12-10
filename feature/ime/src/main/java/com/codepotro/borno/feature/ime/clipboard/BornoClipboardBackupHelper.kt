@@ -20,6 +20,8 @@ data class BornoImportResult(
 
 object BornoClipboardBackupHelper {
 
+    private const val MAX_BACKUP_BYTES = 20L * 1024 * 1024
+
     /**
      * Parses a Borno Keyboard clipboard backup (.clip / JSON stream).
      * Supports:
@@ -30,8 +32,20 @@ object BornoClipboardBackupHelper {
      */
     fun parseBornoBackup(inputStream: InputStream): List<BornoImportItem> {
         val items = mutableListOf<BornoImportItem>()
+        // Capped read: picker accepts */*; a huge/wrong file must read as
+        // "invalid backup", not OOM-crash (Error, not caught below).
         val contentBytes = try {
-            inputStream.readBytes()
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            var total = 0L
+            while (true) {
+                val read = inputStream.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > MAX_BACKUP_BYTES) return emptyList()
+                out.write(buffer, 0, read)
+            }
+            out.toByteArray()
         } catch (_: Exception) {
             return emptyList()
         }
