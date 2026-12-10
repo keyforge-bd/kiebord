@@ -1,6 +1,7 @@
 package com.codepotro.borno.feature.ime.ui
 
 import com.codepotro.borno.feature.ime.ui.emoji.emojiGridColumnCount
+import com.codepotro.borno.feature.ime.ui.emoji.emojiSmoothScale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -18,16 +19,24 @@ class NumberPadBackEmojiTest {
     }
 
     @Test
-    fun emojiColumnsKeepGlyphsBigInPortrait() {
-        // 412dp portrait phone: 9 columns of ~44dp cells (was 10 small ones).
-        assertEquals(9, emojiGridColumnCount(412f))
-        assertEquals(8, emojiGridColumnCount(360f))
+    fun emojiColumnsBackToOriginalSizeInPortrait() {
+        // Original size the user asked back (0.3.21): ~40dp cells.
+        assertEquals(10, emojiGridColumnCount(412f))
+        assertEquals(9, emojiGridColumnCount(360f))
     }
 
     @Test
     fun emojiColumnsClampInLandscapeAndTinyWidths() {
-        assertEquals(18, emojiGridColumnCount(800f))
-        assertEquals(22, emojiGridColumnCount(1200f))
-        assertEquals(8, emojiGridColumnCount(200f))
+        assertEquals(20, emojiGridColumnCount(800f))
+        assertEquals(25, emojiGridColumnCount(1200f))
+        assertEquals(9, emojiGridColumnCount(200f))
+    }
+
+    @Test
+    fun emojiSmoothScaleRestoresOriginalGlyphSize() {
+        // 41dp cell at density 3 = 123px, old 6dp inset = 18px.
+        assertEquals(105f / 123f, emojiSmoothScale(123, 18), 0.0001f)
+        assertEquals(1f, emojiSmoothScale(0, 18), 0.0001f)
+        assertEquals(0.5f, emojiSmoothScale(10, 18), 0.0001f)
     }
 }

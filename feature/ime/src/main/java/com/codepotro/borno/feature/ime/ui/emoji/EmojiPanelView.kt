@@ -63,29 +63,75 @@ import com.codepotro.borno.theme.ThemeColorUtils
  * right before the AndroidX EmojiPicker categories.
  */
 /**
- * Sharpens emoji glyph rendering without changing any size: anti-aliased,
- * subpixel, linear-text paint on every TextView inside the picker.
- */
-/**
- * Emoji grid columns for a panel width: ~44dp cells so glyphs render big
- * and sharp (10 columns of small glyphs looked blurry, 0.3.20).
- * Portrait 360-412dp -> 8-9 columns; landscape clamps at 22.
+ * Emoji grid columns for a panel width: ~40dp cells, the original size
+ * (user rejected the bigger 0.3.20 glyphs, 2026-12-10).
+ * Portrait 360-412dp -> 9-10 columns; landscape clamps at 25.
  */
 internal fun emojiGridColumnCount(totalWidthDp: Float): Int =
-    (totalWidthDp / 44f).toInt().coerceIn(8, 22)
+    (totalWidthDp / 40f).toInt().coerceIn(9, 25)
 
-private fun sharpenEmojiTextViews(view: View) {
-    if (view is android.widget.TextView) {
-        view.paint.flags = view.paint.flags or
-            android.graphics.Paint.ANTI_ALIAS_FLAG or
-            android.graphics.Paint.SUBPIXEL_TEXT_FLAG or
-            android.graphics.Paint.LINEAR_TEXT_FLAG
-    }
-    if (view is ViewGroup) {
-        for (i in 0 until view.childCount) {
-            sharpenEmojiTextViews(view.getChildAt(i))
+/**
+ * Visual scale that brings a full-cell EmojiView back to the original
+ * glyph size (cell minus the old 6dp inset). The view itself renders at
+ * full cell size into a hardware layer, then the GPU downscales it with
+ * bitmap filtering, so edges come out smooth instead of jagged.
+ */
+internal fun emojiSmoothScale(cellPx: Int, insetPx: Int): Float =
+    if (cellPx <= 0) 1f else ((cellPx - insetPx).toFloat() / cellPx).coerceIn(0.5f, 1f)
+
+private val emojiLayerPaint = android.graphics.Paint(
+    android.graphics.Paint.FILTER_BITMAP_FLAG or
+        android.graphics.Paint.ANTI_ALIAS_FLAG
+)
+
+/**
+ * Why edges were jagged even when glyphs were made bigger (checked
+ * 2026-12-10 in the emoji2-emojipicker 1.5.0 AAR): EmojiView is not a
+ * TextView, it draws the emoji at a fixed 30sp into an offscreen bitmap
+ * and then scales that bitmap to the cell with a null paint (no bitmap
+ * filtering), so every non-1:1 scale aliasing-steps the edges. The old
+ * sharpenEmojiTextViews() never even reached the emoji cells.
+ *
+ * Fix without changing glyph size: the cell padding dimen is 0 so the
+ * EmojiView measures at full cell size (rendering near 1:1 into its
+ * hardware layer), then scaleX/scaleY shrink it back to the original
+ * visual size; the filtered GPU downscale smooths the edges.
+ */
+private fun smoothEmojiView(view: View) {
+    // EmojiView is internal in the library's Kotlin metadata, so match by
+    // class name instead of a direct type reference.
+    if (view.javaClass.name != "androidx.emoji2.emojipicker.EmojiView") return
+    view.setLayerType(View.LAYER_TYPE_HARDWARE, emojiLayerPaint)
+    if (view.tag == "kiebord_emoji_smooth") return
+    view.tag = "kiebord_emoji_smooth"
+    view.addOnLayoutChangeListener { v, left, _, right, _, _, _, _, _ ->
+        val cellPx = right - left
+        if (cellPx > 0) {
+            val insetPx = (6 * v.resources.displayMetrics.density).toInt()
+            val scale = emojiSmoothScale(cellPx, insetPx)
+            if (v.scaleX != scale) {
+                v.scaleX = scale
+                v.scaleY = scale
+            }
         }
     }
+}
+
+private fun attachEmojiSmoothing(picker: EmojiPickerView) {
+    val body = picker.findViewById<ViewGroup>(
+        androidx.emoji2.emojipicker.R.id.emoji_picker_body
+    ) ?: return
+    for (i in 0 until body.childCount) smoothEmojiView(body.getChildAt(i))
+    if (body.tag == "kiebord_emoji_smooth") return
+    body.tag = "kiebord_emoji_smooth"
+    // RecyclerView is only a transitive dependency, so use the plain
+    // ViewGroup hierarchy callback; it fires as cells are added/recycled.
+    body.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
+        override fun onChildViewAdded(parent: View?, child: View?) {
+            child?.let { smoothEmojiView(it) }
+        }
+        override fun onChildViewRemoved(parent: View?, child: View?) {}
+    })
 }
 
 private fun attachHeaderControls(
@@ -94,7 +140,7 @@ private fun attachHeaderControls(
     onOpenSearch: () -> Unit,
     colorScheme: KeyboardColorScheme
 ) {
-    sharpenEmojiTextViews(picker)
+    attachEmojiSmoothing(picker)
     try {
         val header = picker.findViewById<View>(androidx.emoji2.emojipicker.R.id.emoji_picker_header) ?: return
         val parent = header.parent as? ViewGroup ?: return
@@ -290,7 +336,7 @@ fun EmojiPanelView(
                             .clickable { onEmojiSelected(emoji) },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(emoji, fontSize = 28.sp, fontFamily = customFont)
+                        Text(emoji, fontSize = 24.sp, fontFamily = customFont)
                     }
                 }
             }
@@ -300,11 +346,8 @@ fun EmojiPanelView(
                 .weight(1f)
         ) {
             val totalWidthDp = maxWidth
-            // Dynamic column calculation:
-            // Cell ~44dp wide so glyphs render bigger and sharper
-            // (10 columns of small glyphs looked blurry, 0.3.20).
-            // In portrait (~360-412dp), this yields 8-9 columns.
-            // In landscape (~700-1000dp), this yields 15-22 columns.
+            // Dynamic column calculation: original ~40dp cells
+            // (9-10 columns portrait, 17-25 landscape).
             val calculatedColumns = remember(totalWidthDp) {
                 emojiGridColumnCount(totalWidthDp.value)
             }

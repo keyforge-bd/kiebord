@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Library-default cell padding: the old 6dp override shrank every glyph
-         ~8dp and made emojis look blurry (0.3.20). -->
-    <dimen name="emoji_picker_emoji_view_padding">2dp</dimen>
+    <!-- 0 so EmojiView measures at full cell size and renders near 1:1;
+         EmojiPanelView scales it back to the original glyph size with a
+         filtered hardware-layer downscale for smooth edges (0.3.21).
+         The old 6dp value is applied as the visual inset there. -->
+    <dimen name="emoji_picker_emoji_view_padding">0dp</dimen>
 </resources>

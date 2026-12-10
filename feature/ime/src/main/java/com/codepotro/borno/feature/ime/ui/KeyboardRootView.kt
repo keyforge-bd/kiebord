@@ -2093,6 +2093,42 @@ fun KeyboardRootView(
                                     maxLines = 1
                                 )
                             }
+                            // Copy pill beside the screenshot pill: both
+                            // show together (user, 2026-12-10), copy text
+                            // ellipsizes to fit the remaining row width.
+                            if (quickPasteClip != null) {
+                                val textToPaste = quickPasteClip.text
+                                val ellipsized = if (textToPaste.length > 20) textToPaste.take(20) + "…" else textToPaste
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .height(pillHeight)
+                                        .clip(CircleShape)
+                                        .background(colorScheme.keyBackground)
+                                        .clickable {
+                                            onPasteClip(textToPaste)
+                                            clipboardManager?.clearQuickPaste()
+                                        }
+                                        .padding(horizontal = (14 * scaleFactor).coerceIn(8f, 16f).dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.Assignment,
+                                        contentDescription = "Quick paste",
+                                        tint = colorScheme.effectiveToolbarForeground,
+                                        modifier = Modifier.size((18 * scaleFactor).coerceIn(12f, 20f).dp)
+                                    )
+                                    Text(
+                                        text = ellipsized,
+                                        color = colorScheme.effectiveToolbarForeground,
+                                        fontSize = pillFontSize,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                             // Screenshot pill + single Undo/Redo pill side
                             // by side (Gboard-style). The X hides only
                             // while the 1-second history pill shows, so
