@@ -680,4 +680,70 @@ class VoicePunctuationTest {
             )
         )
     }
+
+    @Test
+    fun editorMovedMidUtteranceFinalDoesNotDuplicate() {
+        // Bug hunt 2026-12-11: cursor moved mid-utterance dropped
+        // session tracking; the partial was re-anchored at the new
+        // cursor through the append-only path, but the final then
+        // started a fresh session from empty tracked text and
+        // inserted the whole utterance again after the partial.
+        val tracker = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.PAUSE }
+        )
+        var editor = ""
+        var cursor = 0
+        fun apply(edit: VoiceTextEdit) {
+            editor = editor.substring(0, cursor - edit.deleteBeforeCursor) +
+                edit.textToInsert + editor.substring(cursor)
+            cursor = cursor - edit.deleteBeforeCursor + edit.textToInsert.length
+        }
+        val before: (Int) -> String? = { n ->
+            editor.substring(0, cursor).takeLast(n)
+        }
+        apply(tracker.onPartialResult("আমি ঢাকায় থাকি", before, nowMs = 1_000L))
+        assertEquals("আমি ঢাকায় থাকি", editor)
+        // User taps to the start of the field while still speaking.
+        cursor = 0
+        apply(
+            tracker.onPartialResult(
+                "আমি ঢাকায় থাকি তুমি", before, nowMs = 1_500L
+            )
+        )
+        apply(
+            tracker.onFinalResult(
+                "আমি ঢাকায় থাকি তুমি কেমন আছো", before, nowMs = 2_000L
+            )
+        )
+        // One copy at the new cursor (final punctuation applied),
+        // the abandoned provisional partial stays where it was;
+        // no second full copy appended after the partial.
+        assertEquals(
+            "আমি ঢাকায় থাকি, তুমি কেমন আছো? আমি ঢাকায় থাকি",
+            editor
+        )
+    }
+
+    @Test
+    fun modeSwitchGoogleToPauseMidUtteranceDoesNotDuplicate() {
+        // Same root cause: Google-mode partial already in the
+        // editor, then Pause final started a fresh session from
+        // empty tracked text and duplicated the utterance.
+        var mode = VoicePunctuationMode.GOOGLE
+        val tracker = VoiceSessionTracker(punctuationModeProvider = { mode })
+        var editor = ""
+        fun apply(edit: VoiceTextEdit) {
+            editor = editor.dropLast(edit.deleteBeforeCursor) + edit.textToInsert
+        }
+        val before: (Int) -> String? = { n -> editor.takeLast(n) }
+        apply(tracker.onPartialResult("আমি ঢাকায় থাকি", before, nowMs = 1_000L))
+        assertEquals("আমি ঢাকায় থাকি", editor)
+        mode = VoicePunctuationMode.PAUSE
+        apply(
+            tracker.onFinalResult(
+                "আমি ঢাকায় থাকি তুমি কেমন আছো", before, nowMs = 2_000L
+            )
+        )
+        assertEquals("আমি ঢাকায় থাকি, তুমি কেমন আছো? ", editor)
+    }
 }

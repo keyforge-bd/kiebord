@@ -113,6 +113,30 @@ class VoiceSessionTracker(
         sessionStarted = false
     }
 
+    /**
+     * Starts rolling-session tracking if needed. If an utterance
+     * partial is already committed in the editor through the
+     * append-only path (editor moved mid-utterance and the session
+     * was dropped, or the mode switched Google -> Pause/Yellow
+     * mid-utterance), seed the tracked editor text from it:
+     * starting from an empty tracked text made sessionEdit insert
+     * the whole target again after the partial, duplicating the
+     * utterance in the editor.
+     */
+    private fun startSessionIfNeeded(
+        textBeforeCursorProvider: (Int) -> String?
+    ) {
+        if (sessionStarted) return
+        if (activeUtterance.isNotEmpty()) {
+            sessionPrefix = utterancePrefix
+            sessionEditorText = activeUtterance
+        } else {
+            sessionPrefix =
+                if (needsLeadingSpace(textBeforeCursorProvider(1))) " " else ""
+        }
+        sessionStarted = true
+    }
+
     /** Minimal-diff edit to [target]; null if editor moved away. */
     private fun sessionEdit(
         target: String,
@@ -179,11 +203,7 @@ class VoiceSessionTracker(
             applyCommaInsertions(raw)
         }
         if (mode != VoicePunctuationMode.GOOGLE) {
-            if (!sessionStarted) {
-                sessionPrefix =
-                    if (needsLeadingSpace(textBeforeCursorProvider(1))) " " else ""
-                sessionStarted = true
-            }
+            startSessionIfNeeded(textBeforeCursorProvider)
             val sessionText = (sessionFinalSegments + normalized)
                 .joinToString(" ")
             val target = sessionPrefix + analyzeSession(sessionText, isFinal = false)
@@ -240,11 +260,7 @@ class VoiceSessionTracker(
             return VoiceTextEdit.NO_OP
         }
         if (mode != VoicePunctuationMode.GOOGLE) {
-            if (!sessionStarted) {
-                sessionPrefix =
-                    if (needsLeadingSpace(textBeforeCursorProvider(1))) " " else ""
-                sessionStarted = true
-            }
+            startSessionIfNeeded(textBeforeCursorProvider)
             sessionFinalSegments += normalized
             // Re-read the whole session from the beginning: a
             // later chunk can turn an earlier pause-dari inside a

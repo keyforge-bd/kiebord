@@ -56,6 +56,24 @@ class BengaliBstiEngineTest {
     }
 
     @Test
+    fun testExplicitZwjAfterHasantaSurvivesCleanPending() {
+        // Bug hunt 2026-12-11: ক্ + ZWJ (half-form request, ZWNJ
+        // key long-press) was stripped on commit while the ZWNJ
+        // form was preserved.
+        assertEquals(
+            "ক্\u200D",
+            BengaliBstiEngine.cleanPending("ক্\u200D")
+        )
+        assertEquals(
+            "ক্\u200C",
+            BengaliBstiEngine.cleanPending("ক্\u200C")
+        )
+        // A joiner after a plain letter is still dropped.
+        assertEquals("ক", BengaliBstiEngine.cleanPending("ক\u200D"))
+        assertEquals("ক", BengaliBstiEngine.cleanPending("ক\u200C"))
+    }
+
+    @Test
     fun testRaPlusJaPhala() {
         assertEquals("ব়্য", simulateTyping(listOf("র", "্য"), isTraditional = true))
         assertEquals("ব়্য", simulateTyping(listOf("র", "্য"), isTraditional = false))

@@ -73,8 +73,16 @@ object PunctuationPack {
         }
     }
 
+    // Serializes download/install/delete: leaving and re-entering
+    // Settings cancels the UI scope but not the blocking download,
+    // and a second tap used to start a concurrent download writing
+    // the same tmp zip and staging dir, corrupting both installs.
+    private val installLock = Any()
+
     fun delete(context: Context) {
-        packDir(context).deleteRecursively()
+        synchronized(installLock) {
+            packDir(context).deleteRecursively()
+        }
         DebugLog.log(context, "punct pack deleted")
     }
 
@@ -84,6 +92,21 @@ object PunctuationPack {
      * Throws [IOException] on any failure, leaving no partial pack.
      */
     fun downloadAndInstall(context: Context, onProgress: (Int) -> Unit) {
+        synchronized(installLock) {
+            // A concurrent download (screen left and re-entered)
+            // already installed it while this call waited.
+            if (isInstalled(context)) {
+                onProgress(100)
+                return
+            }
+            downloadAndInstallLocked(context, onProgress)
+        }
+    }
+
+    private fun downloadAndInstallLocked(
+        context: Context,
+        onProgress: (Int) -> Unit
+    ) {
         val tmpZip = File(context.cacheDir, "punct-pack-v$PACK_VERSION.zip.tmp")
         try {
             val connection = (URL(PACK_URL).openConnection() as HttpURLConnection).apply {

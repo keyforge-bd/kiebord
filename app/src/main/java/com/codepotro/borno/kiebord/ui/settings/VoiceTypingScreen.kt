@@ -35,6 +35,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +48,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.codepotro.borno.data.prefs.KiebordPreferences
 import com.codepotro.borno.data.voice.PunctuationPack
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -98,8 +100,15 @@ fun VoiceTypingScreen(
         punctInstalled = PunctuationPack.isInstalled(context)
     }
 
+    // Latest mode, readable from the download coroutine: the
+    // captured preferences snapshot never changes mid-download.
+    val latestPunctuationMode by rememberUpdatedState(
+        preferences.voicePunctuationMode
+    )
+
     fun downloadPunctuationModel() {
         if (punctInstalled || punctDownloading) return
+        val modeAtStart = preferences.voicePunctuationMode
         punctDownloading = true
         punctError = false
         punctProgress = 0
@@ -112,10 +121,19 @@ fun VoiceTypingScreen(
                 }
                 punctInstalled = true
                 // Download korle Yellow: a finished download selects
-                // the YellowMIST mode by itself.
-                onUpdateVoicePunctuationMode(
-                    KiebordPreferences.VOICE_PUNCTUATION_YELLOW
-                )
+                // the YellowMIST mode by itself — unless the user
+                // picked Google/Pause while it was downloading;
+                // that explicit choice wins over the auto-select.
+                if (latestPunctuationMode == modeAtStart) {
+                    onUpdateVoicePunctuationMode(
+                        KiebordPreferences.VOICE_PUNCTUATION_YELLOW
+                    )
+                }
+            } catch (e: CancellationException) {
+                // Screen left mid-download: not a download failure
+                // (the blocking download itself continues and the
+                // pack installs; ON_RESUME refreshes the state).
+                throw e
             } catch (_: Throwable) {
                 punctError = true
             } finally {
@@ -131,7 +149,7 @@ fun VoiceTypingScreen(
             punctError = false
             // Yellow cannot run without its model: fall back to the
             // pause rule instead of leaving a dead selection.
-            if (preferences.voicePunctuationMode ==
+            if (latestPunctuationMode ==
                 KiebordPreferences.VOICE_PUNCTUATION_YELLOW
             ) {
                 onUpdateVoicePunctuationMode(

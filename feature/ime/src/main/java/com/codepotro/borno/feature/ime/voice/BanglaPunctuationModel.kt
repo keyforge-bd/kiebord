@@ -41,11 +41,24 @@ class BanglaPunctuationModel(context: Context) {
     private var loadFailed = false
 
     @Volatile
+    private var loadFailedAtMs = 0L
+
+    @Volatile
     private var loading = false
 
     /** Loads the model on a background thread; safe to call repeatedly. */
     fun preload() {
-        if (session != null || loadFailed || loading) return
+        if (session != null || loading) return
+        if (loadFailed) {
+            // A pack deleted and re-downloaded after a load failure
+            // (corrupt file) must get a fresh load attempt: the old
+            // sticky flag blocked the model for the process lifetime
+            // because the not-installed reset below never ran once
+            // the new pack was in place.
+            val modelMtime = PunctuationPack.modelFile(appContext).lastModified()
+            if (modelMtime <= loadFailedAtMs) return
+            loadFailed = false
+        }
         // Pack not downloaded yet: stay on the pause rule. This is
         // not a load failure - after the user downloads the pack in
         // Settings, the next voice start must load it.
@@ -80,6 +93,7 @@ class BanglaPunctuationModel(context: Context) {
                 )
             } catch (t: Throwable) {
                 loadFailed = true
+                loadFailedAtMs = System.currentTimeMillis()
                 DebugLog.log(appContext, "punct model load failed ${t.javaClass.simpleName}")
             } finally {
                 loading = false

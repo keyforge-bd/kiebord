@@ -353,7 +353,10 @@ object BengaliBstiEngine {
         // double-hasanta test.
         var out = text.replace("\u200B", "")
         while (out.isNotEmpty() && (out.last() == '\u200C' || out.last() == '\u200D')) {
-            if (out.last() == '\u200C' && out.length >= 2 &&
+            // Same guard for ZWJ: ক্‍ typed deliberately (ZWNJ key
+            // long-press) asks for the half-form rendering and
+            // must not be stripped on commit either.
+            if (out.length >= 2 &&
                 out[out.lastIndex - 1].code == BENGALI_HASANTA
             ) break
             out = out.dropLast(1)
