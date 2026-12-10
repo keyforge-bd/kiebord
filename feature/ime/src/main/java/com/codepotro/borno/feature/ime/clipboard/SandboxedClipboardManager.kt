@@ -331,8 +331,14 @@ class SandboxedClipboardManager internal constructor(
     ): BornoImportResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
         // Caps: a crafted backup must not wedge history/OOM on load.
         // Excess pinned are demoted to unpinned (50-cap then applies).
+        // Import must not bypass the capture protections: API keys
+        // never enter plaintext history, and unpinned OTPs from a
+        // backup are stale by definition (import refreshed their
+        // timestamp, giving them a new 5 minutes / pinned forever).
         val cappedItems = items.take(MAX_IMPORT_ITEMS)
             .filter { it.text.trim().length <= MAX_CLIP_CHARS }
+            .filter { !looksLikeApiKey(it.text.trim()) }
+            .filter { it.isPinned || !isPotentialOtp(it.text.trim()) }
         if (replaceExisting) {
             clips.clear()
             quickPasteClip = null
@@ -455,14 +461,20 @@ class SandboxedClipboardManager internal constructor(
 
     suspend fun exportClipboardBackup(
         outputStream: java.io.OutputStream
-    ): Result<Int> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    ): Result<Int> {
+        // Snapshot on Main: clips is mutated there, copying it on IO
+        // raced concurrent copy/pin and could fail the export.
+        val snapshot = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+            clips.toList()
+        }
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         runCatching {
-            val snapshot = clips.toList()
             val success = BornoClipboardBackupHelper.writeBornoBackup(snapshot, outputStream)
             if (!success) {
                 throw java.io.IOException("Failed to write clipboard backup to output stream.")
             }
             snapshot.size
+        }
         }
     }
 

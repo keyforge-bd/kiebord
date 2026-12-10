@@ -36,6 +36,7 @@ class HardwareKeyEventProcessorTest {
         override var hardwareEnglishCompose: Boolean = true
         override var hardwareCandidateSelection: Boolean = true
         override var hardwareDoubleSpacePeriod: Boolean = true
+        override var isHardwareCandidateUiVisible: Boolean = true
 
         var candidateCount = 0
         var candidateIndex = -1
@@ -318,6 +319,67 @@ class HardwareKeyEventProcessorTest {
         host.hardwareCandidateSelection = false
         assertFalse(processor.onKeyDown(key(KeyEvent.KEYCODE_TAB)))
         assertFalse(processor.onKeyDown(key(KeyEvent.KEYCODE_1, '!', alt = true)))
+    }
+
+    @Test
+    fun candidateCommitRepeatDoesNotLeakToApp() {
+        val host = FakeHost().apply {
+            isComposing = true
+            candidateCount = 3
+        }
+        val processor = HardwareKeyEventProcessor(host)
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_TAB)))
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_ENTER)))
+        assertEquals(listOf(0), host.selectedCandidates)
+        // Held Enter auto-repeat: swallowed, not a newline/send.
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_ENTER, repeatCount = 1)))
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_ENTER, repeatCount = 2)))
+        assertEquals(listOf(0), host.selectedCandidates)
+        // After key-up, Enter is the app's again.
+        assertTrue(processor.onKeyUp(key(KeyEvent.KEYCODE_ENTER)))
+        assertFalse(processor.onKeyDown(key(KeyEvent.KEYCODE_ENTER)))
+    }
+
+    @Test
+    fun invisibleCandidatesDoNotSwallowKeys() {
+        val host = FakeHost().apply {
+            isComposing = true
+            candidateCount = 3
+            isHardwareCandidateUiVisible = false
+        }
+        val processor = HardwareKeyEventProcessor(host)
+        assertFalse(processor.onKeyDown(key(KeyEvent.KEYCODE_TAB)))
+        assertFalse(processor.onKeyDown(key(KeyEvent.KEYCODE_1, '!', alt = true)))
+        assertTrue(host.selectedCandidates.isEmpty())
+    }
+
+    @Test
+    fun shiftSpacePassesThroughToApp() {
+        val host = FakeHost()
+        val processor = HardwareKeyEventProcessor(host)
+        assertFalse(processor.onKeyDown(key(KeyEvent.KEYCODE_SPACE, ' ', shift = true)))
+        assertEquals(0, host.spacesHandled)
+        // While composing, Shift+Space finishes composing, still raw.
+        host.isComposing = true
+        assertFalse(processor.onKeyDown(key(KeyEvent.KEYCODE_SPACE, ' ', shift = true)))
+        assertEquals(1, host.finishComposingCalls)
+        assertEquals(0, host.spacesHandled)
+    }
+
+    @Test
+    fun altShiftRolloverSwitchesOnlyOnce() {
+        val host = FakeHost().apply { hardwareLayoutSwitchShortcut = "alt_shift" }
+        val processor = HardwareKeyEventProcessor(host)
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_SHIFT_LEFT, shift = true, alt = true)))
+        assertEquals(1, host.switchLayoutCalls)
+        // Other Shift pressed while combo still held: no second switch.
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_SHIFT_RIGHT, shift = true, alt = true)))
+        assertEquals(1, host.switchLayoutCalls)
+        // Release and press again: switches again.
+        processor.onKeyUp(key(KeyEvent.KEYCODE_SHIFT_LEFT, alt = true))
+        processor.onKeyUp(key(KeyEvent.KEYCODE_SHIFT_RIGHT, alt = true))
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_SHIFT_LEFT, shift = true, alt = true)))
+        assertEquals(2, host.switchLayoutCalls)
     }
 
     @Test

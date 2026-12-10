@@ -28,6 +28,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
@@ -105,7 +107,7 @@ fun SuggestionStripView(
         // Dynamically determine visible candidates:
         // Try up to maxVisibleCandidates (4 when enabled or emoji present, else 3) -> 3 -> 2 -> 1.
         // Never truncate any candidate.
-        val visibleCandidates = remember(
+        val computedVisibleCandidates = remember(
             candidates,
             totalWidthPx,
             isScrollableMode,
@@ -202,6 +204,18 @@ fun SuggestionStripView(
             }
         }
 
+        // Hardware Tab highlight must never sit on a candidate the
+        // normal-mode subset hid: swap it into the last slot.
+        val visibleCandidates = if (
+            selectedCandidateIndex in candidates.indices &&
+            candidates[selectedCandidateIndex] !in computedVisibleCandidates &&
+            computedVisibleCandidates.isNotEmpty()
+        ) {
+            computedVisibleCandidates.dropLast(1) + candidates[selectedCandidateIndex]
+        } else {
+            computedVisibleCandidates
+        }
+
         val showExpandBtn = !isScrollableMode && onExpandToggle != null &&
             (candidates.size > visibleCandidates.size || isExpanded)
 
@@ -225,8 +239,16 @@ fun SuggestionStripView(
             if (isScrollableMode) {
                 // Mode 2: Scrollable candidate chips horizontally
                 val scrollState = rememberScrollState()
-                LaunchedEffect(candidates) {
-                    scrollState.scrollTo(0)
+                val chipLeftPx = remember { mutableMapOf<Int, Int>() }
+                LaunchedEffect(candidates, selectedCandidateIndex) {
+                    val selectedLeft = chipLeftPx[selectedCandidateIndex]
+                    if (selectedCandidateIndex >= 0 && selectedLeft != null) {
+                        // Keep the hardware-highlighted chip on screen
+                        // when Tabbing past the viewport.
+                        scrollState.animateScrollTo((selectedLeft - 16).coerceAtLeast(0))
+                    } else if (selectedCandidateIndex < 0) {
+                        scrollState.scrollTo(0)
+                    }
                 }
 
                 Row(
@@ -266,6 +288,10 @@ fun SuggestionStripView(
                             Box(
                                 modifier = Modifier
                                     .fillMaxHeight()
+                                    .onGloballyPositioned { coords ->
+                                        chipLeftPx[index] =
+                                            coords.positionInParent().x.toInt()
+                                    }
                                     .clip(RoundedCornerShape(cornerRadius))
                                     .background(
                                         if (index == selectedCandidateIndex) {

@@ -411,6 +411,12 @@ class KiebordService : InputMethodService() {
     private var hardwareSpaceActive: Boolean = false
     private var hardwareDoubleSpaceAllowed: Boolean = false
     private var lastHardwarePrefsKey: String = ""
+    // After a raw hardware key (support off / English compose off),
+    // onUpdateSelection must not recompose the word or refill
+    // suggestions, or the setting is defeated one letter later.
+    private var hardwareRawPassthroughUntilMs: Long = 0L
+    private var prevHardwareEnabled: Boolean? = null
+    private var prevHardwareCandidateSelection: Boolean? = null
 
     private fun getOrCreateHardwareKeyProcessor(): HardwareKeyEventProcessor {
         return hardwareKeyProcessorInstance ?: HardwareKeyEventProcessor(createHardwareImeHost()).also {
@@ -461,6 +467,9 @@ class KiebordService : InputMethodService() {
             get() = preferencesState.hardwareCandidateSelection
         override val hardwareDoubleSpacePeriod: Boolean
             get() = preferencesState.hardwareDoubleSpacePeriod
+        override val isHardwareCandidateUiVisible: Boolean
+            get() = isInputViewShown && preferencesState.suggestionsEnabled &&
+                !translatorOpen
 
         override fun isPasswordOrNullInput(): Boolean {
             val info = currentEditorInfoState ?: currentInputEditorInfo
@@ -698,20 +707,42 @@ class KiebordService : InputMethodService() {
                     prefs.hardwareCandidateSelection, prefs.hardwareDoubleSpacePeriod
                 ).joinToString("|")
                 if (hardwarePrefsKey != lastHardwarePrefsKey) {
-                    val firstEmission = lastHardwarePrefsKey.isEmpty()
                     lastHardwarePrefsKey = hardwarePrefsKey
                     if (!prefs.hardwareKeyboardEnabled) {
                         hardwareKeyProcessorInstance?.reset()
                         hardwareCandidateIndex = -1
                         hardwareForceExpandSoftKeyboard = false
+                        // Turning support off mid-word must not leave a
+                        // live composing span + candidate bar behind
+                        // for raw keys to edit around.
+                        if (prevHardwareEnabled == true) {
+                            finishComposing()
+                            activeSuggestions = emptyList()
+                        }
                     }
-                    if (!firstEmission) {
-                        // Bar/full-keyboard/hidden choice may have changed.
-                        try {
-                            updateInputViewShown()
-                            window?.window?.decorView?.requestLayout()
-                        } catch (_: Exception) {}
+                    if (!prefs.hardwareCandidateSelection &&
+                        prevHardwareCandidateSelection == true
+                    ) {
+                        hardwareCandidateIndex = -1
                     }
+                    if (!prefs.hardwareShowToolbar &&
+                        !prefs.hardwareShowOnScreenKeyboard
+                    ) {
+                        // Expanded bar must not keep the full keyboard
+                        // forced after both show-settings go off.
+                        hardwareForceExpandSoftKeyboard = false
+                    }
+                    prevHardwareEnabled = prefs.hardwareKeyboardEnabled
+                    prevHardwareCandidateSelection = prefs.hardwareCandidateSelection
+                    // Also on first emission: a field opened before
+                    // DataStore emitted was forced into the compact
+                    // bar from default prefs, and skipping the update
+                    // left the full keyboard up when real prefs say
+                    // support/bar/on-screen are off.
+                    try {
+                        updateInputViewShown()
+                        window?.window?.decorView?.requestLayout()
+                    } catch (_: Exception) {}
                 }
                 clipboardManager.updateAutoDeletePolicy(
                     enabled = prefs.autoDeleteRecentClips,
@@ -1223,6 +1254,7 @@ class KiebordService : InputMethodService() {
                     onHistoryRedo = { performHistoryRedo() },
                     onGestureCommit = ::handleGestureCommit,
                     onGestureLivePredict = ::predictLiveGestureCandidate,
+                    suggestionsEnabled = preferencesState.suggestionsEnabled,
                     gestureTypingEnabled = preferencesState.gestureTypingEnabled && activeLayout.isQwertyBased(),
                     showGestureTrail = preferencesState.showGestureTrail,
                     longPressDelayMs = preferencesState.longPressDelayMs.toLong(),
@@ -1390,7 +1422,7 @@ class KiebordService : InputMethodService() {
         // check alone missed new builds). Throttled to 1h here and
         // again in UpdateNotification; silent, no user data.
         val nowMs = System.currentTimeMillis()
-        if (nowMs - lastUpdateCheckBroadcastMs > 60L * 60 * 1000) {
+        if (nowMs - lastUpdateCheckBroadcastMs > 50L * 60 * 1000) {
             lastUpdateCheckBroadcastMs = nowMs
             try {
                 sendBroadcast(
@@ -1933,6 +1965,11 @@ class KiebordService : InputMethodService() {
         if ((::voiceInputManager.isInitialized && voiceInputManager.isListening) || isApplyingVoiceEdit) {
             return
         }
+        if (SystemClock.uptimeMillis() < hardwareRawPassthroughUntilMs) {
+            // Raw hardware typing: no recompose, no suggestions.
+            if (activeSuggestions.isNotEmpty()) activeSuggestions = emptyList()
+            return
+        }
         if (PredefinedLayouts.isBornoEasy(activeLayout.id) && composingBuffer.isEmpty()) {
             val before = currentInputConnection?.getTextBeforeCursor(10, 0)?.toString() ?: ""
             updateBornoEasyStateFromText(before)
@@ -2253,6 +2290,23 @@ class KiebordService : InputMethodService() {
         if (event != null && event.deviceId != KeyCharacterMap.VIRTUAL_KEYBOARD) {
             if (getOrCreateHardwareKeyProcessor().onKeyDown(keyCode, event)) {
                 return true
+            }
+            val rawPassthrough = !preferencesState.hardwareKeyboardEnabled ||
+                (!preferencesState.hardwareEnglishCompose &&
+                    activeLayout.language == "en")
+            val isModifierOnly = keyCode == KeyEvent.KEYCODE_SHIFT_LEFT ||
+                keyCode == KeyEvent.KEYCODE_SHIFT_RIGHT ||
+                keyCode == KeyEvent.KEYCODE_CTRL_LEFT ||
+                keyCode == KeyEvent.KEYCODE_CTRL_RIGHT ||
+                keyCode == KeyEvent.KEYCODE_ALT_LEFT ||
+                keyCode == KeyEvent.KEYCODE_ALT_RIGHT ||
+                keyCode == KeyEvent.KEYCODE_META_LEFT ||
+                keyCode == KeyEvent.KEYCODE_META_RIGHT ||
+                keyCode == KeyEvent.KEYCODE_CAPS_LOCK
+            if (rawPassthrough && !isModifierOnly) {
+                hardwareRawPassthroughUntilMs = SystemClock.uptimeMillis() + 300L
+                hardwareCandidateIndex = -1
+                if (activeSuggestions.isNotEmpty()) activeSuggestions = emptyList()
             }
         }
         return super.onKeyDown(keyCode, event)
@@ -5016,7 +5070,7 @@ class KiebordService : InputMethodService() {
                     val textToCommit = if (shouldInsertSpace) "$primaryText " else primaryText
                     if (canLearnFromCurrentEditor() && preferencesState.learnedWordsEnabled && primaryText.length >= UserDictionaryRepository.MIN_LEARN_LENGTH) {
                         val prevWord = getPrecedingWord(excludeComposing = true)
-                        userDictionaryRepo.recordWord(primaryText, prevWord, isGesture = false)
+                        userDictionaryRepo.recordWord(primaryText, prevWord, isGesture = true)
                     }
                     // Do NOT finishComposing() first: that commits the
                     // tap-typed prefix as its own word ("hel" + swipe
@@ -5025,7 +5079,7 @@ class KiebordService : InputMethodService() {
                     if (translitMgr.isComposing) translitMgr.reset()
                     if (composingBuffer.isNotEmpty()) clearComposingState()
                     lastGestureCommittedWord = textToCommit
-                    isGestureAlternativeActive = true
+                    isGestureAlternativeActive = preferencesState.suggestionsEnabled
                     captureEdit { ic?.commitText(textToCommit, 1) }
                     if (shiftState == ShiftState.ONE_SHOT) {
                         shiftState = ShiftState.UNSHIFTED
@@ -5034,7 +5088,13 @@ class KiebordService : InputMethodService() {
                         lastSpaceTapTime = SystemClock.uptimeMillis()
                     }
 
-                    activeSuggestions = filterAndMarkCandidates(casedCandidates.take(12))
+                    // Suggestion strip off: commit the word only, do
+                    // not resurrect the alternatives strip.
+                    activeSuggestions = if (preferencesState.suggestionsEnabled) {
+                        filterAndMarkCandidates(casedCandidates.take(12))
+                    } else {
+                        emptyList()
+                    }
                 }
             }
         }

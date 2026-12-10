@@ -28,15 +28,18 @@ object UpdateNotification {
     // New channel id: an existing channel's importance cannot be
     // lowered by the app, so the silent channel needs its own id.
     private const val CHANNEL_ID = "kiebord_updates_silent_v2"
+    private const val OLD_CHANNEL_ID = "kiebord_updates"
     private const val NOTIFICATION_ID = 2401
     private const val REQUEST_CODE = 2401
     private const val PREFS = "update_notification"
     private const val KEY_NEXT_ALARM_MS = "next_alarm_ms"
     private const val KEY_LAST_BG_CHECK_MS = "last_bg_check_ms"
     private const val KEY_NOTIFIED_VERSION = "notified_version_code"
-    // Slightly under a day so the daily alarm is never blocked by
-    // its own previous check drifting a few minutes late.
     private const val BG_CHECK_INTERVAL_MS = 60L * 60 * 1000
+    // Throttle slightly under the alarm interval: an inexact alarm
+    // firing a few minutes early must not waste the tick and gap
+    // successful checks to ~2h.
+    private const val BG_CHECK_THROTTLE_MS = 50L * 60 * 1000
 
     /** Pure logic (unit-tested): notify once per new version. */
     fun shouldNotify(currentVersionCode: Int, releaseVersionCode: Int, lastNotifiedVersionCode: Int): Boolean =
@@ -50,6 +53,25 @@ object UpdateNotification {
     ) {
         val now = System.currentTimeMillis()
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!notificationsEnabled(context)) {
+            // No hourly RTC_WAKEUP for a notification that can never
+            // post. App-open / keyboard-show / Settings grant re-arm
+            // once notifications are enabled.
+            try {
+                val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                alarm.cancel(
+                    PendingIntent.getBroadcast(
+                        context, REQUEST_CODE,
+                        Intent(context, UpdateCheckReceiver::class.java),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                )
+            } catch (_: Throwable) {
+            }
+            prefs.edit().putLong(KEY_NEXT_ALARM_MS, 0L).apply()
+            onCheckDone?.invoke()
+            return
+        }
         // Do NOT push the alarm 24h ahead on every app open (that was
         // why the notification never came: opening Settings daily kept
         // deferring the alarm forever). Only (re)arm when no future
@@ -83,7 +105,7 @@ object UpdateNotification {
         // its own timestamp, separate from the in-app dialog check, so
         // an in-app fetch can no longer starve the notification.
         if (UpdateChecker.shouldAutoCheck(
-                now, prefs.getLong(KEY_LAST_BG_CHECK_MS, 0L), BG_CHECK_INTERVAL_MS
+                now, prefs.getLong(KEY_LAST_BG_CHECK_MS, 0L), BG_CHECK_THROTTLE_MS
             )
         ) {
             checkAndNotify(context.applicationContext, onCheckDone)
@@ -112,6 +134,15 @@ object UpdateNotification {
                 if (channel != null &&
                     channel.importance == NotificationManager.IMPORTANCE_NONE
                 ) return false
+                // The v2 channel must not resurrect notifications for
+                // a user who blocked the old "App updates" channel:
+                // until v2 exists, the old channel's opt-out stands.
+                if (channel == null) {
+                    val oldChannel = manager.getNotificationChannel(OLD_CHANNEL_ID)
+                    if (oldChannel != null &&
+                        oldChannel.importance == NotificationManager.IMPORTANCE_NONE
+                    ) return false
+                }
             }
             true
         } catch (_: Throwable) { true }

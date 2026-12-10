@@ -50,6 +50,10 @@ interface HardwareImeHost {
     val hardwareEnglishCompose: Boolean get() = true
     val hardwareCandidateSelection: Boolean get() = true
     val hardwareDoubleSpacePeriod: Boolean get() = true
+    /** False when no suggestion UI is on screen (input view hidden or
+     *  suggestions off): Tab/Enter/Alt+1-9 must not act on candidates
+     *  the user cannot see. */
+    val isHardwareCandidateUiVisible: Boolean get() = true
 
     fun isPasswordOrNullInput(): Boolean
     fun isDirectCommitEditor(): Boolean
@@ -84,9 +88,13 @@ class HardwareKeyEventProcessor(
     private val host: HardwareImeHost
 ) {
     private val consumedKeys = HashSet<Int>()
+    // Alt+Shift latch: pressing the other Shift/Alt while the combo is
+    // still held must not switch layout a second time.
+    private var altShiftLatched = false
 
     fun reset() {
         consumedKeys.clear()
+        altShiftLatched = false
     }
 
     fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -101,6 +109,18 @@ class HardwareKeyEventProcessor(
 
     fun onKeyDown(input: HardwareKeyInput): Boolean {
         if (input.deviceId == KeyCharacterMap.VIRTUAL_KEYBOARD) return false
+        // Auto-repeat of a consumed candidate-commit key (Enter /
+        // Alt+1-9 / Escape): the first press ended composing, so
+        // repeats would fall through to the app as newline / Alt-digit
+        // shortcut. Swallow repeats while the key stays held.
+        if (input.repeatCount > 0 && input.keyCode in consumedKeys &&
+            (input.keyCode == KeyEvent.KEYCODE_ENTER ||
+                input.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER ||
+                input.keyCode == KeyEvent.KEYCODE_ESCAPE ||
+                (input.isAltPressed && candidateIndexForKey(input.keyCode) != null))
+        ) {
+            return true
+        }
         // Physical Keyboard Support off: every hardware key goes to the
         // app untouched, exactly as if Kiebord were not routing it.
         if (!host.isHardwareKeyboardEnabled) return false
@@ -108,9 +128,11 @@ class HardwareKeyEventProcessor(
         val keyCode = input.keyCode
 
         if (isLayoutSwitchShortcut(input)) {
-            if (input.repeatCount == 0) {
+            val isAltShift = host.hardwareLayoutSwitchShortcut == "alt_shift"
+            if (input.repeatCount == 0 && !(isAltShift && altShiftLatched)) {
                 host.clearHardwareCandidateSelection()
                 host.switchLayoutNext()
+                if (isAltShift) altShiftLatched = true
             }
             consumedKeys.add(keyCode)
             return true
@@ -121,6 +143,7 @@ class HardwareKeyEventProcessor(
         if (host.isPasswordOrNullInput()) return false
 
         val candidateSelectionActive = host.hardwareCandidateSelection &&
+            host.isHardwareCandidateUiVisible &&
             host.isComposing && host.hardwareCandidateCount() > 0
 
         // Alt+1-9 picks a suggestion directly (before the generic
@@ -145,7 +168,9 @@ class HardwareKeyEventProcessor(
 
         when (keyCode) {
             KeyEvent.KEYCODE_ESCAPE -> {
-                if (host.hasHardwareCandidateSelection()) {
+                if (host.hardwareCandidateSelection &&
+                    host.hasHardwareCandidateSelection()
+                ) {
                     host.clearHardwareCandidateSelection()
                     consumedKeys.add(keyCode)
                     return true
@@ -177,6 +202,16 @@ class HardwareKeyEventProcessor(
                 return false
             }
             KeyEvent.KEYCODE_SPACE -> {
+                // Shift+Space (when it is not the layout shortcut,
+                // handled above) belongs to the app: selection extend
+                // and editor key handling must not become a plain space.
+                if (input.isShiftPressed) {
+                    if (host.isComposing) {
+                        host.clearHardwareCandidateSelection()
+                        host.finishComposing()
+                    }
+                    return false
+                }
                 host.clearHardwareCandidateSelection()
                 if (host.isComposing) {
                     host.handleHardwareSpace(
@@ -319,6 +354,13 @@ class HardwareKeyEventProcessor(
 
     fun onKeyUp(input: HardwareKeyInput): Boolean {
         if (input.deviceId == KeyCharacterMap.VIRTUAL_KEYBOARD) return false
+        if (input.keyCode == KeyEvent.KEYCODE_ALT_LEFT ||
+            input.keyCode == KeyEvent.KEYCODE_ALT_RIGHT ||
+            input.keyCode == KeyEvent.KEYCODE_SHIFT_LEFT ||
+            input.keyCode == KeyEvent.KEYCODE_SHIFT_RIGHT
+        ) {
+            altShiftLatched = false
+        }
         return consumedKeys.remove(input.keyCode)
     }
 

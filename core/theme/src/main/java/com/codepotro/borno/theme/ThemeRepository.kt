@@ -637,9 +637,25 @@ class ThemeRepository private constructor(private val context: Context) {
     fun importRichTheme(spec: KeyboardThemeSpec): ThemeOptionItem {
         val versionedSpec = spec.copy(schemaVersion = 2)
         richThemes[versionedSpec.id] = versionedSpec
-        val fileNameStem = versionedSpec.fileBaseName().ifEmpty { versionedSpec.id }
-        val file = File(customThemesDir, "$fileNameStem.bornothemepack")
+        // Store by theme id, not name+author: two designer themes
+        // with the same name overwrote each other's file, and
+        // deleting one deleted the survivor's file too.
+        val file = requireNotNull(safeThemeChild("${versionedSpec.id}.bornothemepack")) {
+            "Invalid theme id: ${versionedSpec.id}"
+        }
         file.writeText(json.encodeToString(KeyboardThemeSpec.serializer(), versionedSpec), Charsets.UTF_8)
+        // Remove the legacy name-based file when no other live theme
+        // shares that name, or the stale copy reloads on restart.
+        val legacyStem = versionedSpec.fileBaseName()
+        if (legacyStem.isNotBlank() &&
+            richThemes.values.none { it.id != versionedSpec.id && it.fileBaseName() == legacyStem }
+        ) {
+            safeThemeChild("$legacyStem.bornothemepack")?.let { legacy ->
+                if (legacy.absolutePath != file.absolutePath && legacy.exists()) {
+                    legacy.delete()
+                }
+            }
+        }
         val scheme = versionedSpec.toKeyboardColorScheme()
         val def = versionedSpec.toCustomThemeDef()
         customThemes[versionedSpec.id] = def
@@ -836,11 +852,17 @@ class ThemeRepository private constructor(private val context: Context) {
         }
 
         val spec = richThemes[id]
+        // Name-based legacy files only when no other live theme
+        // shares the name, or deleting one theme kills the other.
+        val legacyStem = spec?.fileBaseName()?.takeIf { stem ->
+            stem.isNotBlank() &&
+                richThemes.values.none { it.id != id && it.fileBaseName() == stem }
+        }
         val files = listOfNotNull(
             safeThemeChild("$id.bornothemepack"),
-            spec?.fileBaseName()?.takeIf { it.isNotBlank() }?.let { safeThemeChild("$it.bornothemepack") },
+            legacyStem?.let { safeThemeChild("$it.bornothemepack") },
             safeThemeChild("$id.bornotheme"),
-            spec?.fileBaseName()?.takeIf { it.isNotBlank() }?.let { safeThemeChild("$it.bornotheme") },
+            legacyStem?.let { safeThemeChild("$it.bornotheme") },
             safeThemeChild("$id.kbtheme"),
             safeThemeChild("$id.json")
         )

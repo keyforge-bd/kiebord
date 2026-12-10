@@ -198,7 +198,10 @@ fun PreferencesScreen(
                     }
                 }
 
-                run {
+                // Intensity only drives Vibration mode; in Haptic
+                // mode the predefined click ignores it, so showing
+                // the slider there was a dead control.
+                if (preferences.vibrationType == KiebordPreferences.VIBRATION_TYPE_VIBRATION) run {
                     val strength = preferences.vibrationStrength
                     val strengthLabel = when {
                         strength <= 25 -> "Light ($strength%)"

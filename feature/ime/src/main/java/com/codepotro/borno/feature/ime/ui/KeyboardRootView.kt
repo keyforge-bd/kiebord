@@ -371,6 +371,7 @@ fun KeyboardRootView(
     onHistoryRedo: () -> Unit = {},
     onGestureCommit: (List<Offset>, List<KeyCentroid>, Float) -> Unit = { _, _, _ -> },
     onGestureLivePredict: ((List<Offset>, List<KeyCentroid>, Float) -> String?)? = null,
+    suggestionsEnabled: Boolean = true,
     initialRowHeight: Dp? = null,
     heightScalePortrait: Float = 1.0f,
     heightScaleLandscape: Float = 1.0f,
@@ -2132,7 +2133,7 @@ fun KeyboardRootView(
                     val isGesturing = gestureTrail.isNotEmpty() || (fadingTrail.isNotEmpty() && suggestions.isEmpty())
                     val displayedSuggestions = when {
                         isGesturing -> {
-                            if (liveGestureCandidate != null) {
+                            if (suggestionsEnabled && liveGestureCandidate != null) {
                                 listOf(SuggestionCandidate(text = liveGestureCandidate!!, isPrimary = true))
                             } else {
                                 emptyList()
@@ -2876,6 +2877,32 @@ fun KeyboardRootView(
                         moreKeysState = null
                     }
 
+                    // Pointer cancellation (panel opens via second
+                    // finger, keyboard hidden, layout change): drop
+                    // popup/gesture/sliding state WITHOUT committing.
+                    val handlePointerCancel: () -> Unit = {
+                        moreKeysState = null
+                        livePredictJob?.cancel()
+                        livePredictJob = null
+                        gestureTrail = emptyList()
+                        fadingTrailJob?.cancel()
+                        fadingTrailJob = null
+                        fadingTrail = emptyList()
+                        liveGestureCandidate = null
+                        slidingDwellJob?.cancel()
+                        slidingDwellJob = null
+                        slidingHoveredKey = null
+                        slidingHoveredBounds = null
+                        slidingInitiatorKey = null
+                        val wasSymbolSliding = isSlidingSymbolMode
+                        isSlidingSymbolMode = false
+                        isSlidingShiftMode = false
+                        quickDragState = null
+                        dragStartPosInRoot = null
+                        if (wasSymbolSliding) {
+                            cellCoordinatesMap.clear()
+                        }
+                    }
 
                     // Keyboard rows (stable layout without recomposition shifts)
                     if (displayLayout.id == "num_extended" && keyboardRows.size >= 4) {
@@ -2904,7 +2931,8 @@ fun KeyboardRootView(
                             onFastDelete = handleFastDeleteUnified,
                             handleShowMoreKeys = handleShowMoreKeys,
                             handleMoreKeysHover = handleMoreKeysHover,
-                            handleMoreKeysCommit = handleMoreKeysCommit
+                            handleMoreKeysCommit = handleMoreKeysCommit,
+                            handlePointerCancel = handlePointerCancel
                         )
                     } else {
                         keyboardRows.forEachIndexed { rowIndex, row ->
@@ -3048,6 +3076,7 @@ fun KeyboardRootView(
                                 onShowMoreKeys = handleShowMoreKeys,
                                 onMoreKeysHover = handleMoreKeysHover,
                                 onMoreKeysCommit = handleMoreKeysCommit,
+                                onPointerCancel = handlePointerCancel,
                                 onSlidingDragStart = { initiatorKey: KeyDef, keyCoords: LayoutCoordinates, initialDownPos: Offset ->
                                     val rCoords = rootCoordinates
                                     if (rCoords != null && rCoords.isAttached && keyCoords.isAttached) {
@@ -3304,8 +3333,42 @@ fun KeyboardRootView(
                                         val minGestureDistPx = with(density) { 48.dp.toPx() }
                                         if (trail.size >= 4 && totalDist >= minGestureDistPx) {
                                             val glideWord = liveGestureCandidate
-                                            if (isTranslateOpen) {
-                                                if (!glideWord.isNullOrBlank()) insertTranslateSource(glideWord + " ")
+                                            if (isTranslateOpen || isEmojiSearchOpen) {
+                                                // Decode the FINAL trail (the
+                                                // live candidate is throttled
+                                                // and may be stale/null on a
+                                                // fast swipe), and never let
+                                                // the word fall through into
+                                                // the editor behind emoji
+                                                // search / translator.
+                                                val centroids = cachedCentroids
+                                                val keyWidthPx = cachedKeyWidthPx
+                                                val toEmojiSearch = isEmojiSearchOpen
+                                                coroutineScope.launch(Dispatchers.Default) {
+                                                    val decoded = if (centroids.isNotEmpty()) {
+                                                        onGestureLivePredict?.invoke(trail, centroids, keyWidthPx)
+                                                    } else null
+                                                    val word = decoded?.takeIf { it.isNotBlank() }
+                                                        ?: glideWord?.takeIf { it.isNotBlank() }
+                                                    if (word != null) {
+                                                        withContext(Dispatchers.Main) {
+                                                            if (toEmojiSearch) {
+                                                                if (isEmojiSearchOpen) {
+                                                                    emojiSearchQuery = if (
+                                                                        emojiSearchQuery.isEmpty() ||
+                                                                        emojiSearchQuery.endsWith(" ")
+                                                                    ) {
+                                                                        emojiSearchQuery + word
+                                                                    } else {
+                                                                        emojiSearchQuery + " " + word
+                                                                    }
+                                                                }
+                                                            } else if (isTranslateOpen) {
+                                                                insertTranslateSource(word + " ")
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             } else {
                                                 val centroids = cachedCentroids
                                                 val keyWidthPx = cachedKeyWidthPx
@@ -4439,7 +4502,8 @@ private fun NumberPadExtendedLayout(
     onFastDelete: () -> Unit = {},
     handleShowMoreKeys: (KeyDef, LayoutCoordinates) -> Unit,
     handleMoreKeysHover: (LayoutCoordinates, Offset) -> Unit = { _, _ -> },
-    handleMoreKeysCommit: () -> Unit = {}
+    handleMoreKeysCommit: () -> Unit = {},
+    handlePointerCancel: () -> Unit = {}
 ) {
     val extendedOperators = remember { listOf("+", "-", "*", "/", "(", ")", "#") }
     val opScrollState = rememberScrollState()
@@ -4663,7 +4727,8 @@ private fun NumberPadExtendedLayout(
                                 onFastDelete = onFastDelete,
                                 onShowMoreKeys = handleShowMoreKeys,
                                 onMoreKeysHover = handleMoreKeysHover,
-                                onMoreKeysCommit = handleMoreKeysCommit
+                                onMoreKeysCommit = handleMoreKeysCommit,
+                                onPointerCancel = handlePointerCancel
                             )
                         }
                     }
@@ -4720,7 +4785,8 @@ private fun NumberPadExtendedLayout(
                     onFastDelete = onFastDelete,
                     onShowMoreKeys = handleShowMoreKeys,
                     onMoreKeysHover = handleMoreKeysHover,
-                    onMoreKeysCommit = handleMoreKeysCommit
+                    onMoreKeysCommit = handleMoreKeysCommit,
+                    onPointerCancel = handlePointerCancel
                 )
             }
         }

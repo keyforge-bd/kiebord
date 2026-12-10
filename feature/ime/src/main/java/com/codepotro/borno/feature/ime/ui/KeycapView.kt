@@ -135,6 +135,7 @@ fun KeycapView(
     onGestureStart: (LayoutCoordinates, Offset) -> Unit = { _, _ -> },
     onGestureMove: (LayoutCoordinates, Offset) -> Unit = { _, _ -> },
     onGestureEnd: () -> Unit = {},
+    onPointerCancel: () -> Unit = {},
     isInteractive: Boolean = true,
     gestureTypingEnabled: Boolean = true,
     longPressDelayMs: Long = 300L,
@@ -222,6 +223,7 @@ fun KeycapView(
     val currentOnGestureStart = rememberUpdatedState(onGestureStart)
     val currentOnGestureMove = rememberUpdatedState(onGestureMove)
     val currentOnGestureEnd = rememberUpdatedState(onGestureEnd)
+    val currentOnPointerCancel = rememberUpdatedState(onPointerCancel)
     val currentGestureTypingEnabled = rememberUpdatedState(gestureTypingEnabled)
     val currentLongPressDelay = rememberUpdatedState(longPressDelayMs)
     val currentLongPressPrimaryShortcutsEnabled = rememberUpdatedState(longPressPrimaryShortcutsEnabled)
@@ -266,6 +268,7 @@ fun KeycapView(
                             val fastDeleteCancelThresholdPx = with(density) { 20.dp.toPx() }
                             val deleteSwipeThresholdPx = maxOf(viewConfiguration.touchSlop, with(density) { 16.dp.toPx() })
                             var gestureEnded = false
+                            var releasedNormally = false
                             var lastTrackpadX = 0f
                             var lastTrackpadEventX = 0f
                             var lastTrackpadEventTimeMs = down.uptimeMillis
@@ -334,6 +337,7 @@ fun KeycapView(
 
                                 if (!change.pressed) {
                                     // Touch released!
+                                    releasedNormally = true
                                     spacebarDwellJob?.cancel()
                                     longPressJob?.cancel()
                                     val wasMoreKeysActive = isMoreKeysActive
@@ -596,13 +600,30 @@ fun KeycapView(
                                     isDeleteLongPressActive = false
                                     currentOnDeleteLongPressEnd.value()
                                 }
-                                if (isGestureTyping && !gestureEnded) {
-                                    gestureEnded = true
-                                    currentOnGestureEnd.value()
-                                }
-                                if (isMoreKeysActive) {
-                                    isMoreKeysActive = false
-                                    currentOnMoreKeysCommit.value()
+                                if (!releasedNormally) {
+                                    // Pointer cancelled (second finger
+                                    // opened a panel, keyboard hidden,
+                                    // layout changed): never commit the
+                                    // popup char / swipe word the user
+                                    // did not release on, and clear
+                                    // delete-swipe/sliding state so the
+                                    // next gesture starts clean.
+                                    if (isDeleteSwipeActive) {
+                                        isDeleteSwipeActive = false
+                                        currentOnDeleteSwipeCancel.value()
+                                    }
+                                    if (isMoreKeysActive || isGestureTyping || isSlidingDrag) {
+                                        currentOnPointerCancel.value()
+                                    }
+                                } else {
+                                    if (isGestureTyping && !gestureEnded) {
+                                        gestureEnded = true
+                                        currentOnGestureEnd.value()
+                                    }
+                                    if (isMoreKeysActive) {
+                                        isMoreKeysActive = false
+                                        currentOnMoreKeysCommit.value()
+                                    }
                                 }
                                 isPressed = false
                                 isMoreKeysActive = false

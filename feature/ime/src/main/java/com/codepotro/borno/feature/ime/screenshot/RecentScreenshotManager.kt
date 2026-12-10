@@ -188,13 +188,22 @@ class RecentScreenshotManager(context: Context) {
         observer = null
     }
 
+    private var clipboardLoadCount: Int = -1
+
     /** Load latest screenshots for clipboard panel (same opt-in gate). */
     fun refreshClipboard(enabled: Boolean, count: Int = 5) {
-        clipboardJob?.cancel()
         if (!enabled || !hasPermission()) {
+            clipboardJob?.cancel()
             clipboardScreenshots = emptyList()
             return
         }
+        // Panel-open refresh used to cancel the keyboard-show preload
+        // and restart the same MediaStore query + thumbnail decodes
+        // (cancellation does not interrupt the blocking IO), making
+        // screenshots arrive later than the preload would have.
+        if (clipboardJob?.isActive == true && clipboardLoadCount == count) return
+        clipboardJob?.cancel()
+        clipboardLoadCount = count
         clipboardJob = scope.launch {
             val found = withContext(Dispatchers.IO) { queryScreenshots(limit = count.coerceIn(1, 15), windowMinutes = null) }
             // A query finishing after clear()/feature-off must not repopulate.
