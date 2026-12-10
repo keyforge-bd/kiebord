@@ -872,7 +872,7 @@ class KiebordService : InputMethodService() {
             val density = LocalDensity.current
             val navBarBottomDp = with(density) { navBarInsetBottomPx.toDp() }
 
-            val defaultPinnedActions = listOf(ToolbarAction.EMOJI, ToolbarAction.TEXT_EDIT, ToolbarAction.TRANSLATE, ToolbarAction.CLIPBOARD, ToolbarAction.SETTINGS)
+            val defaultPinnedActions = listOf(ToolbarAction.EMOJI, ToolbarAction.TEXT_EDIT, ToolbarAction.TRANSLATE, ToolbarAction.CLIPBOARD, ToolbarAction.UNDO, ToolbarAction.REDO, ToolbarAction.SETTINGS)
             val pinnedToolbarActions = preferencesState.pinnedTools.mapNotNull { name ->
                 try { ToolbarAction.valueOf(name) } catch (_: Exception) { null }
             }.filter { it != ToolbarAction.SHARE_BORNO }.distinct()

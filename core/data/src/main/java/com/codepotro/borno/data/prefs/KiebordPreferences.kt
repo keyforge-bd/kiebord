@@ -91,7 +91,7 @@ data class KiebordPreferences(
     val emojiSuggestions: Boolean = true,
 
     // Toolbar rearrangement persistence
-    val pinnedTools: List<String> = listOf("EMOJI", "TEXT_EDIT", "TRANSLATE", "CLIPBOARD", "SETTINGS"),
+    val pinnedTools: List<String> = listOf("EMOJI", "TEXT_EDIT", "TRANSLATE", "CLIPBOARD", "UNDO", "REDO", "SETTINGS"),
     val drawerTools: List<String> = listOf("RESIZER", "FLOATING", "NUMBER_ROW_TOGGLE", "SECONDARY_KEYS_TOGGLE", "KEY_POPUP_TOGGLE", "ONE_HANDED", "THEME_TOGGLE", "TRADITIONAL_MODE", "UNDO", "REDO", "EMOJI_ROW_TOGGLE"),
 
     // Voice Typing

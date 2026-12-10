@@ -409,11 +409,15 @@ fun KeyboardRootView(
     } else currentLayoutIndex
 
     // Phase 5, 6 & 8: Toolbar, Emoji, Resizer, Number row, TextEdit, Clipboard, and Tools Drawer states
+    // Undo + Redo are pinned by default (Gboard-style): they sit in
+    // the toolbar row and move away when the suggestion strip shows.
     val defaultPinned = listOf(
         ToolbarAction.EMOJI,
         ToolbarAction.TEXT_EDIT,
         ToolbarAction.TRANSLATE,
         ToolbarAction.CLIPBOARD,
+        ToolbarAction.UNDO,
+        ToolbarAction.REDO,
         ToolbarAction.SETTINGS
     )
     val defaultDrawer = listOf(
@@ -451,6 +455,15 @@ fun KeyboardRootView(
             ToolbarAction.CLIPBOARD, ToolbarAction.SETTINGS
         )
         if (pinned == shiftedDefaultPinned) {
+            pinned = defaultPinned
+        }
+        // Untouched pre-Undo/Redo default: pin Undo + Redo too.
+        // Customised lists are left alone (pin from the tools drawer).
+        val preUndoDefaultPinned = listOf(
+            ToolbarAction.EMOJI, ToolbarAction.TEXT_EDIT, ToolbarAction.TRANSLATE,
+            ToolbarAction.CLIPBOARD, ToolbarAction.SETTINGS
+        )
+        if (pinned == preUndoDefaultPinned) {
             pinned = defaultPinned
         }
         mutableStateOf(pinned)
@@ -1547,10 +1560,12 @@ fun KeyboardRootView(
     }
 
     val isToolEnabled: (ToolbarAction) -> Boolean = { action ->
-        if (isFloating) {
-            action != ToolbarAction.RESIZER && action != ToolbarAction.ONE_HANDED
-        } else {
-            true
+        when {
+            // Gboard-style: Undo/Redo grey out when history is empty.
+            action == ToolbarAction.UNDO -> historyCanUndo
+            action == ToolbarAction.REDO -> historyCanRedo
+            isFloating -> action != ToolbarAction.RESIZER && action != ToolbarAction.ONE_HANDED
+            else -> true
         }
     }
 

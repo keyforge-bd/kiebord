@@ -25,7 +25,9 @@ import kotlin.concurrent.thread
  * same public atom-feed check as the in-app updater.
  */
 object UpdateNotification {
-    private const val CHANNEL_ID = "kiebord_updates"
+    // New channel id: an existing channel's importance cannot be
+    // lowered by the app, so the silent channel needs its own id.
+    private const val CHANNEL_ID = "kiebord_updates_silent"
     private const val NOTIFICATION_ID = 2401
     private const val REQUEST_CODE = 2401
     private const val PREFS = "update_notification"
@@ -158,8 +160,12 @@ object UpdateNotification {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
                 NotificationChannel(
-                    CHANNEL_ID, "App updates", NotificationManager.IMPORTANCE_DEFAULT
-                ).apply { description = "New Kiebord version available" }
+                    CHANNEL_ID, "App updates", NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "New Kiebord version available (silent)"
+                    setSound(null, null)
+                    enableVibration(false)
+                }
             )
         }
         val tapIntent = Intent(context, MainActivity::class.java).apply {
@@ -175,6 +181,8 @@ object UpdateNotification {
             .setContentTitle("Kiebord update available")
             .setContentText("Version $versionName is ready — tap to update")
             .setAutoCancel(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(pending)
             .build()
         try {
