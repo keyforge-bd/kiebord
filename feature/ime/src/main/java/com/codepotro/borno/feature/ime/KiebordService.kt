@@ -242,6 +242,7 @@ class KiebordService : InputMethodService() {
         }
 
         shiftState = if (capsMode != 0) ShiftState.ONE_SHOT else ShiftState.UNSHIFTED
+        manualShiftOneShot = false
     }
 
     private fun isExtraCompositionChar(text: String): Boolean {
@@ -304,6 +305,10 @@ class KiebordService : InputMethodService() {
     private var primaryAlphaLayout by mutableStateOf(PredefinedLayouts.EnglishQwerty)
     private var activeLayout by mutableStateOf(PredefinedLayouts.EnglishQwerty)
     private var shiftState by mutableStateOf(ShiftState.UNSHIFTED)
+    // True only when ONE_SHOT came from the user tapping Shift (not
+    // auto-capitalization). Gates the Shift+Enter newline override so
+    // Send/Search stays reachable at sentence starts.
+    private var manualShiftOneShot by mutableStateOf(false)
     private var lastShiftTapTime: Long = 0L
     private var isSymbolsMode by mutableStateOf(false)
     private var returnNumberLayout: KeyboardLayoutDef? = null
@@ -810,8 +815,8 @@ class KiebordService : InputMethodService() {
 
             val voiceInputState by voiceInputManager.state.collectAsState()
 
-            val currentActionVisual = remember(currentEditorInfoState, shiftState) {
-                ActionKeyResolver.resolve(currentEditorInfoState, shiftState)
+            val currentActionVisual = remember(currentEditorInfoState, shiftState, manualShiftOneShot) {
+                ActionKeyResolver.resolve(currentEditorInfoState, shiftState, manualShiftOneShot)
             }
             val isEmailField = remember(currentEditorInfoState) {
                 InputModeResolver.isEmailField(currentEditorInfoState)
@@ -2412,6 +2417,7 @@ class KiebordService : InputMethodService() {
                         ShiftState.ONE_SHOT
                     }
                 }
+                manualShiftOneShot = shiftState == ShiftState.ONE_SHOT
                 if (activeLayout.hasShiftKey() &&
                     !isTransliterationLayout() &&
                     composingBuffer.isEmpty() &&
@@ -2563,7 +2569,7 @@ class KiebordService : InputMethodService() {
                 val isPass = InputModeResolver.isPasswordField(editorInfo)
                 val isDirect = isPass || InputModeResolver.isDirectCommit(editorInfo) || PredefinedLayouts.isNumberLayout(activeLayout.id)
 
-                val visual = ActionKeyResolver.resolve(editorInfo, shiftState)
+                val visual = ActionKeyResolver.resolve(editorInfo, shiftState, manualShiftOneShot)
                 if (visual.isAction) {
                     val actionIdToPerform = if (editorInfo?.actionId != 0 && editorInfo?.actionId != null) {
                         editorInfo.actionId
@@ -2577,7 +2583,7 @@ class KiebordService : InputMethodService() {
                 } else {
                     sendKeyChar('\n')
                     if (shouldAutoCapitalize() && shiftState == ShiftState.UNSHIFTED) {
-                        shiftState = ShiftState.ONE_SHOT
+                        shiftState = ShiftState.ONE_SHOT; manualShiftOneShot = false
                     }
                 }
                 if (isDirect) {
@@ -2697,7 +2703,7 @@ class KiebordService : InputMethodService() {
                             val puncToInsert = if (isBanglaLayout(activeLayout)) "। " else ". "
                             ic.commitText(puncToInsert, 1)
                             if (shouldAutoCapitalize() && shiftState == ShiftState.UNSHIFTED) {
-                                shiftState = ShiftState.ONE_SHOT
+                                shiftState = ShiftState.ONE_SHOT; manualShiftOneShot = false
                             }
                             lastSpaceTapTime = 0L
                             if (shouldExitSymbolsOnSpace) {
@@ -2716,7 +2722,7 @@ class KiebordService : InputMethodService() {
                     if (shouldAutoCapitalize() && shiftState == ShiftState.UNSHIFTED && textBefore != null) {
                         val lastChar = textBefore.lastOrNull()
                         if (lastChar != null && isSentenceTerminatorChar(lastChar)) {
-                            shiftState = ShiftState.ONE_SHOT
+                            shiftState = ShiftState.ONE_SHOT; manualShiftOneShot = false
                         }
                     }
                 }
@@ -3237,7 +3243,7 @@ class KiebordService : InputMethodService() {
                     lastSpaceTapTime = now
                     lastAutoSpacePunctuationTime = now
                     if (isSentenceTerminator(text) && shouldAutoCapitalize() && shiftState == ShiftState.UNSHIFTED) {
-                        shiftState = ShiftState.ONE_SHOT
+                        shiftState = ShiftState.ONE_SHOT; manualShiftOneShot = false
                     }
                     return
                 } else {
@@ -3252,7 +3258,7 @@ class KiebordService : InputMethodService() {
                 lastSpaceTapTime = now
                 lastAutoSpacePunctuationTime = now
                 if (isSentenceTerminator(text) && shouldAutoCapitalize() && shiftState == ShiftState.UNSHIFTED) {
-                    shiftState = ShiftState.ONE_SHOT
+                    shiftState = ShiftState.ONE_SHOT; manualShiftOneShot = false
                 }
                 return
             }
@@ -3265,7 +3271,7 @@ class KiebordService : InputMethodService() {
                     lastSpaceTapTime = now
                     lastAutoSpacePunctuationTime = now
                     if (isSentenceTerminator(text) && shouldAutoCapitalize() && shiftState == ShiftState.UNSHIFTED) {
-                        shiftState = ShiftState.ONE_SHOT
+                        shiftState = ShiftState.ONE_SHOT; manualShiftOneShot = false
                     }
                     return
                 }
@@ -3776,6 +3782,14 @@ class KiebordService : InputMethodService() {
                 selectionAnchor = null
                 selectionCursor = null
                 finishComposing()
+                if (clipboardManager.captureSuppressed) {
+                    // Password/incognito: never read the text ourselves or
+                    // write it to the system clipboard (that bypassed the
+                    // editor's copy protection and leaked the secret into
+                    // clipboard history). Let the editor decide.
+                    ic.performContextMenuAction(android.R.id.cut)
+                    return true
+                }
                 val selected = ic.getSelectedText(0)?.toString()
                 if (!selected.isNullOrEmpty()) {
                     clipboardManager.addClip(selected)
@@ -3809,6 +3823,10 @@ class KiebordService : InputMethodService() {
                 selectionAnchor = null
                 selectionCursor = null
                 finishComposing()
+                if (clipboardManager.captureSuppressed) {
+                    ic.performContextMenuAction(android.R.id.copy)
+                    return true
+                }
                 val selected = ic.getSelectedText(0)?.toString()
                 if (!selected.isNullOrEmpty()) {
                     clipboardManager.addClip(selected)
@@ -3913,7 +3931,7 @@ class KiebordService : InputMethodService() {
             TextAction.ENTER -> {
                 selectionAnchor = null
                 selectionCursor = null
-                val visual = ActionKeyResolver.resolve(currentInputEditorInfo, shiftState)
+                val visual = ActionKeyResolver.resolve(currentInputEditorInfo, shiftState, manualShiftOneShot)
                 if (visual.isAction) {
                     val actionIdToPerform = if (currentInputEditorInfo?.actionId != 0 && currentInputEditorInfo?.actionId != null) {
                         currentInputEditorInfo!!.actionId
@@ -3927,7 +3945,7 @@ class KiebordService : InputMethodService() {
                 } else {
                     sendKeyChar('\n')
                     if (shouldAutoCapitalize() && shiftState == ShiftState.UNSHIFTED) {
-                        shiftState = ShiftState.ONE_SHOT
+                        shiftState = ShiftState.ONE_SHOT; manualShiftOneShot = false
                     }
                 }
                 true
@@ -3938,7 +3956,7 @@ class KiebordService : InputMethodService() {
                 finishComposing()
                 sendKeyChar('\n')
                 if (shouldAutoCapitalize() && shiftState == ShiftState.UNSHIFTED) {
-                    shiftState = ShiftState.ONE_SHOT
+                    shiftState = ShiftState.ONE_SHOT; manualShiftOneShot = false
                 }
                 true
             }

@@ -36,7 +36,11 @@ data class ActionKeyVisual(
 }
 
 object ActionKeyResolver {
-    fun resolve(editorInfo: EditorInfo?, shiftState: ShiftState = ShiftState.UNSHIFTED): ActionKeyVisual {
+    fun resolve(
+        editorInfo: EditorInfo?,
+        shiftState: ShiftState = ShiftState.UNSHIFTED,
+        manualShiftOneShot: Boolean = false
+    ): ActionKeyVisual {
         if (editorInfo == null) return ActionKeyVisual.DefaultEnter
 
         val imeOptions = editorInfo.imeOptions
@@ -47,7 +51,10 @@ object ActionKeyResolver {
 
         // Shift + Enter override: When user presses Shift in a field that has an action (like Send in chat),
         // pressing Enter inserts a newline instead of sending the message.
-        if (shiftState != ShiftState.UNSHIFTED && !hasNoEnterAction) {
+        // ONLY a manual one-shot counts: auto-capitalization also sets
+        // ONE_SHOT (after "Hello. ") and Caps Lock is permanent — both
+        // turned Send/Search into newline and made sending unreachable.
+        if (manualShiftOneShot && shiftState == ShiftState.ONE_SHOT && !hasNoEnterAction) {
             return ActionKeyVisual.DefaultEnter
         }
 

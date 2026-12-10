@@ -92,6 +92,9 @@ class RecentScreenshotManager(context: Context) {
     fun refresh(enabled: Boolean, pillDurationSec: Int = 15, force: Boolean = false) {
         this.pillDurationSec = pillDurationSec
         if (!enabled || !hasPermission()) {
+            // Cancel in-flight query too: it would resurrect the pill
+            // after the feature was turned off / permission revoked.
+            refreshJob?.cancel()
             autoHideJob?.cancel()
             pendingScreenshot = null
             return
@@ -108,6 +111,7 @@ class RecentScreenshotManager(context: Context) {
         refreshJob?.cancel()
         refreshJob = scope.launch {
             val found = withContext(Dispatchers.IO) { queryLatestScreenshot() }
+            if (!isActive) return@launch
             // A screenshot the user already dismissed (or sent) stays hidden;
             // only a newer media id brings the strip back.
             val pending = found?.takeIf { it.mediaId != dismissedMediaId() }
@@ -168,6 +172,10 @@ class RecentScreenshotManager(context: Context) {
 
     fun stopObserving() {
         // Keyboard hidden: pause the pill auto-hide timer (see scheduleAutoHide).
+        // Cancel an in-flight refresh as well, or it completes while
+        // hidden, restarts the timer, and dismiss() persists an id the
+        // user never saw.
+        refreshJob?.cancel()
         autoHideJob?.cancel()
         observeDebounceJob?.cancel()
         observer?.let {
@@ -242,10 +250,13 @@ class RecentScreenshotManager(context: Context) {
             val dateClause = if (windowMinutes != null) " AND ${MediaStore.Images.Media.DATE_ADDED} >= ?" else ""
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 selection = "(${MediaStore.Images.Media.BUCKET_DISPLAY_NAME} = ? OR " +
+                    "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? OR " +
                     "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?)" + dateClause
+                // Path SEGMENT match only: "%Screenshots%" also matched
+                // ScreenshotsBackup/ and Screenshots-old/ folders.
                 selectionArgs = if (windowMinutes != null)
-                    arrayOf("Screenshots", "%Screenshots%", cutoffSeconds.toString())
-                else arrayOf("Screenshots", "%Screenshots%")
+                    arrayOf("Screenshots", "%/Screenshots/%", "Screenshots/%", cutoffSeconds.toString())
+                else arrayOf("Screenshots", "%/Screenshots/%", "Screenshots/%")
             } else {
                 selection = "${MediaStore.Images.Media.BUCKET_DISPLAY_NAME} = ?" + dateClause
                 selectionArgs = if (windowMinutes != null)
@@ -257,7 +268,9 @@ class RecentScreenshotManager(context: Context) {
                 projection,
                 selection,
                 selectionArgs,
-                "${MediaStore.Images.Media.DATE_ADDED} DESC"
+                // _ID tiebreak: same-second screenshots otherwise order
+                // arbitrarily and limit-1 can pick the older/dismissed one.
+                "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media._ID} DESC"
             )?.use { cursor ->
                 val results = mutableListOf<RecentScreenshot>()
                 while (cursor.moveToNext() && results.size < limit) {

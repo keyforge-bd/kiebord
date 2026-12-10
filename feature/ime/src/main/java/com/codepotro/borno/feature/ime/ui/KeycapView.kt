@@ -285,7 +285,11 @@ fun KeycapView(
 
                             var isLongPressTriggered = false
                             var isDeleteLongPressActive = false
-                            val longPressJob = if ((isSlidingInitiator || isSymbolsToggleKey) && !hasDirectMoreKeysOnSymbolToggle) null else launch {
+                            // SPACE excluded: its 400ms dwell job governs holds;
+                            // the generic long-press job set isLongPressTriggered
+                            // and swallowed normal 300-400ms space taps.
+                            val longPressJob = if (initialKey.type == KeyType.SPACE ||
+                                ((isSlidingInitiator || isSymbolsToggleKey) && !hasDirectMoreKeysOnSymbolToggle)) null else launch {
                                 val delayDuration = if (initialKey.type == KeyType.DELETE) {
                                     currentLongPressDelay.value.coerceIn(250L, 400L)
                                 } else {

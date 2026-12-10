@@ -442,13 +442,15 @@ fun TranslateHeaderView(
                 }
             }
             .addOnFailureListener { e ->
-                if (currentInput.trim() == text && currentPair == pair) {
+                // Same guard as success: a slow ML Kit failure must not
+                // stamp "on-device result shown" over a cloud/cache result.
+                if (currentInput.trim() == text && currentPair == pair && geminiAppliedFor != appliedKey) {
                     status = "No translation found \u2014 on-device result shown"
                     busy = false
                 }
             }
         } catch (_: Throwable) {
-            if (currentInput.trim() == text && currentPair == pair) {
+            if (currentInput.trim() == text && currentPair == pair && geminiAppliedFor != appliedKey) {
                 status = "No translation found \u2014 on-device result shown"; busy = false
             }
         }
@@ -461,7 +463,7 @@ fun TranslateHeaderView(
         geminiState = GeminiIndicatorState.Idle
     }
 
-    LaunchedEffect(input, effectiveSource, effectiveTarget, packReady, engine, appliedMode, regenCounter, isPasswordField) {
+    LaunchedEffect(input, effectiveSource, effectiveTarget, packReady, engine, appliedMode, regenCounter, isPasswordField, isIncognitoMode) {
         // Only the logo-tap run bypasses cache/debounce; later typing
         // keeps the quota saver.
         val isRegen = regenCounter != consumedRegen
@@ -564,6 +566,7 @@ fun TranslateHeaderView(
         if (currentInput.trim() != text) return@LaunchedEffect
         busy = true
         val geminiT0 = System.currentTimeMillis()
+        var resultCacheKey = providerCacheKey
         var (result, geminiError) = try {
             if (effectiveEngine == "groq") groqTranslate(geminiKey, providerModel, text, effectiveSource.label, effectiveTarget.label, appliedMode)
             else geminiTranslate(geminiKey, providerModel, text, effectiveSource.label, effectiveTarget.label, appliedMode)
@@ -587,7 +590,14 @@ fun TranslateHeaderView(
                     val fb = if (effectiveEngine == "groq")
                         geminiTranslate(otherKey, resolveProviderModel("gemini", geminiModel, groqModel), text, effectiveSource.label, effectiveTarget.label, appliedMode)
                     else groqTranslate(otherKey, resolveProviderModel("groq", geminiModel, groqModel), text, effectiveSource.label, effectiveTarget.label, appliedMode)
-                    if (fb.first != null) { result = fb.first; geminiError = "" }
+                    if (fb.first != null) {
+                        result = fb.first; geminiError = ""
+                        // Cache under the provider that actually answered,
+                        // not the failed primary's key.
+                        val fbEngine = if (effectiveEngine == "groq") "gemini" else "groq"
+                        resultCacheKey = providerCacheKey(
+                            fbEngine, resolveProviderModel(fbEngine, geminiModel, groqModel), geminiAppliedKey)
+                    }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -601,7 +611,7 @@ fun TranslateHeaderView(
             else "FAIL $geminiError ${System.currentTimeMillis() - geminiT0}ms")
         geminiState = if (result != null) GeminiIndicatorState.Done else GeminiIndicatorState.Error
         if (result != null) {
-            geminiCache[providerCacheKey] = result
+            geminiCache[resultCacheKey] = result
             geminiAppliedFor = geminiAppliedKey
             output = result; outputFor = geminiAppliedKey; status = ""
         } else {
@@ -1423,7 +1433,10 @@ private suspend fun geminiTranslate(
                 org.json.JSONArray().put(org.json.JSONObject().put("text", prompt)))))
         .put("generationConfig", org.json.JSONObject()
             .put("temperature", if (translationMode == "literal") 0.1 else 0.7)
-            .put("maxOutputTokens", 1024))
+            // Scale with input: a fixed 1024 silently truncated long
+            // pasted paragraphs, and the partial text replaced the
+            // complete on-device result in the send box.
+            .put("maxOutputTokens", (text.length * 2).coerceIn(1024, 8192)))
         .toString()
     var lastError = "unknown"
     for (candidate in candidates) {
@@ -1454,9 +1467,12 @@ private suspend fun geminiTranslate(
                 }
                 val resp = conn.inputStream.bufferedReader(Charsets.UTF_8)
                     .use { it.readText().take(200_000) }
-                val parts = org.json.JSONObject(resp).optJSONArray("candidates")
+                val candidate0 = org.json.JSONObject(resp).optJSONArray("candidates")
                     ?.takeIf { it.length() > 0 }?.getJSONObject(0)
-                    ?.optJSONObject("content")?.optJSONArray("parts")
+                if (candidate0?.optString("finishReason") == "MAX_TOKENS") {
+                    return@withContext (null to "truncated")
+                }
+                val parts = candidate0?.optJSONObject("content")?.optJSONArray("parts")
                 if (parts == null) { lastError = "empty"; continue }
                 val sb = StringBuilder()
                 for (i in 0 until parts.length()) sb.append(parts.getJSONObject(i).optString("text"))
@@ -1494,7 +1510,7 @@ private suspend fun groqTranslate(
         .put("messages", org.json.JSONArray().put(
             org.json.JSONObject().put("role", "user").put("content", prompt)))
         .put("temperature", if (translationMode == "literal") 0.1 else 0.7)
-        .put("max_tokens", 1024)
+        .put("max_tokens", (text.length * 2).coerceIn(1024, 8192))
         .toString()
     try {
         val conn = (java.net.URL("https://api.groq.com/openai/v1/chat/completions")
@@ -1519,9 +1535,12 @@ private suspend fun groqTranslate(
         if (code !in 200..299) { conn.disconnect(); return@withContext (null to "HTTP $code") }
         val resp = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText().take(200_000) }
         conn.disconnect()
-        val out = org.json.JSONObject(resp).optJSONArray("choices")
+        val choice0 = org.json.JSONObject(resp).optJSONArray("choices")
             ?.takeIf { it.length() > 0 }?.getJSONObject(0)
-            ?.optJSONObject("message")?.optString("content")?.trim()
+        if (choice0?.optString("finish_reason") == "length") {
+            return@withContext (null to "truncated")
+        }
+        val out = choice0?.optJSONObject("message")?.optString("content")?.trim()
             ?.takeIf { it.isNotEmpty() }
         if (out != null) out to "" else null to "empty"
         } finally { cancelHandle?.dispose() }

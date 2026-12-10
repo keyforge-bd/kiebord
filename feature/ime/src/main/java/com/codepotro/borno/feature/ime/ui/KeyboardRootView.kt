@@ -1424,7 +1424,11 @@ fun KeyboardRootView(
                 isClipboardOpen = !isClipboardOpen
                 if (isClipboardOpen) {
                     clipboardManager?.syncFromSystemClipboard(context)
-                    recentScreenshotManager?.refreshClipboard(showRecentScreenshot, clipboardScreenshotCount)
+                    // Password/incognito: service clear() dropped panel
+                    // screenshots, but opening the panel here reloaded them.
+                    recentScreenshotManager?.refreshClipboard(
+                        showRecentScreenshot && !isPasswordField && !isIncognitoMode,
+                        clipboardScreenshotCount)
                 }
             }
             ToolbarAction.FLOATING -> {
@@ -1944,6 +1948,7 @@ fun KeyboardRootView(
                                 .fillMaxHeight()
                         )
                     } else if (!isGesturing && !isToolbarOptionsVisible && !isToolsDrawerOpen &&
+                        !isPasswordField && !isIncognitoMode &&
                         recentScreenshotManager?.pendingScreenshot != null
                     ) {
                         // Recent screenshot pill: tap to insert/send, X to dismiss for good.
@@ -2046,7 +2051,7 @@ fun KeyboardRootView(
                                 .weight(1f)
                                 .fillMaxHeight()
                         )
-                    } else if (!isGesturing && !isToolbarOptionsVisible && !isToolsDrawerOpen && !isPasswordField && (quickPasteClip != null || undoActionPillState != null)) {
+                    } else if (!isGesturing && !isToolbarOptionsVisible && !isToolsDrawerOpen && !isPasswordField && !isIncognitoMode && (quickPasteClip != null || undoActionPillState != null)) {
                         val pillHeight = (35 * scaleFactor).coerceIn(24f, 40f).dp
                         val pillFontSize = (14 * scaleFactor).coerceIn(10f, 15f).sp
                         val pillIconSize = (18 * scaleFactor).coerceIn(12f, 20f).dp

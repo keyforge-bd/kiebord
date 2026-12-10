@@ -204,7 +204,15 @@ class LanguagePackRepository internal constructor(
                 require(manifestFile.exists()) { "Invalid .bornolang pack: pack.json is missing" }
 
                 val meta = json.decodeFromString<LanguagePackMetadata>(manifestFile.readText(Charsets.UTF_8))
-                require(meta.id.isNotBlank()) { "Pack id must not be blank" }
+                // Strict single-segment id/language: childInside alone
+                // allowed ".uninstalled_packs" (deletes the tombstone,
+                // resurrects uninstalled packs), "victim/layouts"
+                // (deletes another pack's layouts) and "a/b" (installs
+                // invisibly, reload is top-level only). A newline in the
+                // id would also corrupt the tombstone list.
+                val safeId = Regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+                require(safeId.matches(meta.id)) { "Invalid pack id: ${meta.id}" }
+                require(safeId.matches(meta.language)) { "Invalid pack language: ${meta.language}" }
 
                 val targetPackDir = requireNotNull(childInside(langpacksDir, meta.id)) {
                     "Invalid pack id: ${meta.id}"

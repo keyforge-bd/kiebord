@@ -77,10 +77,17 @@ class ActionKeyResolverTest {
             imeOptions = EditorInfo.IME_ACTION_SEND
             inputType = InputType.TYPE_CLASS_TEXT
         }
-        val visual = ActionKeyResolver.resolve(info, ShiftState.ONE_SHOT)
+        // Manual Shift+Enter still overrides Send to newline...
+        val visual = ActionKeyResolver.resolve(info, ShiftState.ONE_SHOT, manualShiftOneShot = true)
         assertEquals(ActionKeyType.ENTER, visual.type)
         assertFalse(visual.isAction)
         assertFalse(visual.isAccentStyle)
+        // ...but auto-capitalization ONE_SHOT and Caps Lock must not:
+        // they made Send unreachable after "Hello. " / with Caps Lock on.
+        val autoCap = ActionKeyResolver.resolve(info, ShiftState.ONE_SHOT)
+        assertEquals(ActionKeyType.SEND, autoCap.type)
+        val caps = ActionKeyResolver.resolve(info, ShiftState.CAPS_LOCK, manualShiftOneShot = true)
+        assertEquals(ActionKeyType.SEND, caps.type)
     }
 
     @Test

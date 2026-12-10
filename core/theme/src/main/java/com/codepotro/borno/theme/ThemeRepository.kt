@@ -691,7 +691,8 @@ class ThemeRepository private constructor(private val context: Context) {
                 ?: customThemes[cid]?.toKeyboardThemeSpec()
                 ?: bundledThemes[cid]?.toKeyboardThemeSpec()
                 ?: throw IllegalArgumentException("Theme not found: $id")
-            ThemeZipUtils.packageThemeZip(richSpec, outputFile, json)
+            ThemeZipUtils.packageThemeZip(richSpec, outputFile, json,
+                allowedAssetRoots = listOf(customThemesDir, File(context.filesDir, "custom_themes")))
         }
     }
 
@@ -732,7 +733,8 @@ class ThemeRepository private constructor(private val context: Context) {
             ).any { path -> path.isNotBlank() && File(path).exists() }
 
             if (hasLocalAssets) {
-                ThemeZipUtils.packageThemeZip(richSpec, outFile, json)
+                ThemeZipUtils.packageThemeZip(richSpec, outFile, json,
+                    allowedAssetRoots = listOf(customThemesDir, File(context.filesDir, "custom_themes")))
             } else {
                 val jsonStr = exportTheme(cid, asBase64 = false).getOrThrow()
                 outFile.writeText(jsonStr, Charsets.UTF_8)

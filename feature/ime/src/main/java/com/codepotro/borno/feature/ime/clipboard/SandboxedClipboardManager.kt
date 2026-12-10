@@ -44,6 +44,17 @@ class SandboxedClipboardManager internal constructor(
 
     private var lastSyncedText: String? = null
     private var lastSyncedTimestamp: Long = 0L
+    // Hash (never the text) of a clip seen while capture was suppressed
+    // (password/incognito field or EXTRA_IS_SENSITIVE). Without this the
+    // gate only DELAYED capture: the same clip was synced into plaintext
+    // history as soon as a normal field focused.
+    private var suppressedClipHash: String? = null
+    private var suppressedClipTimestamp: Long = 0L
+
+    private fun clipHash(text: String): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 
     // Set by the IME service from the current editor: while a password or
     // incognito field is focused, nothing may enter plaintext history or
@@ -51,6 +62,12 @@ class SandboxedClipboardManager internal constructor(
     // TextEdit copy) tries to capture it.
     @Volatile
     var captureSuppressed: Boolean = false
+        set(value) {
+            field = value
+            // A quick-paste pill from a normal field must not stay
+            // visible after tapping into a password/incognito field.
+            if (value) quickPasteClip = null
+        }
 
     @Volatile
     private var autoDeleteRecentClipsEnabled: Boolean = false
@@ -120,7 +137,6 @@ class SandboxedClipboardManager internal constructor(
         try {
             purgeExpiredOtps()
             purgeExpiredRecentClipsFromPrefs()
-            if (captureSuppressed) return
             val cm = (callingContext?.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
                 ?: (appContext?.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
                 ?: systemClipboard
@@ -128,13 +144,12 @@ class SandboxedClipboardManager internal constructor(
 
             // Sensitive clips (passwords marked by the source app) must
             // never enter plaintext history or the quick-paste pill.
-            if (android.os.Build.VERSION.SDK_INT >= 33) {
-                val sensitive = try {
+            val sensitive = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                try {
                     cm.primaryClipDescription?.extras
                         ?.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE) == true
                 } catch (_: Exception) { false }
-                if (sensitive) return
-            }
+            } else false
             val foundText = extractPrimaryClipText(cm, callingContext) ?: return
             val trimmed = foundText.trim()
             if (trimmed.isEmpty()) return
@@ -146,6 +161,19 @@ class SandboxedClipboardManager internal constructor(
             } else {
                 0L
             }
+
+            if (captureSuppressed || sensitive) {
+                // Remember only that this exact clip was seen suppressed,
+                // so entering a normal field later cannot capture it.
+                // A fresh copy of the same text gets a new timestamp and
+                // is captured normally.
+                suppressedClipHash = clipHash(trimmed)
+                suppressedClipTimestamp = clipTimestamp
+                return
+            }
+            if (suppressedClipHash == clipHash(trimmed) &&
+                (clipTimestamp == 0L || clipTimestamp == suppressedClipTimestamp)
+            ) return
 
             val now = System.currentTimeMillis()
             if (autoDeleteRecentClipsEnabled && clipTimestamp > 0L) {

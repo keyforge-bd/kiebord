@@ -166,6 +166,12 @@ object ThemeZipUtils {
             spec = spec.copy(
                 background = spec.background.copy(image = currentImgSpec.copy(imagePath = resolvedImgPath))
             )
+        } else if (!currentImgPath.isNullOrBlank() && File(currentImgPath).isAbsolute) {
+            // Declared absolute path outside the theme folder: drop it,
+            // or share/export would embed that private app file.
+            spec = spec.copy(
+                background = spec.background.copy(image = spec.background.image?.copy(imagePath = ""))
+            )
         }
 
         // 3. Auto-discover typography font if not already set or if path is relative
@@ -179,6 +185,8 @@ object ThemeZipUtils {
 
         if (!resolvedFontPath.isNullOrBlank()) {
             spec = spec.copy(fontPath = resolvedFontPath)
+        } else if (!currentFontPath.isNullOrBlank() && File(currentFontPath).isAbsolute) {
+            spec = spec.copy(fontPath = null)
         }
 
         // 4. Auto-discover and resolve keycap icons
@@ -189,8 +197,10 @@ object ThemeZipUtils {
             if (!declared.isNullOrBlank()) {
                 val resolved = resolvePathInDir(themeDir, declared)
                 if (resolved != null) return resolved
-                // If it's not a file on disk, return declared string (could be an Android drawable resource ID)
-                return declared
+                // Absolute path outside the theme folder must not survive
+                // (share/export would embed that private file). A bare
+                // name may be an Android drawable resource ID: keep it.
+                return declared.takeUnless { File(it).isAbsolute }
             }
             for (dir in iconSearchDirs) {
                 val found = findFirstMatchingFile(dir, fallbackNames, listOf("png", "webp", "jpg", "xml"))
@@ -282,8 +292,17 @@ object ThemeZipUtils {
     fun packageThemeZip(
         spec: KeyboardThemeSpec,
         outputZipFile: File,
-        json: Json
+        json: Json,
+        // When non-empty, only asset files canonically inside one of
+        // these roots are embedded. Extension checks alone let an
+        // imported spec point at e.g. a screenshot/clipboard PNG in
+        // app files and have it embedded on share.
+        allowedAssetRoots: List<File> = emptyList()
     ): File {
+        fun assetAllowed(file: File): Boolean =
+            allowedAssetRoots.isEmpty() || allowedAssetRoots.any { root ->
+                file.canonicalPath.startsWith(root.canonicalPath + File.separator)
+            }
         outputZipFile.parentFile?.mkdirs()
         val filesToZip = mutableListOf<Pair<File, String>>() // local File to zip entry path
 
@@ -293,7 +312,7 @@ object ThemeZipUtils {
         val bgPath = spec.background.image?.imagePath
         if (!bgPath.isNullOrBlank()) {
             val bgFile = File(bgPath)
-            if (bgFile.exists() && bgFile.isFile &&
+            if (bgFile.exists() && bgFile.isFile && assetAllowed(bgFile) &&
                 bgFile.extension.lowercase() in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
             ) {
                 val entryName = "background.${bgFile.extension.ifBlank { "jpg" }}"
@@ -311,7 +330,7 @@ object ThemeZipUtils {
         val fontPath = spec.fontPath
         if (!fontPath.isNullOrBlank()) {
             val fontFile = File(fontPath)
-            if (fontFile.exists() && fontFile.isFile &&
+            if (fontFile.exists() && fontFile.isFile && assetAllowed(fontFile) &&
                 fontFile.extension.lowercase() in setOf("ttf", "otf", "woff", "woff2")
             ) {
                 val entryName = "font.${fontFile.extension.ifBlank { "ttf" }}"
@@ -324,14 +343,15 @@ object ThemeZipUtils {
         fun packageIcon(iconPath: String?, defaultName: String): String? {
             if (iconPath.isNullOrBlank()) return null
             val file = File(iconPath)
-            return if (file.exists() && file.isFile &&
+            return if (file.exists() && file.isFile && assetAllowed(file) &&
                 file.extension.lowercase() in setOf("png", "webp", "jpg", "jpeg", "svg", "xml")
             ) {
                 val entryName = "icons/$defaultName.${file.extension.ifBlank { "png" }}"
                 filesToZip.add(file to entryName)
                 entryName
             } else {
-                iconPath
+                // Never write an absolute local path into shared theme.json.
+                iconPath.takeUnless { File(it).isAbsolute }
             }
         }
 
@@ -349,6 +369,16 @@ object ThemeZipUtils {
             moreKeys = packageIcon(spec.icons.moreKeys, "more_keys")
         )
         cleanSpec = cleanSpec.copy(icons = packagedIcons)
+        if (!bgPath.isNullOrBlank() && File(bgPath).isAbsolute &&
+            cleanSpec.background.image?.imagePath == bgPath) {
+            cleanSpec = cleanSpec.copy(
+                background = cleanSpec.background.copy(
+                    image = cleanSpec.background.image?.copy(imagePath = "")))
+        }
+        if (!fontPath.isNullOrBlank() && File(fontPath).isAbsolute &&
+            cleanSpec.fontPath == fontPath) {
+            cleanSpec = cleanSpec.copy(fontPath = null)
+        }
 
         val themeJsonBytes = json.encodeToString(KeyboardThemeSpec.serializer(), cleanSpec).toByteArray(Charsets.UTF_8)
 
