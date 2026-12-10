@@ -46,7 +46,28 @@ object DebugLog {
         val appContext = context.applicationContext ?: context
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, e ->
-            log(appContext, "CRASH ${e.javaClass.simpleName}: ${e.message?.take(120)}")
+            // Class + message alone was not enough to diagnose the
+            // autofill tap crash (2026-12-11); keep the top stack
+            // frames too, one short line each. Still no typed text,
+            // no field contents - class/method names only.
+            log(appContext, "CRASH ${e.javaClass.name}: ${e.message?.take(120)}")
+            e.stackTrace.take(8).forEach { frame ->
+                log(
+                    appContext,
+                    "  at ${frame.className}.${frame.methodName}" +
+                        "(${frame.fileName}:${frame.lineNumber})"
+                )
+            }
+            e.cause?.let { cause ->
+                log(appContext, "  caused by ${cause.javaClass.name}: ${cause.message?.take(100)}")
+                cause.stackTrace.take(4).forEach { frame ->
+                    log(
+                        appContext,
+                        "  at ${frame.className}.${frame.methodName}" +
+                            "(${frame.fileName}:${frame.lineNumber})"
+                    )
+                }
+            }
             prev?.uncaughtException(thread, e)
         }
     }

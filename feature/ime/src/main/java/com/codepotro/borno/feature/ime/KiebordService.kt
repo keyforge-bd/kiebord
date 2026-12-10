@@ -1592,15 +1592,22 @@ class KiebordService : InputMethodService() {
         // publishing un-inflated items left a blank toolbar centre
         // on device (2026-12-11) and suppressed the dropdown too.
         val generation = ++inlineAutofillGeneration
-        InlineAutofill.inflateItems(this, response) { items ->
-            if (generation == inlineAutofillGeneration) {
-                com.codepotro.borno.data.DebugLog.log(
-                    this, "inline autofill chips inflated=" + items.size
-                )
-                inlineAutofillItems = items
+        return try {
+            InlineAutofill.inflateItems(this, response) { items ->
+                if (generation == inlineAutofillGeneration) {
+                    com.codepotro.borno.data.DebugLog.log(
+                        this, "inline autofill chips inflated=" + items.size
+                    )
+                    inlineAutofillItems = items
+                }
             }
+            true
+        } catch (_: Throwable) {
+            // Never let an autofill response take the IME down;
+            // returning false lets the system use the classic
+            // dropdown instead.
+            false
         }
-        return true
     }
 
     private fun clearInlineAutofill() {
