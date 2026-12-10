@@ -389,4 +389,95 @@ class VoicePunctuationTest {
         apply(tracker.onFinalResult("তুমি কেমন আছো", before))
         assertEquals("আমি ঢাকায় থাকি তুমি কেমন আছো? ", editor)
     }
+
+    @Test
+    fun listenerQuestionWithoutQuestionWord() {
+        // বুঝতে পারছো te ki hobe — perception phrase addressed to
+        // the listener is a question with no question word.
+        assertEquals("বুঝতে পারছো?", VoiceSessionTracker.punctuateFinal("বুঝতে পারছো"))
+        assertEquals("শুনতে পাচ্ছ?", VoiceSessionTracker.punctuateFinal("শুনতে পাচ্ছ"))
+        assertEquals("তুমি খেয়েছো?", VoiceSessionTracker.punctuateFinal("তুমি খেয়েছো"))
+        assertEquals("তুমি ভালো আছো?", VoiceSessionTracker.punctuateFinal("তুমি ভালো আছো"))
+        assertEquals("আপনি কাল আসবেন?", VoiceSessionTracker.punctuateFinal("আপনি কাল আসবেন"))
+        // Recognizer dari on such a question becomes "?".
+        assertEquals("বুঝতে পারছো?", VoiceSessionTracker.punctuateFinal("বুঝতে পারছো।"))
+        // First/third person and negated/long statements stay dari.
+        assertEquals("আমি বুঝতে পারছি।", VoiceSessionTracker.punctuateFinal("আমি বুঝতে পারছি"))
+        assertEquals("সে খেয়েছে।", VoiceSessionTracker.punctuateFinal("সে খেয়েছে"))
+        assertEquals("তুমি যাবে না।", VoiceSessionTracker.punctuateFinal("তুমি যাবে না"))
+        assertEquals(
+            "তুমি কাল সকালে বাজারে যাবে।",
+            VoiceSessionTracker.punctuateFinal("তুমি কাল সকালে বাজারে যাবে")
+        )
+    }
+
+    @Test
+    fun clauseCommaWithoutPauseFromWholeSentence() {
+        // Said with no pause at all; the comma is read off the
+        // clause structure of the whole sentence.
+        assertEquals(
+            "আমি ঢাকায় থাকি, তুমি কোথায় থাকো?",
+            VoiceSessionTracker.punctuateFinal("আমি ঢাকায় থাকি তুমি কোথায় থাকো")
+        )
+        // Recognizer supplied "?" but no comma: comma still lands.
+        assertEquals(
+            "আমি ঢাকায় থাকি, তুমি কোথায় থাকো?",
+            VoiceSessionTracker.punctuateFinal("আমি ঢাকায় থাকি তুমি কোথায় থাকো?")
+        )
+        assertEquals(
+            "আমি ভালো আছি, তুমি ভালো আছো?",
+            VoiceSessionTracker.punctuateFinal("আমি ভালো আছি তুমি ভালো আছো")
+        )
+        assertEquals(
+            "আমি যাব না, কারণ বৃষ্টি হচ্ছে।",
+            VoiceSessionTracker.punctuateFinal("আমি যাব না কারণ বৃষ্টি হচ্ছে")
+        )
+        assertEquals(
+            "যদি তুমি আসো, তাহলে আমি যাব।",
+            VoiceSessionTracker.punctuateFinal("যদি তুমি আসো তাহলে আমি যাব")
+        )
+        assertEquals(
+            "সে বলল, মা আসবে।",
+            VoiceSessionTracker.punctuateFinal("সে বলল মা আসবে")
+        )
+        assertEquals(
+            "আমি খেয়ে বাজারে গেলাম, তারপর বাসায় ফিরলাম।",
+            VoiceSessionTracker.punctuateFinal("আমি খেয়ে বাজারে গেলাম তারপর বাসায় ফিরলাম")
+        )
+        // One clause: no false comma. Embedded clause: no comma.
+        assertEquals("আমি আজ বাজারে যাব।", VoiceSessionTracker.punctuateFinal("আমি আজ বাজারে যাব"))
+        assertEquals("মা বললেন খেয়ে যাও।", VoiceSessionTracker.punctuateFinal("মা বললেন খেয়ে যাও"))
+        assertEquals(
+            "আমি জানি না সে কোথায় গেছে।",
+            VoiceSessionTracker.punctuateFinal("আমি জানি না সে কোথায় গেছে")
+        )
+    }
+
+    @Test
+    fun sentenceAnalysisInPauseYellowNotGoogle() {
+        val pause = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.PAUSE }
+        )
+        assertEquals(
+            "আমি ঢাকায় থাকি, তুমি কোথায় থাকো?",
+            pause.punctuateSegment("আমি ঢাকায় থাকি তুমি কোথায় থাকো", true, nowMs = 1_000L)
+        )
+        // Yellow model misses the comma and gives dari: sentence
+        // analysis adds the comma, question rule wins "?".
+        val yellow = VoiceSessionTracker(
+            modelPunctuator = { "আমি ঢাকায় থাকি তুমি কোথায় থাকো।" },
+            punctuationModeProvider = { VoicePunctuationMode.YELLOW }
+        )
+        assertEquals(
+            "আমি ঢাকায় থাকি, তুমি কোথায় থাকো?",
+            yellow.punctuateSegment("আমি ঢাকায় থাকি তুমি কোথায় থাকো", true, nowMs = 1_000L)
+        )
+        val google = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.GOOGLE }
+        )
+        assertEquals(
+            "বুঝতে পারছো",
+            google.punctuateSegment("বুঝতে পারছো", true, nowMs = 1_000L)
+        )
+    }
 }

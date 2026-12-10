@@ -288,7 +288,11 @@ class VoiceSessionTracker(
                 marks[i + 1]?.let { append(it) }
             }
         }
-        val core = withAll.trimEnd('"', '\'', '”', '’', ')', ']', '}', '»')
+        // Whole-sentence clause commas the model and the pause
+        // both missed (no pause was given): আমি ঢাকায় থাকি |
+        // তুমি কোথায় থাকো. Existing model commas are respected.
+        val withSentenceCommas = VoiceSentenceAnalysis.addInternalCommas(withAll)
+        val core = withSentenceCommas.trimEnd('"', '\'', '”', '’', ')', ']', '}', '»')
         if (core.isNotEmpty() && core.last() in TERMINAL_PUNCTUATION_CHARS) {
             // Question-word rule overrides a model dari at the end
             // (তুমি কেমন আছো। -> ?), never the reverse. Text
@@ -299,15 +303,15 @@ class VoiceSessionTracker(
             return when {
                 core.last() in "।." && emotion.exclamatory &&
                     (emotion.exclamatoryConstruction || !isQuestionText(raw)) ->
-                    withAll.replaceRange(core.length - 1, core.length, "!")
+                    withSentenceCommas.replaceRange(core.length - 1, core.length, "!")
                 core.last() == '?' && emotion.exclamatoryConstruction ->
-                    withAll.replaceRange(core.length - 1, core.length, "!")
+                    withSentenceCommas.replaceRange(core.length - 1, core.length, "!")
                 core.last() == '।' && isQuestionText(raw) ->
-                    withAll.replaceRange(core.length - 1, core.length, "?")
-                else -> withAll
+                    withSentenceCommas.replaceRange(core.length - 1, core.length, "?")
+                else -> withSentenceCommas
             }
         }
-        return punctuateFinal(withAll)
+        return punctuateFinal(withSentenceCommas)
     }
 
     private fun maybeInsertCommaForPause(raw: String, nowMs: Long) {
@@ -428,21 +432,47 @@ class VoiceSessionTracker(
             // bracket: সে বলল "আমি যাব।" must not gain another dari.
             val core = trimmed.trimEnd('"', '\'', '”', '’', ')', ']', '}', '»')
             if (core.isNotEmpty() && core.last() in TERMINAL_PUNCTUATION) {
+                // Whole-sentence clause comma even when the
+                // recognizer already supplied the final mark:
+                // আমি ঢাকায় থাকি তুমি কোথায় থাকো? gains its comma.
+                // Quoted speech (core shorter than trimmed) is
+                // never rewritten inside the quote.
+                val withCommas = if (core.length == trimmed.length) {
+                    VoiceSentenceAnalysis.addInternalCommas(trimmed)
+                } else {
+                    trimmed
+                }
+                val commaCore = withCommas.trimEnd(
+                    '"', '\'', '”', '’', ')', ']', '}', '»'
+                )
                 // Recognizer dari/period on a strongly emotional
                 // utterance becomes "!": ও মাই গড। -> ও মাই গড!
                 // Quoted speech (closing quote after the mark) and
                 // "?" / "!" / "…" are never rewritten.
-                val emotion = VoiceTextEmotion.analyze(core)
-                return if (core.length == trimmed.length &&
-                    core.last() in "।." && emotion.exclamatory &&
-                    (emotion.exclamatoryConstruction || !isQuestionText(core))
-                ) {
-                    trimmed.replaceRange(core.length - 1, core.length, "!")
-                } else {
-                    trimmed
+                val emotion = VoiceTextEmotion.analyze(commaCore)
+                return when {
+                    commaCore.length == withCommas.length &&
+                        commaCore.last() in "।." && emotion.exclamatory &&
+                        (emotion.exclamatoryConstruction ||
+                            !isQuestionText(commaCore)) ->
+                        withCommas.replaceRange(
+                            commaCore.length - 1, commaCore.length, "!"
+                        )
+                    // Recognizer dari on a question the whole
+                    // sentence makes clear (বুঝতে পারছো।,
+                    // তুমি কোথায় থাকো।) becomes "?".
+                    commaCore.length == withCommas.length &&
+                        commaCore.last() in "।." &&
+                        isQuestionText(commaCore) ->
+                        withCommas.replaceRange(
+                            commaCore.length - 1, commaCore.length, "?"
+                        )
+                    else -> withCommas
                 }
             }
-            val body = trimmed.trimEnd(',', ';', ':', '،')
+            val body = VoiceSentenceAnalysis.addInternalCommas(
+                trimmed.trimEnd(',', ';', ':', '،')
+            )
             if (body.isEmpty()) return trimmed
             // "Really?," -> comma stripped above would re-add "?".
             val bodyCore = body.trimEnd('"', '\'', '”', '’', ')', ']', '}', '»')
@@ -491,6 +521,10 @@ class VoiceSessionTracker(
             return first in BANGLA_QUESTION_STARTERS ||
                 words.any { it in BANGLA_QUESTION_ANYWHERE } ||
                 directEnding ||
+                // No question word, but the whole sentence is
+                // addressed to the listener: বুঝতে পারছো?,
+                // শুনতে পাচ্ছ?, তুমি খেয়েছো?
+                VoiceSentenceAnalysis.isListenerQuestion(body) ||
                 first in ENGLISH_QUESTION_STARTERS
         }
 
