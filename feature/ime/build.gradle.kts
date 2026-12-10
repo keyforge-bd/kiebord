@@ -52,10 +52,10 @@ val buildRustCore = tasks.register<Exec>("buildRustCore") {
 
     workingDir = rustProjectDir
 
-    // arm64 only (optimized build for CMF Phone 1)
+    // arm64 + 32-bit ARM (Android Go phones are armeabi-v7a only)
     commandLine(
         cargoExecutable, "ndk",
-        "-t", "arm64-v8a",
+        "-t", "arm64-v8a", "-t", "armeabi-v7a",
         "-o", jniLibsDir.absolutePath,
         "build", "--release"
     )

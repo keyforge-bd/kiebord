@@ -13,13 +13,14 @@ android {
         applicationId = "com.codepotro.borno.kiebord"
         minSdk = 24
         targetSdk = 36
-        versionCode = 70
-        versionName = "0.3.10"
+        versionCode = 71
+        versionName = "0.3.11"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // Optimized for the user's arm64 phone (CMF Phone 1): dropping
-        // armeabi-v7a + x86_64 native libs saves ~1.5 MB. v1 stays universal.
-        ndk { abiFilters += listOf("arm64-v8a") }
+        // Universal ARM build: arm64-v8a + armeabi-v7a. 32-bit Android
+        // Go phones (e.g. Infinix SMART 8 Pro X6525B, Helio G36, primary
+        // ABI armeabi-v7a) rejected the arm64-only APK as incompatible.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         // Only locales the app ships; strips library translations.
         resourceConfigurations += listOf("en", "bn")
     }

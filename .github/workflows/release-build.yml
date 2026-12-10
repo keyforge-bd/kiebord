@@ -1,6 +1,6 @@
 name: Release Build (signed APK)
 
-# Builds the signed arm64 release APK on GitHub (faster than the VM)
+# Builds the signed universal ARM (arm64-v8a + armeabi-v7a) release APK on GitHub (faster than the VM)
 # and uploads it as a workflow artifact. Signing uses the same
 # keystore as local builds, stored in repo Secrets:
 #   KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
@@ -41,10 +41,10 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
-      - name: Set up Rust Toolchain (arm64)
+      - name: Set up Rust Toolchain (arm64 + armv7)
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi
 
       - name: Cache Cargo NDK
         uses: actions/cache@v4
@@ -64,9 +64,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             native/target
-          key: ${{ runner.os }}-cargo-arm64-${{ hashFiles('native/**/Cargo.lock', 'native/**/Cargo.toml') }}
+          key: ${{ runner.os }}-cargo-arm-${{ hashFiles('native/**/Cargo.lock', 'native/**/Cargo.toml') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-arm64-
+            ${{ runner.os }}-cargo-arm-
 
       - name: Install Android SDK platform 36 + NDK 26.2.11394342
         run: |
@@ -81,7 +81,7 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/kiebord.keystore"
           ls -l "$RUNNER_TEMP/kiebord.keystore"
 
-      - name: Build signed release APK (arm64)
+      - name: Build signed release APK (universal ARM)
         env:
           GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m"
           KEYSTORE_FILE: ${{ runner.temp }}/kiebord.keystore
@@ -90,12 +90,14 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew assembleRelease --no-daemon
 
-      - name: Verify APK signing + arm64 lib, name artifact
+      - name: Verify APK signing + ARM libs, name artifact
         id: apk
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
           ls -lh "$APK"
           unzip -l "$APK" | grep -E 'lib/arm64-v8a/.*\.so' || { echo "arm64 .so missing in APK"; exit 1; }
+          unzip -l "$APK" | grep -E 'lib/armeabi-v7a/.*\.so' || { echo "armeabi-v7a .so missing in APK"; exit 1; }
+          test "$(unzip -l "$APK" | grep -cE 'lib/(arm64-v8a|armeabi-v7a)/libborno_engine\.so')" = "2" || { echo "libborno_engine.so must exist for both ARM ABIs"; exit 1; }
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
           echo "apksigner: $APKSIGNER"
           "$APKSIGNER" verify --print-certs "$APK"
@@ -147,7 +149,7 @@ jobs:
           # older in-app updaters that construct that name from the tag.
           APK="artifacts/Kiebord-${VERSION//./-}.apk"
           LEGACY_APK="artifacts/Kiebord-${VERSION}.apk"
-          NOTES="Kiebord ${VERSION} (versionCode ${CODE}) — signed arm64 APK. Install over the previous version; settings and clipboard stay."
+          NOTES="Kiebord ${VERSION} (versionCode ${CODE}) — signed universal ARM APK (arm64-v8a + armeabi-v7a, works on 32-bit Android Go phones). Install over the previous version; settings and clipboard stay."
           if gh release view "$TAG" --repo keyforge-bd/kiebord-releases > /dev/null 2>&1; then
             gh release upload "$TAG" "$APK" "$LEGACY_APK" --repo keyforge-bd/kiebord-releases --clobber
           else

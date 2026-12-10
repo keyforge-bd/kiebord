@@ -12,7 +12,7 @@ runners have KVM hardware acceleration.
    cargo-ndk + Android SDK platform 36 / NDK 26.2.11394342.
 2. Patches **only the CI checkout** to x86_64 (`abiFilters` in
    `app/build.gradle.kts`, cargo-ndk `-t` in `feature/ime/build.gradle.kts`).
-   The phone release build stays arm64-only; repo files are untouched.
+   The phone release build is universal ARM; repo files are untouched.
 3. Builds `assembleDebug` — debug signing is automatic, so **no
    release keystore / secrets are needed** (`keystore/` is gitignored).
 4. Boots a Pixel 6 emulator (API 34, google_apis, x86_64, animations
