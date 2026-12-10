@@ -449,6 +449,7 @@ fun AboutScreen(
             val bugPrefs = remember { context.getSharedPreferences("kiebord_debug", Context.MODE_PRIVATE) }
             var bugUploadOn by remember { mutableStateOf(bugPrefs.getBoolean("bug_upload", false)) }
             var bugReportId by remember { mutableStateOf("") }
+            var bugReportLink by remember { mutableStateOf("") }
             var bugSending by remember { mutableStateOf(false) }
             val bugScope = rememberCoroutineScope()
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -466,8 +467,9 @@ fun AboutScreen(
                 }
             }
             Text("Off by default. If ON and you tap Send, only the debug log above " +
-                "(events, error codes, timings) is uploaded so Muse receives it automatically — " +
-                "no link to copy. Typed text and your API key are NEVER included.",
+                "(events, error codes, timings) is uploaded so Muse receives it automatically. " +
+                "The report link is also shown below with a Copy link button. " +
+                "Typed text and your API key are NEVER included.",
                 fontSize = 12.sp, color = colors.textSecondary)
             if (bugUploadOn) {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -479,9 +481,10 @@ fun AboutScreen(
                         if (bugSending) return@clickable
                         bugSending = true
                         bugReportId = "Sending…"
+                        bugReportLink = ""
                         bugScope.launch {
                           try {
-                            bugReportId = withContext(Dispatchers.IO) {
+                            val (resultMessage, resultLink) = withContext(Dispatchers.IO) {
                                 try {
                                     // User 2026-12-11: log app theke direct
                                     // pathano jay na. Old flow sent the raw
@@ -498,8 +501,8 @@ fun AboutScreen(
                                     if (rawLog.startsWith("(empty") || rawLog == "(unreadable)") {
                                         // Uploading the placeholder reported
                                         // "sent" for a content-free report.
-                                        return@withContext "Log ekhono empty — keyboard use kore " +
-                                            "problem-ta abar ghoti-ye tarpor Send koro."
+                                        return@withContext ("Log ekhono empty — keyboard use kore " +
+                                            "problem-ta abar ghoti-ye tarpor Send koro.") to ""
                                     }
                                     // Unique send header: the watcher
                                     // dedupes by content hash, so re-sending
@@ -603,11 +606,16 @@ fun AboutScreen(
                                         // proxy answering 200 with a login
                                         // page is not a delivered log.
                                         val looksHtml = resp.trimStart().startsWith("<")
-                                        if (code in 200..299 && !looksHtml) "sent" else null
+                                        if (code in 200..299 && !looksHtml)
+                                            "https://filebin.net/$inboxBin/$fileName" else null
                                     }
                                     if (inboxSent != null) {
-                                        return@withContext "Log sent ✓ — Muse will get it " +
-                                            "automatically. No link to copy."
+                                        // User 2026-12-11: link-ta-o thaka
+                                        // uchit, copy link system-ta-o dorkar.
+                                        // Auto watcher stays; the direct link
+                                        // is shown too with a Copy link button.
+                                        return@withContext ("Log sent ✓ — Muse will get it " +
+                                            "automatically.\n$inboxSent") to inboxSent
                                     }
                                     val bin = "kiebord-" + (1..12).map {
                                         "abcdefghijklmnopqrstuvwxyz0123456789".random()
@@ -648,18 +656,22 @@ fun AboutScreen(
                                         if (code in 200..299 && id.isNotBlank()) id else null
                                     }
                                     if (link != null) {
-                                        "Report ID: $link — chat-e ei link-ta pathao"
+                                        ("Report ID: $link — chat-e ei link-ta pathao") to link
                                     } else {
-                                        "Upload failed — sob relay fail korlo. Wi-Fi-te abar try koro, " +
-                                            "na hole Copy log diye chat-e paste koro."
+                                        ("Upload failed — sob relay fail korlo. Wi-Fi-te abar try koro, " +
+                                            "na hole Copy log diye chat-e paste koro.") to ""
                                     }
                                 } catch (e: CancellationException) {
                                     // Leaving the screen / toggling OFF
                                     // cancels: never swallow it into a
                                     // fake "failed" or keep uploading.
                                     throw e
-                                } catch (e: Throwable) { "Upload failed — Wi-Fi-te abar try koro, na hole Copy log diye chat-e paste koro." }
+                                } catch (e: Throwable) {
+                                    "Upload failed — Wi-Fi-te abar try koro, na hole Copy log diye chat-e paste koro." to ""
+                                }
                             }
+                            bugReportId = resultMessage
+                            bugReportLink = resultLink
                           } catch (e: CancellationException) {
                             bugReportId = "Upload cancelled."
                             throw e
@@ -674,6 +686,22 @@ fun AboutScreen(
                 if (bugReportId.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(bugReportId, fontSize = 12.sp, color = colors.textSecondary)
+                }
+                if (bugReportLink.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(colors.accent)
+                        .clickable {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                                as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText(
+                                "Kiebord report link", bugReportLink))
+                            Toast.makeText(context, "Report link copied",
+                                Toast.LENGTH_SHORT).show()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text("Copy link", color = Color.White, fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
             if (debugLogText.isNotEmpty()) {
