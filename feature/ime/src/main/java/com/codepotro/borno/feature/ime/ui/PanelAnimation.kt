@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
@@ -95,6 +96,16 @@ fun PanelAnimatedVisibility(
     // of rising while the old one vanished instantly (abrupt swap
     // dhakka). Rise is only for keyboard -> panel.
     enterSlide: Boolean = true,
+    // Slot-height panels (translator/search/row): the slot height
+    // changes instantly, so sliding inside it was a second motion
+    // and the height drop at exit end was the visible jump.
+    // Instant in/out = one single step, no dhakka.
+    exitSlide: Boolean = true,
+    contentAlignment: Alignment = Alignment.TopStart,
+    // Applied to the sliding inner box (background must travel
+    // with the content, or a stationary opaque slab covers the
+    // keyboard instantly = blank panel).
+    contentModifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
     var composed by remember { mutableStateOf(visible) }
@@ -116,6 +127,10 @@ fun PanelAnimatedVisibility(
             val enterMs = (PANEL_ENTER_MS * abs(1f - progress.value)).roundToInt()
                 .coerceAtLeast(1)
             progress.animateTo(1f, tween(enterMs, easing = PanelEnterEasing))
+        } else if (composed && !exitSlide) {
+            composed = false
+            onShownChange(false)
+            onExitFinished()
         } else if (composed) {
             val exitMs = (PANEL_EXIT_MS * abs(progress.value)).roundToInt()
                 .coerceAtLeast(1)
@@ -134,12 +149,13 @@ fun PanelAnimatedVisibility(
     }
     if (composed) {
         val slidePx = with(LocalDensity.current) { slideDistance.toPx() }
-        Box(modifier = modifier.clipToBounds()) {
+        Box(modifier = modifier.clipToBounds(), contentAlignment = contentAlignment) {
             Box(
-                modifier = Modifier.graphicsLayer {
+                modifier = contentModifier.graphicsLayer {
                     translationY = (1f - progress.value) * slidePx
                     alpha = 1f
-                }
+                },
+                contentAlignment = contentAlignment
             ) { content() }
         }
     }

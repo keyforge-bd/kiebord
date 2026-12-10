@@ -795,7 +795,12 @@ class KiebordService : InputMethodService() {
         // keyboard stays visible; no dim, no window animation.
         try {
             applyOpaqueWindowBackground(win)
-            win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            win.clearFlags(
+                WindowManager.LayoutParams.FLAG_DIM_BEHIND or
+                    WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
+                    WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION
+            )
+            win.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
             win.attributes = win.attributes.apply {
                 dimAmount = 0f
                 windowAnimations = 0
@@ -1252,7 +1257,12 @@ class KiebordService : InputMethodService() {
         try {
             val win = window?.window ?: return
             applyOpaqueWindowBackground(win)
-            win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            win.clearFlags(
+                WindowManager.LayoutParams.FLAG_DIM_BEHIND or
+                    WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
+                    WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION
+            )
+            win.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
             win.attributes = win.attributes.apply {
                 dimAmount = 0f
                 windowAnimations = 0
@@ -1260,9 +1270,28 @@ class KiebordService : InputMethodService() {
         } catch (_: Exception) {}
     }
 
+    private var lastUpdateCheckBroadcastMs = 0L
+
     override fun onWindowShown() {
         super.onWindowShown()
         enforceOpaqueNoDimWindow()
+        // Update notification check also from keyboard show (the app
+        // may not be opened for days, so the daily alarm + app-open
+        // check alone missed new builds). Throttled to 1h here and
+        // again in UpdateNotification; silent, no user data.
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastUpdateCheckBroadcastMs > 60L * 60 * 1000) {
+            lastUpdateCheckBroadcastMs = nowMs
+            try {
+                sendBroadcast(
+                    Intent().setClassName(
+                        packageName,
+                        "com.codepotro.borno.kiebord.update.UpdateCheckReceiver"
+                    )
+                )
+            } catch (_: Exception) {
+            }
+        }
         lifecycleOwner.onStart()
         syncNavigationBarAppearance()
         window?.window?.decorView?.let { ViewCompat.requestApplyInsets(it) }
@@ -1754,6 +1783,13 @@ class KiebordService : InputMethodService() {
             clipboardManager.syncFromSystemClipboard(this)
             // Catch a screenshot taken in the last hour so it can be sent in one tap.
             recentScreenshotManager.refresh(preferencesState.showRecentScreenshot, preferencesState.screenshotPillDurationSec)
+            // Preload clipboard screenshots before the panel opens:
+            // loading only on open inserted the screenshot row
+            // ~400ms later and reflowed the whole grid (dhakka).
+            recentScreenshotManager.refreshClipboard(
+                preferencesState.showRecentScreenshot,
+                preferencesState.clipboardScreenshotCount
+            )
             recentScreenshotManager.startObserving(preferencesState.showRecentScreenshot, preferencesState.screenshotPillDurationSec, preferencesState.clipboardScreenshotCount)
         } else {
             clipboardManager.purgeExpiredClips()

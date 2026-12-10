@@ -1752,9 +1752,34 @@ fun KeyboardRootView(
                 isSuggestionsExpanded && suggestions.isNotEmpty()
         run {
             val panel = displayedPanel
+        // Full panel overlays the stationary keyboard and slides its
+        // full height over it (enter) / off it (exit): one continuous
+        // motion, keyboard revealed underneath, no blank strip and
+        // no keyboard pop at the end (device video 2026-12-10).
+        // Same v35 slide type/timing, only the travel distance.
+        Box(modifier = Modifier.fillMaxWidth()) {
         if (panel == "textedit") {
+          key(panel) {
           PanelAnimatedVisibility(
             visible = !panelExiting,
+            modifier = Modifier
+                .matchParentSize()
+                .zIndex(5f),
+            contentModifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (containerBgBrush != null) Modifier.background(containerBgBrush)
+                    else Modifier.background(colorScheme.containerBackground.copy(alpha = 1f))
+                )
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent().changes.forEach { it.consume() }
+                        }
+                    }
+                },
+            slideDistance = toolbarHeight + keyboardContentHeight + 90.dp,
+            contentAlignment = Alignment.BottomCenter,
             onExitFinished = { keyboardRiseOnReturn = false; displayedPanel = "keyboard"; panelExiting = false },
             enterSlide = panelEnterSlide
           ) {
@@ -1765,9 +1790,29 @@ fun KeyboardRootView(
                 modifier = Modifier.padding(start = topBarStartInset, end = topBarEndInset)
             )
           }
+          } // key(panel)
         } else if (panel == "clipboard") {
+          key(panel) {
           PanelAnimatedVisibility(
             visible = !panelExiting,
+            modifier = Modifier
+                .matchParentSize()
+                .zIndex(5f),
+            contentModifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (containerBgBrush != null) Modifier.background(containerBgBrush)
+                    else Modifier.background(colorScheme.containerBackground.copy(alpha = 1f))
+                )
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent().changes.forEach { it.consume() }
+                        }
+                    }
+                },
+            slideDistance = toolbarHeight + keyboardContentHeight + 90.dp,
+            contentAlignment = Alignment.BottomCenter,
             onExitFinished = { keyboardRiseOnReturn = false; displayedPanel = "keyboard"; panelExiting = false },
             enterSlide = panelEnterSlide
           ) {
@@ -1792,9 +1837,29 @@ fun KeyboardRootView(
                 onScreenshotClick = { shot -> onScreenshotItemTap(shot) }
             )
           }
+          } // key(panel)
         } else if (panel == "emoji") {
+          key(panel) {
           PanelAnimatedVisibility(
             visible = !panelExiting,
+            modifier = Modifier
+                .matchParentSize()
+                .zIndex(5f),
+            contentModifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (containerBgBrush != null) Modifier.background(containerBgBrush)
+                    else Modifier.background(colorScheme.containerBackground.copy(alpha = 1f))
+                )
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent().changes.forEach { it.consume() }
+                        }
+                    }
+                },
+            slideDistance = toolbarHeight + keyboardContentHeight + 90.dp,
+            contentAlignment = Alignment.BottomCenter,
             onExitFinished = { keyboardRiseOnReturn = false; displayedPanel = "keyboard"; panelExiting = false },
             enterSlide = panelEnterSlide
           ) {
@@ -1832,9 +1897,19 @@ fun KeyboardRootView(
                 emojiFontPath = emojiFontPath
             )
           }
-        } else {
-          // Keyboard rises back in with the same slide as the panels
-          // (v34) after a panel exit finishes. Column keeps the
+          } // key(panel)
+        }
+          // Pre-warm the emoji picker (1dp, invisible) while the
+          // keyboard is up so its data/RecyclerView are ready before
+          // the panel slides in: no blank panel + staged grid pop.
+          if (panel == "keyboard") {
+              androidx.compose.ui.viewinterop.AndroidView(
+                  factory = { ctx -> androidx.emoji2.emojipicker.EmojiPickerView(ctx) },
+                  modifier = Modifier.size(1.dp).graphicsLayer { alpha = 0f }
+              )
+          }
+          // Keyboard stays composed stationary underneath the panel
+          // overlay; it rises only on first show. Column keeps the
           // translator/toolbar/keyboard rows in vertical flow (without
           // it they stack and the toolbar hides behind the number row).
           PanelSlideIn(modifier = Modifier.fillMaxWidth(), animate = keyboardRiseOnReturn) {
@@ -1842,7 +1917,7 @@ fun KeyboardRootView(
             // Translator slot: height changes ONCE to its final value;
             // the card rises/sinks inside its clipped slot (v34 slide,
             // alpha always 1). No per-frame window resize = no flash.
-            PanelAnimatedVisibility(visible = isTranslateOpen) {
+            PanelAnimatedVisibility(visible = isTranslateOpen, enterSlide = false, exitSlide = false) {
                 TranslateHeaderView(
                     sizePercent = translatorBarSizePercent,
                     engine = translatorEngine,
@@ -1897,7 +1972,7 @@ fun KeyboardRootView(
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 )
               }
-            PanelAnimatedVisibility(visible = isEmojiSearchOpen) {
+            PanelAnimatedVisibility(visible = isEmojiSearchOpen, enterSlide = false, exitSlide = false) {
                 EmojiSearchCardView(
                     query = emojiSearchQuery,
                     onQueryChange = { emojiSearchQuery = it },
@@ -1919,7 +1994,7 @@ fun KeyboardRootView(
                         .padding(start = topBarStartInset, end = topBarEndInset)
                 )
               }
-            PanelAnimatedVisibility(visible = showEmojiRow && !isEmojiSearchOpen) {
+            PanelAnimatedVisibility(visible = showEmojiRow && !isEmojiSearchOpen, enterSlide = false, exitSlide = false) {
                 EmojiRowBar(
                     recentEmojis = recentEmojis,
                     onEmojiClick = { emoji ->
@@ -3317,7 +3392,7 @@ fun KeyboardRootView(
               }
           } // Column (keyboard panel vertical flow)
           } // PanelSlideIn (keyboard rise)
-        }
+        } // Box (keyboard + panel overlay)
         } // single-panel swap
     }
     }

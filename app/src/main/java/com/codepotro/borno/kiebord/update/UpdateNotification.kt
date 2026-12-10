@@ -27,7 +27,7 @@ import kotlin.concurrent.thread
 object UpdateNotification {
     // New channel id: an existing channel's importance cannot be
     // lowered by the app, so the silent channel needs its own id.
-    private const val CHANNEL_ID = "kiebord_updates_silent"
+    private const val CHANNEL_ID = "kiebord_updates_silent_v2"
     private const val NOTIFICATION_ID = 2401
     private const val REQUEST_CODE = 2401
     private const val PREFS = "update_notification"
@@ -36,7 +36,7 @@ object UpdateNotification {
     private const val KEY_NOTIFIED_VERSION = "notified_version_code"
     // Slightly under a day so the daily alarm is never blocked by
     // its own previous check drifting a few minutes late.
-    private const val BG_CHECK_INTERVAL_MS = 20L * 60 * 60 * 1000
+    private const val BG_CHECK_INTERVAL_MS = 60L * 60 * 1000
 
     /** Pure logic (unit-tested): notify once per new version. */
     fun shouldNotify(currentVersionCode: Int, releaseVersionCode: Int, lastNotifiedVersionCode: Int): Boolean =
@@ -59,11 +59,11 @@ object UpdateNotification {
         // a still-future recorded trigger proves nothing; re-arm at
         // the recorded time instead of skipping and going dead.
         if (forceRearm || recordedTrigger <= now ||
-            recordedTrigger > now + UpdateChecker.AUTO_CHECK_INTERVAL_MS
+            recordedTrigger > now + BG_CHECK_INTERVAL_MS
         ) {
             val trigger = if (forceRearm && recordedTrigger > now &&
-                recordedTrigger <= now + UpdateChecker.AUTO_CHECK_INTERVAL_MS
-            ) recordedTrigger else now + UpdateChecker.AUTO_CHECK_INTERVAL_MS
+                recordedTrigger <= now + BG_CHECK_INTERVAL_MS
+            ) recordedTrigger else now + BG_CHECK_INTERVAL_MS
             try {
                 val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
                 val pending = PendingIntent.getBroadcast(
@@ -73,7 +73,7 @@ object UpdateNotification {
                 )
                 alarm.setInexactRepeating(
                     AlarmManager.RTC_WAKEUP, trigger,
-                    UpdateChecker.AUTO_CHECK_INTERVAL_MS, pending
+                    BG_CHECK_INTERVAL_MS, pending
                 )
                 prefs.edit().putLong(KEY_NEXT_ALARM_MS, trigger).apply()
             } catch (_: Throwable) {
@@ -191,7 +191,7 @@ object UpdateNotification {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
                 NotificationChannel(
-                    CHANNEL_ID, "App updates", NotificationManager.IMPORTANCE_LOW
+                    CHANNEL_ID, "App updates", NotificationManager.IMPORTANCE_DEFAULT
                 ).apply {
                     description = "New Kiebord version available (silent)"
                     setSound(null, null)
@@ -212,8 +212,10 @@ object UpdateNotification {
             .setContentTitle("Kiebord update available")
             .setContentText("Version $versionName is ready — tap to update")
             .setAutoCancel(true)
-            .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            // Silent = no sound/vibration (channel), but visible
+            // in the shade: IMPORTANCE_LOW + setSilent collapsed it
+            // so the user never saw new-build notifications.
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(pending)
             .build()
         try {
