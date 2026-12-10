@@ -195,6 +195,7 @@
 	(biram
 		;; 9 mappings are removed for touchscreen.
 		;; The following 1 mapping is kept unchanged even for touchscreen.
+		("..." (set overflow 1) "..")
 		(",,," (set overflow 2) ",,")
 		;; The following 2 mappings are changed for touchscreen. Used '।' in place of '.'
 		("।f" "॥")

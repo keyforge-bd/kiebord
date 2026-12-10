@@ -194,6 +194,7 @@
 		
 	)
 	(biram
+		("..." (set overflow 1) "..")
 		(",,," (set overflow 2) ",,")
 		;; Not changed even for touchscreen
 		("।f" "॥")
@@ -714,6 +715,7 @@
 						((= CnstID 23) (delete @-2) (set ScndCnstID CnstID) (set CnstID 169) (insert "হ্ব") (set SLICER 1) (shift juktoborno_state)) ;; ব
 						((= CnstID 25) (delete @-2) (set ScndCnstID CnstID) (set CnstID 170) (insert "হ্ম") (set SLICER 1) (shift juktoborno_state)) ;; ম
 						((= CnstID 28) (delete @-2) (set ScndCnstID CnstID) (set CnstID 171) (insert "হ্ল") (set SLICER 1) (shift juktoborno_state)) ;; ল
+						((= CnstID 26) (delete @-2) (set ScndCnstID CnstID) (set CnstID 192) (insert "হ্য") (set SLICER 1) (shift juktoborno_state)) ;; য
 					)
 				)
 				((= FrstCnstID 34) ;; ড়
