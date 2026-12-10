@@ -908,6 +908,9 @@ fun KiebordSettingsApp(
                             },
                             onUpdateVoiceTypingProvider = { provider ->
                                 scope.launch { preferencesRepo.updateVoiceTypingProvider(provider) }
+                            },
+                            onUpdateVoicePunctuationMode = { mode ->
+                                scope.launch { preferencesRepo.updateVoicePunctuationMode(mode) }
                             }
                         )
                     }

@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.preferencesDataStore
+import com.codepotro.borno.data.voice.PunctuationPack
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -39,6 +40,11 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         val setupCompleted = isSetupCompletedSync()
         return KiebordPreferences(
             setupCompleted = setupCompleted,
+            voicePunctuationMode = if (PunctuationPack.isInstalled(context)) {
+                KiebordPreferences.VOICE_PUNCTUATION_YELLOW
+            } else {
+                KiebordPreferences.VOICE_PUNCTUATION_PAUSE
+            },
             // Before the flow loads, an existing install must not flash
             // the fresh-install layouts (English/Avro/Jatiyo).
             enabledLayoutIds = KiebordPreferences.defaultEnabledLayoutIds(
@@ -136,6 +142,7 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         val DRAWER_TOOLS = stringPreferencesKey("pref_drawer_tools")
         val VOICE_TYPING_ENABLED = booleanPreferencesKey("pref_voice_typing_enabled")
         val VOICE_TYPING_PROVIDER = stringPreferencesKey("pref_voice_typing_provider")
+        val VOICE_PUNCTUATION_MODE = stringPreferencesKey("pref_voice_punctuation_mode")
         val AUTO_DELETE_RECENT_CLIPS = booleanPreferencesKey("pref_auto_delete_recent_clips")
         val AUTO_DELETE_RECENT_CLIPS_DURATION_HOURS = intPreferencesKey("pref_auto_delete_recent_clips_duration_hours")
         val SHOW_RECENT_SCREENSHOT = booleanPreferencesKey("pref_show_recent_screenshot")
@@ -305,6 +312,16 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                 },
                 voiceTypingEnabled = prefs[PreferencesKeys.VOICE_TYPING_ENABLED] ?: true,
                 voiceTypingProvider = prefs[PreferencesKeys.VOICE_TYPING_PROVIDER] ?: KiebordPreferences.VOICE_PROVIDER_GOOGLE,
+                // No saved choice yet: keep the behaviour the user
+                // already had (YellowMIST if its pack is downloaded,
+                // otherwise the pause rule) until they select one.
+                voicePunctuationMode = prefs[PreferencesKeys.VOICE_PUNCTUATION_MODE]
+                    ?.takeIf { it in KiebordPreferences.VOICE_PUNCTUATION_MODES }
+                    ?: if (PunctuationPack.isInstalled(context)) {
+                        KiebordPreferences.VOICE_PUNCTUATION_YELLOW
+                    } else {
+                        KiebordPreferences.VOICE_PUNCTUATION_PAUSE
+                    },
                 autoDeleteRecentClips = prefs[PreferencesKeys.AUTO_DELETE_RECENT_CLIPS] ?: fastCache.getBoolean("auto_delete_recent_clips", false),
                 autoDeleteRecentClipsDurationHours = prefs[PreferencesKeys.AUTO_DELETE_RECENT_CLIPS_DURATION_HOURS] ?: fastCache.getInt("auto_delete_recent_clips_duration_hours", 24),
                 showRecentScreenshot = prefs[PreferencesKeys.SHOW_RECENT_SCREENSHOT] ?: fastCache.getBoolean("show_recent_screenshot", false),
@@ -786,6 +803,11 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
 
     suspend fun updateVoiceTypingProvider(provider: String) {
         context.kiebordDataStore.edit { it[PreferencesKeys.VOICE_TYPING_PROVIDER] = provider }
+    }
+
+    suspend fun updateVoicePunctuationMode(mode: String) {
+        if (mode !in KiebordPreferences.VOICE_PUNCTUATION_MODES) return
+        context.kiebordDataStore.edit { it[PreferencesKeys.VOICE_PUNCTUATION_MODE] = mode }
     }
 
     suspend fun updateAutoDeleteRecentClips(enabled: Boolean) {

@@ -165,4 +165,82 @@ class VoicePunctuationTest {
         apply(tracker.onPartialResult("আমি আজ বাজারে যাব", before, nowMs = 1_300L))
         assertEquals("আমি আজ বাজারে যাব", editor)
     }
+
+    @Test
+    fun googleModeAddsNoPauseCommaOrFinalDari() {
+        var modelCalled = false
+        val tracker = VoiceSessionTracker(
+            modelPunctuator = { modelCalled = true; it },
+            punctuationModeProvider = { VoicePunctuationMode.GOOGLE }
+        )
+        var editor = ""
+        fun apply(edit: VoiceTextEdit) {
+            editor = editor.dropLast(edit.deleteBeforeCursor) + edit.textToInsert
+        }
+        val before: (Int) -> String? = { n -> editor.takeLast(n) }
+        apply(tracker.onPartialResult("শুনতে পাচ্ছ এখন বাংলা টেস্ট", before, nowMs = 1_000L))
+        // Long pause, then more speech: Google mode inserts nothing.
+        apply(
+            tracker.onPartialResult(
+                "শুনতে পাচ্ছ এখন বাংলা টেস্ট চলতেছে", before, nowMs = 2_500L
+            )
+        )
+        assertEquals("শুনতে পাচ্ছ এখন বাংলা টেস্ট চলতেছে", editor)
+        apply(
+            tracker.onFinalResult(
+                "শুনতে পাচ্ছ এখন বাংলা টেস্ট চলতেছে", before, nowMs = 3_000L
+            )
+        )
+        // No dari added; only the trailing space for the next phrase.
+        assertEquals("শুনতে পাচ্ছ এখন বাংলা টেস্ট চলতেছে ", editor)
+        assertEquals(false, modelCalled)
+    }
+
+    @Test
+    fun googleModeKeepsRecognizerPunctuationAsGiven() {
+        val tracker = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.GOOGLE }
+        )
+        var editor = ""
+        fun apply(edit: VoiceTextEdit) {
+            editor = editor.dropLast(edit.deleteBeforeCursor) + edit.textToInsert
+        }
+        val before: (Int) -> String? = { n -> editor.takeLast(n) }
+        apply(tracker.onFinalResult("আমি ভালো আছি। তুমি কেমন আছো?", before))
+        assertEquals("আমি ভালো আছি। তুমি কেমন আছো? ", editor)
+    }
+
+    @Test
+    fun pauseModeIgnoresDownloadedModel() {
+        var modelCalled = false
+        val tracker = VoiceSessionTracker(
+            modelPunctuator = { modelCalled = true; "আমি, ঢাকায়, থাকি।" },
+            punctuationModeProvider = { VoicePunctuationMode.PAUSE }
+        )
+        var editor = ""
+        fun apply(edit: VoiceTextEdit) {
+            editor = editor.dropLast(edit.deleteBeforeCursor) + edit.textToInsert
+        }
+        val before: (Int) -> String? = { n -> editor.takeLast(n) }
+        apply(tracker.onPartialResult("মা বললেন খেয়ে যাও", before, nowMs = 1_000L))
+        apply(tracker.onFinalResult("মা বললেন খেয়ে যাও তারপর বাইরে যেও", before, nowMs = 2_200L))
+        assertEquals("মা বললেন খেয়ে যাও, তারপর বাইরে যেও। ", editor)
+        assertEquals(false, modelCalled)
+    }
+
+    @Test
+    fun modeSelectionAppliesToNextUtterance() {
+        var mode = VoicePunctuationMode.GOOGLE
+        val tracker = VoiceSessionTracker(punctuationModeProvider = { mode })
+        var editor = ""
+        fun apply(edit: VoiceTextEdit) {
+            editor = editor.dropLast(edit.deleteBeforeCursor) + edit.textToInsert
+        }
+        val before: (Int) -> String? = { n -> editor.takeLast(n) }
+        apply(tracker.onFinalResult("আমি ঢাকায় থাকি", before))
+        assertEquals("আমি ঢাকায় থাকি ", editor)
+        mode = VoicePunctuationMode.PAUSE
+        apply(tracker.onFinalResult("তুমি কেমন আছো", before))
+        assertEquals("আমি ঢাকায় থাকি তুমি কেমন আছো? ", editor)
+    }
 }

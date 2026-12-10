@@ -13,8 +13,8 @@ android {
         applicationId = "com.codepotro.borno.kiebord"
         minSdk = 24
         targetSdk = 36
-        versionCode = 111
-        versionName = "0.3.51"
+        versionCode = 112
+        versionName = "0.3.52"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Universal ARM build: arm64-v8a + armeabi-v7a. 32-bit Android

@@ -94,6 +94,7 @@ import com.codepotro.borno.feature.ime.ui.textedit.TextAction
 import com.codepotro.borno.feature.ime.ui.toolbar.ToolbarAction
 import com.codepotro.borno.feature.ime.voice.BanglaPunctuationModel
 import com.codepotro.borno.feature.ime.voice.VoiceInputManager
+import com.codepotro.borno.feature.ime.voice.VoicePunctuationMode
 import com.codepotro.borno.feature.ime.voice.VoiceSessionTracker
 import com.codepotro.borno.feature.ime.voice.VoiceTextEdit
 import com.codepotro.borno.theme.GradientType
@@ -676,7 +677,14 @@ class KiebordService : InputMethodService() {
         personalDictionaryRepo = PersonalDictionaryRepository.getInstance(this)
         banglaPunctuationModel = BanglaPunctuationModel(this)
         voiceSessionTracker = VoiceSessionTracker(
-            modelPunctuator = banglaPunctuationModel::punctuateOrNull
+            modelPunctuator = banglaPunctuationModel::punctuateOrNull,
+            // Google / Pause / Yellow, selected in Settings > Voice
+            // Typing; read per result so the choice applies live.
+            punctuationModeProvider = {
+                VoicePunctuationMode.fromPreference(
+                    preferencesState.voicePunctuationMode
+                )
+            }
         )
         voiceInputManager = VoiceInputManager(this).apply {
             onPartialResult = { text ->
@@ -1172,11 +1180,17 @@ class KiebordService : InputMethodService() {
                         lastGestureCommittedWord = ""
                         isGestureAlternativeActive = false
                         voiceSessionTracker.reset()
-                        // Load the Bangla punctuation model in the
-                        // background while the user speaks; if it is
-                        // not ready by the final result, the pause
-                        // rule alone punctuates that utterance.
-                        banglaPunctuationModel.preload()
+                        // Yellow mode only: load the Bangla
+                        // punctuation model in the background while
+                        // the user speaks; if it is not ready by the
+                        // final result, the pause rule alone
+                        // punctuates that utterance. Google/Pause
+                        // modes never load the model.
+                        if (preferencesState.voicePunctuationMode ==
+                            KiebordPreferences.VOICE_PUNCTUATION_YELLOW
+                        ) {
+                            banglaPunctuationModel.preload()
+                        }
                         voiceInputManager.start(primaryAlphaLayout.language)
                     },
                     onDismissVoiceTyping = { voiceInputManager.stop() },

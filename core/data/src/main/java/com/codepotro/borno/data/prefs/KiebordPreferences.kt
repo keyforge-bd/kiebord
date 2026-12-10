@@ -108,6 +108,12 @@ data class KiebordPreferences(
     // Voice Typing
     val voiceTypingEnabled: Boolean = true,
     val voiceTypingProvider: String = VOICE_PROVIDER_GOOGLE,
+    // Voice dari/comma source, selected separately in Settings >
+    // Voice Typing: Google recognizer punctuation only, the pause
+    // rule, or the downloaded YellowMIST model. Existing installs
+    // with the model already downloaded default to YellowMIST in the
+    // repository (their previous behaviour); everyone else Pause.
+    val voicePunctuationMode: String = VOICE_PUNCTUATION_PAUSE,
 
     val autoDeleteRecentClips: Boolean = false,
     val autoDeleteRecentClipsDurationHours: Int = 24,
@@ -186,6 +192,14 @@ data class KiebordPreferences(
         /** Layouts whose key positions follow Bijoy order (Traditional default ON). */
         val TRADITIONAL_DEFAULT_LAYOUTS = setOf("bn_national", "bn_national_2004")
         const val VOICE_PROVIDER_GOOGLE = "google"
+        const val VOICE_PUNCTUATION_GOOGLE = "google"
+        const val VOICE_PUNCTUATION_PAUSE = "pause"
+        const val VOICE_PUNCTUATION_YELLOW = "yellow"
+        val VOICE_PUNCTUATION_MODES = setOf(
+            VOICE_PUNCTUATION_GOOGLE,
+            VOICE_PUNCTUATION_PAUSE,
+            VOICE_PUNCTUATION_YELLOW
+        )
 
         const val THEME_DEFAULT_DARK = "default_dark"
         const val THEME_AMOLED_BLACK = "amoled_black"

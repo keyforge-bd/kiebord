@@ -55,7 +55,8 @@ import kotlinx.coroutines.withContext
 fun VoiceTypingScreen(
     preferences: KiebordPreferences,
     onUpdateVoiceTypingEnabled: (Boolean) -> Unit,
-    onUpdateVoiceTypingProvider: (String) -> Unit
+    onUpdateVoiceTypingProvider: (String) -> Unit,
+    onUpdateVoicePunctuationMode: (String) -> Unit = {}
 ) {
     val scrollState = rememberScrollState()
     val colors = LocalSettingsColors.current
@@ -85,8 +86,9 @@ fun VoiceTypingScreen(
 
 
     // Bangla punctuation model download pack (optional, ~16 MB).
-    // Without it voice typing uses the pause rule; with it the
-    // YellowMIST model punctuates Bangla fully offline.
+    // Dari/comma source is selected separately below: Google, Pause,
+    // or YellowMIST (downloaded model, fully offline). Downloading
+    // the model selects YellowMIST; deleting it returns to Pause.
     val scope = rememberCoroutineScope()
     var punctInstalled by remember { mutableStateOf(PunctuationPack.isInstalled(context)) }
     var punctDownloading by remember { mutableStateOf(false) }
@@ -94,6 +96,49 @@ fun VoiceTypingScreen(
     var punctError by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         punctInstalled = PunctuationPack.isInstalled(context)
+    }
+
+    fun downloadPunctuationModel() {
+        if (punctInstalled || punctDownloading) return
+        punctDownloading = true
+        punctError = false
+        punctProgress = 0
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    PunctuationPack.downloadAndInstall(context) { pct ->
+                        punctProgress = pct
+                    }
+                }
+                punctInstalled = true
+                // Download korle Yellow: a finished download selects
+                // the YellowMIST mode by itself.
+                onUpdateVoicePunctuationMode(
+                    KiebordPreferences.VOICE_PUNCTUATION_YELLOW
+                )
+            } catch (_: Throwable) {
+                punctError = true
+            } finally {
+                punctDownloading = false
+            }
+        }
+    }
+
+    fun deletePunctuationModel() {
+        scope.launch {
+            withContext(Dispatchers.IO) { PunctuationPack.delete(context) }
+            punctInstalled = false
+            punctError = false
+            // Yellow cannot run without its model: fall back to the
+            // pause rule instead of leaving a dead selection.
+            if (preferences.voicePunctuationMode ==
+                KiebordPreferences.VOICE_PUNCTUATION_YELLOW
+            ) {
+                onUpdateVoicePunctuationMode(
+                    KiebordPreferences.VOICE_PUNCTUATION_PAUSE
+                )
+            }
+        }
     }
 
     Column(
@@ -133,7 +178,66 @@ fun VoiceTypingScreen(
 
         Spacer(modifier = Modifier.height(20.dp))
 
-        // 3. Bangla Punctuation Model (download pack)
+        // 3. Dari/comma source: exactly one of Google / Pause /
+        // YellowMIST runs. YellowMIST needs its downloaded model;
+        // tapping it before download starts that download and the
+        // mode is selected when the download finishes.
+        SettingsCategoryHeader(title = "Voice Punctuation (Dari / Comma)")
+
+        SettingsGroup {
+            SettingsRadioOption(
+                title = "Google",
+                subtitle = "Only the punctuation Google speech recognition gives",
+                selected = preferences.voicePunctuationMode ==
+                    KiebordPreferences.VOICE_PUNCTUATION_GOOGLE,
+                position = GroupPosition.TOP,
+                onSelect = {
+                    onUpdateVoicePunctuationMode(
+                        KiebordPreferences.VOICE_PUNCTUATION_GOOGLE
+                    )
+                }
+            )
+            SettingsRadioOption(
+                title = "Pause",
+                subtitle = "Comma on a short pause, dari or ? at the end",
+                selected = preferences.voicePunctuationMode ==
+                    KiebordPreferences.VOICE_PUNCTUATION_PAUSE,
+                position = GroupPosition.MIDDLE,
+                onSelect = {
+                    onUpdateVoicePunctuationMode(
+                        KiebordPreferences.VOICE_PUNCTUATION_PAUSE
+                    )
+                }
+            )
+            SettingsRadioOption(
+                title = "YellowMIST",
+                subtitle = when {
+                    punctDownloading ->
+                        "Downloading the offline model… $punctProgress%"
+                    punctInstalled ->
+                        "Downloaded offline model for Bangla dari/comma"
+                    else ->
+                        "Tap to download the offline model (about 16 MB), " +
+                            "then YellowMIST is selected"
+                },
+                selected = preferences.voicePunctuationMode ==
+                    KiebordPreferences.VOICE_PUNCTUATION_YELLOW,
+                position = GroupPosition.BOTTOM,
+                onSelect = {
+                    if (punctInstalled) {
+                        onUpdateVoicePunctuationMode(
+                            KiebordPreferences.VOICE_PUNCTUATION_YELLOW
+                        )
+                    } else {
+                        downloadPunctuationModel()
+                    }
+                }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // 4. Bangla Punctuation Model (download pack)
         SettingsCategoryHeader(title = "Bangla Punctuation Model")
 
         Card(
@@ -181,11 +285,16 @@ fun VoiceTypingScreen(
                         text = when {
                             punctDownloading -> "Downloading… $punctProgress%"
                             punctError -> "Download failed. Check your internet and try again."
-                            punctInstalled -> "Voice typing uses the YellowMIST model " +
-                                "offline for better Bangla dari/comma."
+                            punctInstalled &&
+                                preferences.voicePunctuationMode ==
+                                KiebordPreferences.VOICE_PUNCTUATION_YELLOW ->
+                                "YellowMIST is selected above and runs fully offline."
+                            punctInstalled ->
+                                "Model downloaded. Select YellowMIST above to use it."
                             else -> "Better Bangla dari/comma in voice typing, fully " +
                                 "offline after download (YellowMIST model, about " +
-                                "16 MB). Without it, the pause rule is used."
+                                "16 MB). Downloading selects YellowMIST; " +
+                                "Google and Pause work without it."
                         },
                         fontSize = 12.sp,
                         lineHeight = 17.sp,
@@ -202,29 +311,9 @@ fun VoiceTypingScreen(
                 Button(
                     onClick = {
                         if (punctInstalled) {
-                            scope.launch {
-                                withContext(Dispatchers.IO) { PunctuationPack.delete(context) }
-                                punctInstalled = false
-                                punctError = false
-                            }
-                        } else if (!punctDownloading) {
-                            punctDownloading = true
-                            punctError = false
-                            punctProgress = 0
-                            scope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) {
-                                        PunctuationPack.downloadAndInstall(context) { pct ->
-                                            punctProgress = pct
-                                        }
-                                    }
-                                    punctInstalled = true
-                                } catch (_: Throwable) {
-                                    punctError = true
-                                } finally {
-                                    punctDownloading = false
-                                }
-                            }
+                            deletePunctuationModel()
+                        } else {
+                            downloadPunctuationModel()
                         }
                     },
                     enabled = !punctDownloading,
@@ -251,7 +340,7 @@ fun VoiceTypingScreen(
 
         Spacer(modifier = Modifier.height(20.dp))
 
-        // 4. Microphone Permission Status Card
+        // 5. Microphone Permission Status Card
         SettingsCategoryHeader(title = "Microphone Permission")
 
         Card(

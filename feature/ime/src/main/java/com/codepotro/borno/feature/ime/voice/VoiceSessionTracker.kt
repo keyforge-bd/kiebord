@@ -21,6 +21,27 @@ data class VoiceTextEdit(
 }
 
 /**
+ * Where voice-typing dari/comma comes from, selected separately in
+ * Settings > Voice Typing (user 2026-12-11: Google ba Pause ba
+ * Yellow, download korle Yellow). Exactly one source runs:
+ * [GOOGLE] adds nothing of ours, [PAUSE] is the pause rule alone,
+ * [YELLOW] is the downloaded YellowMIST model hybrid.
+ */
+enum class VoicePunctuationMode {
+    GOOGLE,
+    PAUSE,
+    YELLOW;
+
+    companion object {
+        fun fromPreference(value: String): VoicePunctuationMode = when (value) {
+            "google" -> GOOGLE
+            "yellow" -> YELLOW
+            else -> PAUSE
+        }
+    }
+}
+
+/**
  * Pure-Kotlin state machine that tracks the active voice utterance and computes
  * verified, incremental common-prefix edits (`deleteSurroundingText` + `commitText`)
  * instead of relying on fragile multi-word composing spans.
@@ -37,8 +58,17 @@ class VoiceSessionTracker(
      * fall back to the pause rule alone. Hybrid measured best:
      * model per pause-segmented utterance + pause commas +
      * question-word rule (YellowMIST test, 2026-12-11).
+     * Only consulted in [VoicePunctuationMode.YELLOW].
      */
-    private val modelPunctuator: ((String) -> String?)? = null
+    private val modelPunctuator: ((String) -> String?)? = null,
+    /**
+     * Current selected mode, read per result so a Settings change
+     * applies to the next utterance without recreating the tracker.
+     * Default YELLOW preserves the pre-selection behaviour for
+     * callers/tests that supply a model (no model = pause fallback).
+     */
+    private val punctuationModeProvider: () -> VoicePunctuationMode =
+        { VoicePunctuationMode.YELLOW }
 ) {
 
     private var activeUtterance: String = ""
@@ -72,10 +102,21 @@ class VoiceSessionTracker(
     ): VoiceTextEdit {
         val raw = rawText.trim()
         if (raw.isEmpty()) return VoiceTextEdit.NO_OP
-        maybeInsertCommaForPause(raw, nowMs)
+        val mode = punctuationModeProvider()
+        if (mode == VoicePunctuationMode.GOOGLE) {
+            // Google only: no pause commas of ours, and drop any
+            // remembered ones if the mode changed mid-utterance.
+            commaInsertions.clear()
+        } else {
+            maybeInsertCommaForPause(raw, nowMs)
+        }
         lastRawPartial = raw
         lastPartialAtMs = nowMs
-        val normalized = applyCommaInsertions(raw)
+        val normalized = if (mode == VoicePunctuationMode.GOOGLE) {
+            raw
+        } else {
+            applyCommaInsertions(raw)
+        }
 
         if (activeUtterance.isEmpty()) {
             val beforeOne = textBeforeCursorProvider(1)
@@ -110,11 +151,23 @@ class VoiceSessionTracker(
         textBeforeCursorProvider: (Int) -> String?,
         nowMs: Long = System.currentTimeMillis()
     ): VoiceTextEdit {
-        // The extension after a pause may arrive only as the final
-        // result (partials are not guaranteed); the pause comma must
-        // still land at that boundary.
-        maybeInsertCommaForPause(rawText.trim(), nowMs)
-        val normalized = punctuateFinalHybrid(rawText.trim())
+        val raw = rawText.trim()
+        val normalized = when (punctuationModeProvider()) {
+            // Google only: recognizer text exactly as supplied; if
+            // Google gave no dari/comma, none is added.
+            VoicePunctuationMode.GOOGLE -> raw
+            VoicePunctuationMode.PAUSE -> {
+                // The extension after a pause may arrive only as the
+                // final result (partials are not guaranteed); the
+                // pause comma must still land at that boundary.
+                maybeInsertCommaForPause(raw, nowMs)
+                punctuateFinal(applyCommaInsertions(raw))
+            }
+            VoicePunctuationMode.YELLOW -> {
+                maybeInsertCommaForPause(raw, nowMs)
+                punctuateFinalHybrid(raw)
+            }
+        }
         if (normalized.isEmpty()) {
             reset()
             return VoiceTextEdit.NO_OP
