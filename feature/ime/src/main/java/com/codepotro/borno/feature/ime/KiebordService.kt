@@ -100,7 +100,6 @@ import com.codepotro.borno.theme.GradientType
 import com.codepotro.borno.theme.KeyboardColorScheme
 import com.codepotro.borno.theme.KiebordTheme
 import com.codepotro.borno.theme.ThemeColorUtils
-import com.codepotro.borno.theme.effectiveToolbarForeground
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -377,12 +376,12 @@ class KiebordService : InputMethodService() {
     private var navBarInsetBottomPx by mutableIntStateOf(0)
     private var activeSuggestions by mutableStateOf<List<SuggestionCandidate>>(emptyList())
 
-    // Inline autofill chips (password/credential suggestions from the
-    // system autofill service, API 30+). method.xml already declared
-    // supportsInlineSuggestions, but without the request/response
-    // implementation below no chip ever appeared (user, 2026-12-10:
-    // Borno-te pass autofill chilo, ekhane nai). Content is rendered
-    // by the autofill service; the keyboard never sees the password.
+    // Autofill is the classic system dropdown (Borno style, user
+    // direction 2026-12-11); inline chips are OFF, see
+    // onCreateInlineSuggestionsRequest. This state stays only so
+    // any leftover chip from an older session is cleared and the
+    // dormant strip never draws. The keyboard never sees the
+    // password; the autofill service renders the dropdown.
     private var inlineAutofillItems by mutableStateOf<List<InlineAutofillItem>>(emptyList())
     // Bumped on every response / clear so chips still inflating for a
     // field the user already left are dropped instead of appearing
@@ -1572,47 +1571,30 @@ class KiebordService : InputMethodService() {
         voiceSessionTracker.reset()
     }
 
-    // ---- Inline autofill (password / credential chips) ----
+    // ---- Autofill: classic dropdown (Borno style) ----
+    //
+    // User direction 2026-12-11 ("Bornote evabe ase", "Chip e to
+    // hoitese na", "Koro"): inline toolbar chips kept failing on
+    // device (cut-off chip, tap closing the target app, a stale
+    // Rail Sheba chip stuck in the Muse chat field), while Borno
+    // shows the system autofill DROPDOWN anchored under the field
+    // (credential + "Get from Proton Pass" rows). So inline
+    // suggestions are OFF: method.xml declares
+    // supportsInlineSuggestions="false" and this request returns
+    // null, which makes Android use the classic dropdown UI that
+    // the autofill service renders itself. The chip strip code
+    // stays dormant (items always empty) so this is reversible;
+    // the response handler below still drops anything unexpected
+    // and returns false, which also falls back to the dropdown.
+    // The keyboard never sees the password either way.
 
     override fun onCreateInlineSuggestionsRequest(
         uiExtras: Bundle
     ): InlineSuggestionsRequest? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-        // Arm for THIS editor only; any response arriving after the
-        // editor changed is stale and dropped in the response handler.
-        inlineAutofillArmedEditor =
-            inlineAutofillEditorKey(currentInputEditorInfo ?: currentEditorInfoState)
-        return try {
-            // Chip pill matches the toolbar pills: key background
-            // composited over the container (translucent key colours
-            // must not be treated as opaque), toolbar foreground text.
-            val container = colorScheme.containerBackground
-            val keyBg = colorScheme.keyBackground
-            val chipBg = if (keyBg.alpha >= 0.99f) {
-                keyBg
-            } else {
-                val a = keyBg.alpha.coerceIn(0f, 1f)
-                Color(
-                    red = keyBg.red * a + container.red * (1f - a),
-                    green = keyBg.green * a + container.green * (1f - a),
-                    blue = keyBg.blue * a + container.blue * (1f - a),
-                    alpha = 1f
-                )
-            }
-            val title = colorScheme.effectiveToolbarForeground
-            InlineAutofill.createRequest(
-                context = this,
-                chipBackgroundArgb = chipBg.toArgb(),
-                titleArgb = title.toArgb(),
-                subtitleArgb = title.copy(alpha = 0.7f).toArgb()
-            )
-        } catch (_: Throwable) {
-            // Returning null makes the system fall back to the classic
-            // autofill dropdown instead of losing autofill entirely.
-            // Old chips must not stay up alongside that dropdown.
-            clearInlineAutofill()
-            null
-        }
+        // No inline chips: clear any leftovers from an older build's
+        // session and let the system show the dropdown instead.
+        clearInlineAutofill()
+        return null
     }
 
     override fun onInlineSuggestionsResponse(
