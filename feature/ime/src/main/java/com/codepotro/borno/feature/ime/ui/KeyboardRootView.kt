@@ -196,6 +196,30 @@ fun resolveEffectiveKey(
 }
 
 /**
+ * Surfaces that must never stack (user device screenshot 2026-12-10:
+ * translator bar + emoji search card together; translator left open
+ * behind the emoji panel; emoji search staying after tapping other
+ * tools). Opening any one of these closes every other one. The tools
+ * drawer and expanded suggestions are key-area overlays and may stay
+ * with the translator bar, but never with emoji search.
+ */
+enum class KeyboardSurface {
+    TRANSLATOR, EMOJI_SEARCH, EMOJI, CLIPBOARD, TEXT_EDIT, RESIZER, VOICE
+}
+
+/** After opening [opening], exactly that surface is open. */
+fun openSurfaceExclusively(
+    opening: KeyboardSurface,
+    currentlyOpen: Set<KeyboardSurface>
+): Set<KeyboardSurface> = setOf(opening)
+
+/** Surfaces that must close when [opening] opens. */
+fun surfacesToCloseOnOpen(
+    opening: KeyboardSurface,
+    currentlyOpen: Set<KeyboardSurface>
+): Set<KeyboardSurface> = currentlyOpen - openSurfaceExclusively(opening, currentlyOpen)
+
+/**
  * Emoji row shows only over the plain keyboard: any open panel/bar
  * (translator included) hides it, so bars never stack.
  */
@@ -655,6 +679,13 @@ fun KeyboardRootView(
     var isEmojiOpen by remember { mutableStateOf(false) }
     var isEmojiSearchOpen by remember { mutableStateOf(false) }
     var emojiSearchQuery by remember { mutableStateOf("") }
+    // All panel/bar state lives together so closeOtherSurfaces() below
+    // can enforce one-surface-at-a-time from every open path.
+    var isClipboardOpen by remember { mutableStateOf(false) }
+    var isTextEditOpen by remember { mutableStateOf(false) }
+    var isToolsDrawerOpen by remember { mutableStateOf(false) }
+    var isSuggestionsExpanded by remember { mutableStateOf(false) }
+    var isResizerOpen by remember { mutableStateOf(false) }
 
     // "Keep Translator Open" setting: session holder survives keyboard
     // hide/reopen (composition disposal) within the process.
@@ -691,6 +722,53 @@ fun KeyboardRootView(
         mutableIntStateOf(if (translatorKeepOpen && TranslateSessionState.open) TranslateSessionState.cursorRaw else 0)
     }
     var translateCursorDisplay by remember { mutableIntStateOf(0) }
+
+    // One surface at a time (2026-12-10): every panel/bar open path
+    // goes through closeOtherSurfaces() first. Closing the translator
+    // this way COMMITS the translated text, same as toolbar toggle /
+    // opening clipboard, so it never vanishes. Emoji search closing
+    // clears its query. Tools/suggestions/language-picker overlays
+    // close too; they re-open from the toolbar when wanted.
+    fun closeTranslatorSurface() {
+        if (!isTranslateOpen) return
+        onTranslateCommit()
+        isTranslateOpen = false
+        translateInput = ""
+        translateRawInput = ""
+        translateCursorRaw = 0
+        translateCursorDisplay = 0
+    }
+    fun closeEmojiSearchSurface() {
+        if (!isEmojiSearchOpen) return
+        isEmojiSearchOpen = false
+        emojiSearchQuery = ""
+    }
+    fun closeOtherSurfaces(opening: KeyboardSurface) {
+        val currentlyOpen = buildSet {
+            if (isTranslateOpen) add(KeyboardSurface.TRANSLATOR)
+            if (isEmojiSearchOpen) add(KeyboardSurface.EMOJI_SEARCH)
+            if (isEmojiOpen) add(KeyboardSurface.EMOJI)
+            if (isClipboardOpen) add(KeyboardSurface.CLIPBOARD)
+            if (isTextEditOpen) add(KeyboardSurface.TEXT_EDIT)
+            if (isResizerOpen) add(KeyboardSurface.RESIZER)
+            if (voiceInputState is VoiceInputState.Listening) add(KeyboardSurface.VOICE)
+        }
+        surfacesToCloseOnOpen(opening, currentlyOpen).forEach { surface ->
+            when (surface) {
+                KeyboardSurface.TRANSLATOR -> closeTranslatorSurface()
+                KeyboardSurface.EMOJI_SEARCH -> closeEmojiSearchSurface()
+                KeyboardSurface.EMOJI -> isEmojiOpen = false
+                KeyboardSurface.CLIPBOARD -> isClipboardOpen = false
+                KeyboardSurface.TEXT_EDIT -> isTextEditOpen = false
+                KeyboardSurface.RESIZER -> isResizerOpen = false
+                KeyboardSurface.VOICE -> onDismissVoiceTyping()
+            }
+        }
+        isToolsDrawerOpen = false
+        isToolbarOptionsVisible = false
+        isSuggestionsExpanded = false
+        isLanguagePickerOpen = false
+    }
     fun transliterateTranslateRaw(raw: String): String {
         // Symbols layout id is bn_borno_symbols etc. — punctuation (? . , !)
         // must NOT revert the Bangla source to raw Banglish.
@@ -874,9 +952,8 @@ fun KeyboardRootView(
                 else -> onKeyTap(key)
             }
         } else if (key.type == KeyType.EMOJI) {
+            closeOtherSurfaces(KeyboardSurface.EMOJI)
             isEmojiOpen = true
-            isEmojiSearchOpen = false
-            emojiSearchQuery = ""
         } else if (isEmojiSearchOpen) {
             when (key.type) {
                 KeyType.CHARACTER -> {
@@ -974,10 +1051,6 @@ fun KeyboardRootView(
         drawerContainerBounds?.contains(currentFingerInRoot!!) ?: false
     } else false
 
-    var isResizerOpen by remember { mutableStateOf(false) }
-    var isTextEditOpen by remember { mutableStateOf(false) }
-    var isToolsDrawerOpen by remember { mutableStateOf(false) }
-    var isSuggestionsExpanded by remember { mutableStateOf(false) }
     var showNumberRow by remember(defaultShowNumberRow) { mutableStateOf(defaultShowNumberRow) }
     var showEmojiRow by remember(defaultShowEmojiRow) { mutableStateOf(defaultShowEmojiRow) }
     var showSecondaryKeys by remember(defaultShowSecondaryKeys) { mutableStateOf(defaultShowSecondaryKeys) }
@@ -1115,7 +1188,6 @@ fun KeyboardRootView(
         } else null
     } else null
     val context = LocalContext.current
-    var isClipboardOpen by remember { mutableStateOf(false) }
     // Gboard-style single Undo OR Redo pill in the toolbar row: shown
     // for 1 second after a batch delete / paste / cut / undo / redo,
     // then the toolbar/suggestions return. Typing dismisses it at once
@@ -1454,24 +1526,15 @@ fun KeyboardRootView(
     val handleToolbarAction: (ToolbarAction) -> Unit = { action ->
         when (action) {
             ToolbarAction.TEXT_EDIT -> {
+                closeOtherSurfaces(KeyboardSurface.TEXT_EDIT)
                 isTextEditOpen = true
-                isToolsDrawerOpen = false
-                isEmojiOpen = false
-                isResizerOpen = false
-                isSuggestionsExpanded = false
             }
             ToolbarAction.EMOJI -> {
-                if (isEmojiSearchOpen) {
-                    isEmojiSearchOpen = false
-                    emojiSearchQuery = ""
-                }
-                isEmojiOpen = !isEmojiOpen
                 if (isEmojiOpen) {
-                    isToolsDrawerOpen = false
-                    isClipboardOpen = false
-                    isTextEditOpen = false
-                    isResizerOpen = false
-                    isSuggestionsExpanded = false
+                    isEmojiOpen = false
+                } else {
+                    closeOtherSurfaces(KeyboardSurface.EMOJI)
+                    isEmojiOpen = true
                 }
             }
             ToolbarAction.RESIZER -> {
@@ -1485,9 +1548,7 @@ fun KeyboardRootView(
                         dragRowHeight = keyRowHeight
                         dragChinPadding = chinPadding
                         dragHorizontalMargin = horizontalMargin
-                        isEmojiOpen = false
-                        isToolsDrawerOpen = false
-                        isSuggestionsExpanded = false
+                        closeOtherSurfaces(KeyboardSurface.RESIZER)
                     }
                     isResizerOpen = !isResizerOpen
                 }
@@ -1508,6 +1569,7 @@ fun KeyboardRootView(
                 isToolsDrawerOpen = false
                 isToolbarOptionsVisible = false
                 isEmojiOpen = false
+                closeEmojiSearchSurface()
                 isTextEditOpen = false
                 isClipboardOpen = false
                 isResizerOpen = false
@@ -1516,36 +1578,29 @@ fun KeyboardRootView(
                 onOpenThemeSettings()
             }
             ToolbarAction.TRANSLATE -> {
-                isToolsDrawerOpen = false
-                isEmojiOpen = false
-                isClipboardOpen = false
-                isTextEditOpen = false
-                isResizerOpen = false
-                isSuggestionsExpanded = false
                 if (isTranslateOpen) {
                     // Closing via toolbar: COMMIT the translated text in
                     // the send box (user bug: it vanished on close).
-                    onTranslateCommit()
-                    translateInput = ""; translateRawInput = ""
-                    translateCursorRaw = 0; translateCursorDisplay = 0
+                    closeTranslatorSurface()
+                    isToolsDrawerOpen = false
+                    isToolbarOptionsVisible = false
+                    isSuggestionsExpanded = false
+                } else {
+                    closeOtherSurfaces(KeyboardSurface.TRANSLATOR)
+                    isTranslateOpen = true
                 }
-                isTranslateOpen = !isTranslateOpen
             }
             ToolbarAction.CLIPBOARD -> {
-                isToolsDrawerOpen = false
-                isEmojiOpen = false
-                if (isTranslateOpen) {
-                    // Commit + clear source like toolbar close; keeping the
-                    // source made reopening re-show (and re-commit) the
-                    // same translation beside the committed text.
-                    onTranslateCommit()
-                    translateInput = ""; translateRawInput = ""
-                    translateCursorRaw = 0; translateCursorDisplay = 0
+                if (isClipboardOpen) {
+                    isClipboardOpen = false
+                } else {
+                    // closeOtherSurfaces commits + clears the translator
+                    // like toolbar close; keeping the source made
+                    // reopening re-show (and re-commit) the same
+                    // translation beside the committed text.
+                    closeOtherSurfaces(KeyboardSurface.CLIPBOARD)
+                    isClipboardOpen = true
                 }
-                isTranslateOpen = false
-                isResizerOpen = false
-                isSuggestionsExpanded = false
-                isClipboardOpen = !isClipboardOpen
                 if (isClipboardOpen) {
                     clipboardManager?.syncFromSystemClipboard(context)
                     // Password/incognito: service clear() dropped panel
@@ -1559,6 +1614,7 @@ fun KeyboardRootView(
                 isToolsDrawerOpen = false
                 isToolbarOptionsVisible = false
                 isEmojiOpen = false
+                closeEmojiSearchSurface()
                 isTextEditOpen = false
                 isClipboardOpen = false
                 isResizerOpen = false
@@ -1588,6 +1644,7 @@ fun KeyboardRootView(
                 isToolsDrawerOpen = false
                 isToolbarOptionsVisible = false
                 isEmojiOpen = false
+                closeEmojiSearchSurface()
                 isTextEditOpen = false
                 isClipboardOpen = false
                 isResizerOpen = false
@@ -1619,6 +1676,7 @@ fun KeyboardRootView(
             ToolbarAction.NUMBER_PAD -> {
                 isToolsDrawerOpen = false
                 isEmojiOpen = false
+                closeEmojiSearchSurface()
                 isTextEditOpen = false
                 isClipboardOpen = false
                 isResizerOpen = false
@@ -1907,7 +1965,9 @@ fun KeyboardRootView(
                 },
                 onOpenSearch = {
                     performHaptic(HapticFeedbackType.TextHandleMove)
-                    isEmojiOpen = false
+                    // Translator must not stay open above the search
+                    // card (user screenshot 2026-12-10): one surface.
+                    closeOtherSurfaces(KeyboardSurface.EMOJI_SEARCH)
                     isEmojiSearchOpen = true
                     emojiSearchQuery = ""
                 },
@@ -2005,8 +2065,7 @@ fun KeyboardRootView(
                     },
                     onClose = {
                         performHaptic(HapticFeedbackType.TextHandleMove)
-                        isEmojiSearchOpen = false
-                        emojiSearchQuery = ""
+                        closeOtherSurfaces(KeyboardSurface.EMOJI)
                         isEmojiOpen = true
                     },
                     colorScheme = colorScheme,
@@ -2094,6 +2153,9 @@ fun KeyboardRootView(
                                         }
                                     }
                                     else -> {
+                                        // Emoji search card must not stay
+                                        // above the tools drawer.
+                                        closeEmojiSearchSurface()
                                         isToolsDrawerOpen = true
                                         isToolbarOptionsVisible = true
                                     }
@@ -2350,10 +2412,19 @@ fun KeyboardRootView(
                             onCandidateClick = { candidate ->
                                 isSuggestionsExpanded = false
                                                     clipboardManager?.clearQuickPaste()
-                                if (isTranslateOpen) insertTranslateSource(candidate.text + " ") else onCandidateSelect(candidate)
+                                when {
+                                    // Search open: candidate goes to the
+                                    // query, never the editor behind it.
+                                    isEmojiSearchOpen -> emojiSearchQuery =
+                                        if (emojiSearchQuery.isEmpty() || emojiSearchQuery.endsWith(" "))
+                                            emojiSearchQuery + candidate.text
+                                        else emojiSearchQuery + " " + candidate.text
+                                    isTranslateOpen -> insertTranslateSource(candidate.text + " ")
+                                    else -> onCandidateSelect(candidate)
+                                }
                             },
                             onCandidateLongClick = { candidate ->
-                                if (candidate.text.isNotBlank()) {
+                                if (!isEmojiSearchOpen && candidate.text.isNotBlank()) {
                                     isEditingExistingMapping = hasPersonalMapping(candidate.text)
                                     longPressedCandidateTarget = candidate
                                 }
@@ -2368,9 +2439,11 @@ fun KeyboardRootView(
                                     performHaptic(HapticFeedbackType.TextHandleMove)
                                     isSuggestionsExpanded = !isSuggestionsExpanded
                                     if (isSuggestionsExpanded) {
+                                        closeEmojiSearchSurface()
                                         isToolsDrawerOpen = false
                                         isClipboardOpen = false
                                         isEmojiOpen = false
+                                        isTextEditOpen = false
                                         isResizerOpen = false
                                     }
                                 }
@@ -2524,6 +2597,10 @@ fun KeyboardRootView(
                                     if (isVoiceActive) {
                                         onDismissVoiceTyping()
                                     } else {
+                                        // Voice text goes to the editor:
+                                        // translator/search must not stay
+                                        // open over it.
+                                        closeOtherSurfaces(KeyboardSurface.VOICE)
                                         onStartVoiceTyping()
                                     }
                                 },
@@ -2829,12 +2906,8 @@ fun KeyboardRootView(
                             if (!selectedChar.isNullOrEmpty()) {
                                 when (selectedChar) {
                                     "ACTION_EMOJI", "action:emoji", "EMOJI" -> {
+                                        closeOtherSurfaces(KeyboardSurface.EMOJI)
                                         isEmojiOpen = true
-                                        isToolsDrawerOpen = false
-                                        isClipboardOpen = false
-                                        isResizerOpen = false
-                                        isTextEditOpen = false
-                                        isSuggestionsExpanded = false
                                     }
                                     "ACTION_NEW_LINE", "ACTION_NEWLINE", "action:newline", "NEWLINE" -> {
                                         onTextAction(TextAction.NEW_LINE, false)
@@ -3008,6 +3081,7 @@ fun KeyboardRootView(
                                 onKeyTap = handleKeyTapUnified,
                                 onKeyLongPress = { keyDef ->
                                     if (keyDef.type == KeyType.SWITCH_LANGUAGE || keyDef.type == KeyType.EMOJI) {
+                                        closeEmojiSearchSurface()
                                         isLanguagePickerOpen = true
                                         performHaptic(HapticFeedbackType.LongPress)
                                     } else {
