@@ -71,4 +71,47 @@ object DebugLog {
             prev?.uncaughtException(thread, e)
         }
     }
+
+    private val TIMESTAMP = Regex("^\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2} ")
+
+    /**
+     * Shrink the log for upload (user 2026-12-11: log app theke direct
+     * pathano jay na). The raw log is mostly the same panel event repeated
+     * hundreds of times; free relays timed out / rejected it, and the old
+     * takeLast(3000) cut the crash lines off the front. Collapse
+     * consecutive repeats (timestamp ignored) into one line with a count,
+     * then keep the tail up to [maxChars] so the newest crash survives.
+     */
+    fun collapseForUpload(raw: String, maxChars: Int = 10_000): String {
+        val out = mutableListOf<String>()
+        var lastKey: String? = null
+        var repeats = 0
+        fun flush() {
+            if (repeats > 1 && out.isNotEmpty()) {
+                out[out.lastIndex] = out.last() + " (x$repeats)"
+            }
+            repeats = 0
+        }
+        for (line in raw.lineSequence()) {
+            if (line.isBlank()) continue
+            val key = line.replace(TIMESTAMP, "")
+            if (key == lastKey) {
+                repeats++
+            } else {
+                flush()
+                out.add(line)
+                lastKey = key
+                repeats = 1
+            }
+        }
+        flush()
+        var text = out.joinToString("\n")
+        if (text.length > maxChars) {
+            text = text.takeLast(maxChars)
+            // Do not start mid-line.
+            val nl = text.indexOf('\n')
+            if (nl in 0 until text.length - 1) text = text.substring(nl + 1)
+        }
+        return text
+    }
 }
