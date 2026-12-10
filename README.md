@@ -132,6 +132,15 @@ If you find Kiebord helpful, you can support its ongoing maintenance and develop
 * **Organization**: [Codepotro](https://codepotro.com)
 * **Lead Maintainer**: [Jayed Ahsan Saad](https://jayed.me) ([@JayedAhsan](https://github.com/JayedAhsan))
 
+## Fork Contributors
+
+This fork ([keyforge-bd/kiebord](https://github.com/keyforge-bd/kiebord)) adds screenshot
+support and a translator (on-device ML Kit plus Gemini/Groq using the user's own free
+API key, translator text only). Contributors to this fork:
+
+* **keyforge-bd** — fork maintainer
+* **Muse** — contributor (screenshot support, translator, bug fixes and QC for this fork)
+
 ---
 
 ## License

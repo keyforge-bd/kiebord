@@ -14,6 +14,12 @@ Added in this fork:
   on-device ML Kit translation plus Gemini/Groq translation using the
   user's own free API key (translator text only, never regular typing).
 
+Fork contributors:
+
+- **keyforge-bd** — fork maintainer
+- **Muse** — contributor (screenshot support, translator, bug fixes and QC
+  for this fork)
+
 **Known bugs needing help** — see [KNOWN_BUGS.md](KNOWN_BUGS.md). In short:
 the panel/settings **animation is not as smooth as the Borno keyboard** yet
 ([issue #2](https://github.com/keyforge-bd/kiebord/issues/2)), and **themes
