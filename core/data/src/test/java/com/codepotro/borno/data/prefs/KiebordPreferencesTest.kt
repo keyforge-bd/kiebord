@@ -6,6 +6,28 @@ import org.junit.Test
 class KiebordPreferencesTest {
 
     @Test
+    fun testDefaultLayoutsFreshInstallEnglishAvroJatiyo() {
+        assertEquals(
+            listOf("en_qwerty", "bn_avro", "bn_national"),
+            KiebordPreferences().enabledLayoutIds.toList()
+        )
+        assertEquals(
+            listOf("en_qwerty", "bn_avro", "bn_national"),
+            KiebordPreferences.defaultEnabledLayoutIds(isExistingInstall = false).toList()
+        )
+    }
+
+    @Test
+    fun testDefaultLayoutsExistingInstallUnchanged() {
+        // Existing installs that never saved an enabled set keep the old
+        // English + Borno + Jatiyo default; saved sets are never touched.
+        assertEquals(
+            listOf("en_qwerty", "bn_borno", "bn_national"),
+            KiebordPreferences.defaultEnabledLayoutIds(isExistingInstall = true).toList()
+        )
+    }
+
+    @Test
     fun testSuggestionBarModeDefaultsAndConstants() {
         val prefs = KiebordPreferences()
         assertEquals(KiebordPreferences.SUGGESTION_BAR_MODE_SCROLLABLE, prefs.suggestionBarMode)

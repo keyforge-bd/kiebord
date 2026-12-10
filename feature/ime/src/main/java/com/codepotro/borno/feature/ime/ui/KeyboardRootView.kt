@@ -218,6 +218,20 @@ internal fun shouldReturnToAlphaOnBack(
 ): Boolean = isNumberPadActive && backContextActive
 
 /**
+ * The single X beside the screenshot + copy pills dismisses BOTH pills
+ * (user, 2026-12-10): the screenshot is remembered as dismissed and the
+ * copied-text quick-paste preview is cleared, so neither pill stays in
+ * the toolbar row after the cross is tapped.
+ */
+internal fun dismissScreenshotAndCopyPills(
+    dismissScreenshot: () -> Unit,
+    clearQuickPaste: () -> Unit
+) {
+    dismissScreenshot()
+    clearQuickPaste()
+}
+
+/**
  * Single temporary Undo OR Redo pill in the toolbar row (Gboard-style):
  * shown for 1 second after an edit / Undo / Redo, never pinned, never
  * permanent, never both at once. Sits beside the screenshot / copy pill
@@ -2148,12 +2162,19 @@ fun KeyboardRootView(
                                         .size(pillHeight)
                                         .clip(CircleShape)
                                         .background(colorScheme.keyBackground)
-                                        .clickable { recentScreenshotManager?.dismiss() },
+                                        .clickable {
+                                            // One cross clears the whole row:
+                                            // screenshot pill AND copy pill.
+                                            dismissScreenshotAndCopyPills(
+                                                dismissScreenshot = { recentScreenshotManager?.dismiss() },
+                                                clearQuickPaste = { clipboardManager?.clearQuickPaste() }
+                                            )
+                                        },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Close,
-                                        contentDescription = "Dismiss screenshot",
+                                        contentDescription = "Dismiss screenshot and copied text",
                                         tint = colorScheme.effectiveToolbarForeground,
                                         modifier = Modifier.size((18 * scaleFactor).coerceIn(12f, 20f).dp)
                                     )
@@ -2281,6 +2302,7 @@ fun KeyboardRootView(
                                 val ellipsized = if (textToPaste.length > 20) textToPaste.take(20) + "…" else textToPaste
                                 Row(
                                     modifier = Modifier
+                                        .weight(1f, fill = false)
                                         .height(pillHeight)
                                         .clip(CircleShape)
                                         .background(colorScheme.keyBackground)
@@ -2307,6 +2329,24 @@ fun KeyboardRootView(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                            }
+                            // Cross beside the text pill alone too
+                            // (user, 2026-12-10): tapping it clears
+                            // the copied-text pill.
+                            Box(
+                                modifier = Modifier
+                                    .size(pillHeight)
+                                    .clip(CircleShape)
+                                    .background(colorScheme.keyBackground)
+                                    .clickable { clipboardManager?.clearQuickPaste() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Dismiss copied text",
+                                    tint = colorScheme.effectiveToolbarForeground,
+                                    modifier = Modifier.size(pillIconSize)
+                                )
                             }
                         }
                         if (trailingBalanceWidth > 0.dp) {

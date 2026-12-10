@@ -64,9 +64,13 @@ data class KiebordPreferences(
 
     // Keyboard Layouts
     val primaryLayoutId: String = LAYOUT_EN_QWERTY,
+    // Fresh-install default layouts (user, 2026-12-10): English, Avro,
+    // Jatiyo. Existing installs keep their saved layouts; installs that
+    // never saved a layout set keep the legacy default (see
+    // defaultEnabledLayoutIds) so an update never changes their layouts.
     val enabledLayoutIds: Set<String> = linkedSetOf(
         LAYOUT_EN_QWERTY,
-        LAYOUT_BN_BORNO,
+        LAYOUT_BN_AVRO,
         LAYOUT_BN_NATIONAL
     ),
 
@@ -209,6 +213,20 @@ data class KiebordPreferences(
         const val LAYOUT_BN_NATIONAL = "bn_national"
         const val LAYOUT_BN_EASY = "bn_easy"
         const val LAYOUT_AR_ARABIC = "ar_arabic"
+
+        /**
+         * Enabled layouts when none were ever saved. Fresh installs get
+         * English + Avro + Jatiyo; an existing install (setup already
+         * completed / primary or order already saved) that never saved an
+         * enabled set keeps the old English + Borno + Jatiyo default, so
+         * updating never changes an existing user's layouts.
+         */
+        fun defaultEnabledLayoutIds(isExistingInstall: Boolean): LinkedHashSet<String> =
+            if (isExistingInstall) {
+                linkedSetOf(LAYOUT_EN_QWERTY, LAYOUT_BN_BORNO, LAYOUT_BN_NATIONAL)
+            } else {
+                linkedSetOf(LAYOUT_EN_QWERTY, LAYOUT_BN_AVRO, LAYOUT_BN_NATIONAL)
+            }
 
         const val HW_SHORTCUT_CTRL_SPACE = "ctrl_space"
         const val HW_SHORTCUT_SHIFT_SPACE = "shift_space"

@@ -36,8 +36,29 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
     }
 
     fun getInitialPreferences(): KiebordPreferences {
-        return KiebordPreferences(setupCompleted = isSetupCompletedSync())
+        val setupCompleted = isSetupCompletedSync()
+        return KiebordPreferences(
+            setupCompleted = setupCompleted,
+            // Before the flow loads, an existing install must not flash
+            // the fresh-install layouts (English/Avro/Jatiyo).
+            enabledLayoutIds = KiebordPreferences.defaultEnabledLayoutIds(
+                isExistingInstall = setupCompleted
+            )
+        )
     }
+
+    /**
+     * Layouts to assume when no enabled set was ever saved. Existing
+     * installs (setup completed, or a primary/order already saved) keep
+     * the legacy default; only a fresh install gets English/Avro/Jatiyo.
+     */
+    private fun fallbackEnabledLayoutIds(prefs: Preferences): LinkedHashSet<String> =
+        KiebordPreferences.defaultEnabledLayoutIds(
+            isExistingInstall = prefs[PreferencesKeys.SETUP_COMPLETED] == true ||
+                isSetupCompletedSync() ||
+                prefs[PreferencesKeys.PRIMARY_LAYOUT_ID] != null ||
+                prefs[PreferencesKeys.ENABLED_LAYOUT_ORDER] != null
+        )
 
     private val TRANSLATOR_LANG_CODES = setOf("auto", "bn", "en", "hi", "ar", "ur", "es", "fr", "de")
 
@@ -217,11 +238,7 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
 
                 primaryLayoutId = prefs[PreferencesKeys.PRIMARY_LAYOUT_ID] ?: KiebordPreferences.LAYOUT_EN_QWERTY,
                 enabledLayoutIds = run {
-                    val rawSet = prefs[PreferencesKeys.ENABLED_LAYOUT_IDS] ?: linkedSetOf(
-                        KiebordPreferences.LAYOUT_EN_QWERTY,
-                        KiebordPreferences.LAYOUT_BN_BORNO,
-                        KiebordPreferences.LAYOUT_BN_NATIONAL
-                    )
+                    val rawSet = prefs[PreferencesKeys.ENABLED_LAYOUT_IDS] ?: fallbackEnabledLayoutIds(prefs)
                     val orderRaw = prefs[PreferencesKeys.ENABLED_LAYOUT_ORDER]
                     if (!orderRaw.isNullOrBlank()) {
                         val ordered = orderRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() && it in rawSet }
@@ -541,12 +558,10 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
     // Layout mutators
     suspend fun updatePrimaryLayoutId(layoutId: String) {
         context.kiebordDataStore.edit { prefs ->
+            // Read the fallback before writing primary: fallback uses a
+            // saved primary as an existing-install marker.
+            val currentEnabled = prefs[PreferencesKeys.ENABLED_LAYOUT_IDS] ?: fallbackEnabledLayoutIds(prefs)
             prefs[PreferencesKeys.PRIMARY_LAYOUT_ID] = layoutId
-            val currentEnabled = prefs[PreferencesKeys.ENABLED_LAYOUT_IDS] ?: linkedSetOf(
-                KiebordPreferences.LAYOUT_EN_QWERTY,
-                KiebordPreferences.LAYOUT_BN_BORNO,
-                KiebordPreferences.LAYOUT_BN_NATIONAL
-            )
             if (!currentEnabled.contains(layoutId)) {
                 prefs[PreferencesKeys.ENABLED_LAYOUT_IDS] = currentEnabled + layoutId
             }
@@ -555,11 +570,7 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
 
     suspend fun toggleLayoutEnabled(layoutId: String, enabled: Boolean) {
         context.kiebordDataStore.edit { prefs ->
-            val currentEnabled = (prefs[PreferencesKeys.ENABLED_LAYOUT_IDS] ?: linkedSetOf(
-                KiebordPreferences.LAYOUT_EN_QWERTY,
-                KiebordPreferences.LAYOUT_BN_BORNO,
-                KiebordPreferences.LAYOUT_BN_NATIONAL
-            )).toMutableSet()
+            val currentEnabled = (prefs[PreferencesKeys.ENABLED_LAYOUT_IDS] ?: fallbackEnabledLayoutIds(prefs)).toMutableSet()
 
             if (enabled) {
                 currentEnabled.add(layoutId)
@@ -612,11 +623,7 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         if (layoutIds.isEmpty()) return
         val toRemove = layoutIds.toSet()
         context.kiebordDataStore.edit { prefs ->
-            val currentEnabled = (prefs[PreferencesKeys.ENABLED_LAYOUT_IDS] ?: linkedSetOf(
-                KiebordPreferences.LAYOUT_EN_QWERTY,
-                KiebordPreferences.LAYOUT_BN_BORNO,
-                KiebordPreferences.LAYOUT_BN_NATIONAL
-            )).toMutableSet()
+            val currentEnabled = (prefs[PreferencesKeys.ENABLED_LAYOUT_IDS] ?: fallbackEnabledLayoutIds(prefs)).toMutableSet()
 
             val changed = currentEnabled.removeAll(toRemove)
             if (currentEnabled.isEmpty()) {
