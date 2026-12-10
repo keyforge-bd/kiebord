@@ -113,12 +113,14 @@ object InlineAutofill {
     }
 
     /**
-     * Inflate every suggestion in [response] and call [onReady] once
-     * with the chips that inflated successfully (pinned last), on the
+     * Inflate every suggestion in [response] and call [onReady] with
+     * the chips that inflated successfully (pinned last), on the
      * main thread. [onReady] is called with an empty list when the
-     * response is empty, every inflation fails, or inflation does
-     * not answer within [INFLATE_TIMEOUT_MS] - the caller then keeps
-     * the normal toolbar instead of a blank strip.
+     * response is empty or every inflation fails - the caller then
+     * keeps the normal toolbar instead of a blank strip. If inflation
+     * does not answer within [INFLATE_TIMEOUT_MS], [onReady] fires
+     * with whatever has inflated and AGAIN as late chips arrive, so
+     * a slow autofill service does not lose autofill entirely.
      */
     @RequiresApi(Build.VERSION_CODES.R)
     fun inflateItems(
@@ -140,19 +142,34 @@ object InlineAutofill {
             .toInt().coerceAtLeast(1)
         val inflated = arrayOfNulls<InlineAutofillItem>(suggestions.size)
         var remaining = suggestions.size
-        var published = false
+        var timedOut = false
         val handler = Handler(Looper.getMainLooper())
 
         fun publish() {
-            if (published) return
-            published = true
-            handler.removeCallbacksAndMessages(null)
             // Pinned chips (password-manager entry point) go last so
             // they stay visible at the end of the row.
             onReady(inflated.filterNotNull().sortedBy { it.isPinned })
         }
 
-        handler.postDelayed({ publish() }, INFLATE_TIMEOUT_MS)
+        fun finishOne() {
+            if (--remaining == 0) {
+                handler.removeCallbacksAndMessages(null)
+                publish()
+            } else if (timedOut) {
+                // Late chip after the timeout publish: claiming the
+                // response already suppressed the classic dropdown,
+                // so discarding late chips (the old behaviour) lost
+                // autofill entirely on a slow autofill service.
+                // Publish the grown set; the caller's generation
+                // guard drops it if the field was already left.
+                publish()
+            }
+        }
+
+        handler.postDelayed({
+            timedOut = true
+            publish()
+        }, INFLATE_TIMEOUT_MS)
         suggestions.forEachIndexed { index, suggestion ->
             val pinned = try {
                 suggestion.info.isPinned
@@ -179,12 +196,12 @@ object InlineAutofill {
                             view = view
                         )
                     }
-                    if (--remaining == 0) publish()
+                    finishOne()
                 }
             } catch (_: Throwable) {
                 // Stale suggestion (field already left): skip this
                 // chip, the rest can still show.
-                if (--remaining == 0) publish()
+                finishOne()
             }
         }
     }

@@ -28,6 +28,10 @@ class PhoneticAutoCorrectTest {
         assertEquals("gorrw", PhoneticAutoCorrect.lookup("gorbo"))
         assertEquals("sorrw", PhoneticAutoCorrect.lookup("sorbo"))
         assertEquals("pUrrw", PhoneticAutoCorrect.lookup("purbo"))
+        // Sentence-initial: generic fallback gave Sorrw/Purrw (শর্ব/পুর্ব).
+        assertEquals("gorrw", PhoneticAutoCorrect.lookup("Gorbo"))
+        assertEquals("sorrw", PhoneticAutoCorrect.lookup("Sorbo"))
+        assertEquals("pUrrw", PhoneticAutoCorrect.lookup("Purbo"))
     }
 
     @Test

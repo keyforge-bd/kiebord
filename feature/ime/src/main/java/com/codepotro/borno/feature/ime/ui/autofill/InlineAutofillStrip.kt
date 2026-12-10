@@ -1,15 +1,17 @@
 package com.codepotro.borno.feature.ime.ui.autofill
 
+import android.view.View
 import android.view.ViewGroup
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -47,7 +49,10 @@ fun InlineAutofillStrip(
     if (items.isEmpty()) return
     val pinned = items.filter { it.isPinned }
     val regular = items.filter { !it.isPinned }
-    val scrollState = rememberScrollState()
+    // Keyed to the item set: an unkeyed scroll state carried the
+    // previous field's scroll offset into the next response, leaving
+    // the first credential chip off-screen.
+    val scrollState = remember(items.firstOrNull()?.id) { ScrollState(0) }
 
     Row(
         modifier = modifier.fillMaxHeight(),
@@ -76,10 +81,20 @@ fun InlineAutofillStrip(
     }
 }
 
+// Which host instance currently owns each chip view. On a host
+// switch (compact hardware bar <-> full keyboard) the new host's
+// factory can reparent the chip before the old host's onRelease
+// runs; an unconditional detach in onRelease then ripped the chip
+// out of its NEW host, leaving a blank-but-claimed strip.
+private val chipHosts = java.util.Collections.synchronizedMap(
+    java.util.WeakHashMap<View, Any>()
+)
+
 @Composable
 private fun InlineAutofillChip(item: InlineAutofillItem) {
+    val hostToken = remember { Any() }
     AndroidView(
-        factory = {
+        factory = { context ->
             // The inflated chip view is attached directly; detach it
             // from any previous host first (recomposition /
             // hardware-bar switch must not crash on reparenting).
@@ -87,14 +102,27 @@ private fun InlineAutofillChip(item: InlineAutofillItem) {
                 (item.view.parent as? ViewGroup)?.removeView(item.view)
             } catch (_: Throwable) {
             }
-            item.view
+            if (item.view.parent != null) {
+                // Detach failed: returning the still-parented view
+                // makes Compose throw "child already has a parent"
+                // uncaught in composition. Host an empty placeholder
+                // instead - one missing chip, no crash.
+                View(context)
+            } else {
+                chipHosts[item.view] = hostToken
+                item.view
+            }
         },
         onRelease = { view ->
             // A tap-fill can clear the strip while the system surface
             // is mid-transaction; detaching must never throw into
-            // composition disposal and crash the IME.
+            // composition disposal and crash the IME. Only detach if
+            // this host still owns the view (see chipHosts).
             try {
-                (view.parent as? ViewGroup)?.removeView(view)
+                if (chipHosts[view] === hostToken) {
+                    chipHosts.remove(view)
+                    (view.parent as? ViewGroup)?.removeView(view)
+                }
             } catch (_: Throwable) {
             }
         },

@@ -41,7 +41,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
@@ -446,6 +449,7 @@ fun AboutScreen(
             val bugPrefs = remember { context.getSharedPreferences("kiebord_debug", Context.MODE_PRIVATE) }
             var bugUploadOn by remember { mutableStateOf(bugPrefs.getBoolean("bug_upload", false)) }
             var bugReportId by remember { mutableStateOf("") }
+            var bugSending by remember { mutableStateOf(false) }
             val bugScope = rememberCoroutineScope()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Bug report upload", fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
@@ -469,8 +473,14 @@ fun AboutScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(colors.accent)
                     .clickable {
+                        // In-flight guard: a double-tap ran two uploads
+                        // in parallel and the slower one overwrote the
+                        // result text last (stale "failed" over "sent").
+                        if (bugSending) return@clickable
+                        bugSending = true
                         bugReportId = "Sending…"
                         bugScope.launch {
+                          try {
                             bugReportId = withContext(Dispatchers.IO) {
                                 try {
                                     // User 2026-12-11: log app theke direct
@@ -484,8 +494,23 @@ fun AboutScreen(
                                     // then try relays in order until one
                                     // accepts. filebin verified 2026-12-11
                                     // (PUT, no account, link fetchable).
-                                    val log = "kiebord-bug-report\n" +
-                                        DebugLog.collapseForUpload(DebugLog.read(context))
+                                    val rawLog = DebugLog.read(context)
+                                    if (rawLog.startsWith("(empty") || rawLog == "(unreadable)") {
+                                        // Uploading the placeholder reported
+                                        // "sent" for a content-free report.
+                                        return@withContext "Log ekhono empty — keyboard use kore " +
+                                            "problem-ta abar ghoti-ye tarpor Send koro."
+                                    }
+                                    // Unique send header: the watcher
+                                    // dedupes by content hash, so re-sending
+                                    // an unchanged log was silently dropped
+                                    // while the app claimed success.
+                                    val log = "kiebord-bug-report send=" +
+                                        System.currentTimeMillis() + "-" +
+                                        (1..6).map {
+                                            "abcdefghijklmnopqrstuvwxyz0123456789".random()
+                                        }.joinToString("") + "\n" +
+                                        DebugLog.collapseForUpload(rawLog)
                                     val body = log.toByteArray(Charsets.UTF_8)
                                     fun send(method: String, url: String, bytes: ByteArray,
                                              contentType: String): Pair<Int, String> {
@@ -501,16 +526,45 @@ fun AboutScreen(
                                             setRequestProperty("User-Agent",
                                                 "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
                                         }
-                                        conn.outputStream.use { it.write(bytes) }
-                                        val code = conn.responseCode
-                                        val resp = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                                            ?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
-                                        val location = conn.getHeaderField("Location") ?: ""
-                                        conn.disconnect()
-                                        return code to if (resp.isNotBlank()) resp else location
+                                        try {
+                                            conn.outputStream.use { it.write(bytes) }
+                                            val code = conn.responseCode
+                                            // Cap the body read: a relay
+                                            // answering with an endless /
+                                            // huge body must not OOM or
+                                            // hang the upload (readTimeout
+                                            // is per-read, not overall).
+                                            val resp = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                                                ?.bufferedReader(Charsets.UTF_8)?.use { reader ->
+                                                    val sb = StringBuilder()
+                                                    val buf = CharArray(4096)
+                                                    while (sb.length < 65_536) {
+                                                        val n = reader.read(buf)
+                                                        if (n < 0) break
+                                                        sb.append(buf, 0, n)
+                                                    }
+                                                    sb.toString()
+                                                } ?: ""
+                                            val location = conn.getHeaderField("Location") ?: ""
+                                            return code to if (resp.isNotBlank()) resp else location
+                                        } finally {
+                                            conn.disconnect()
+                                        }
                                     }
-                                    fun attempt(block: () -> String?): String? =
-                                        try { block() } catch (_: Throwable) { null }
+                                    suspend fun attempt(block: () -> String?): String? {
+                                        // Consent is checked before EVERY
+                                        // relay: toggling upload OFF or
+                                        // leaving the screen mid-flight
+                                        // must stop further uploads, not
+                                        // run all five relays to the end.
+                                        currentCoroutineContext().ensureActive()
+                                        if (!bugPrefs.getBoolean("bug_upload", false)) {
+                                            throw CancellationException("bug upload turned off")
+                                        }
+                                        return try { block() } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (_: Throwable) { null }
+                                    }
                                     // Auto watcher inbox (user 2026-12-11:
                                     // "oi link copy kora zay na, emon system
                                     // koro ami pathale tumi auto porte
@@ -542,10 +596,14 @@ fun AboutScreen(
                                             "-" + (1..6).map {
                                                 "abcdefghijklmnopqrstuvwxyz0123456789".random()
                                             }.joinToString("") + ".txt"
-                                        val (code, _) = send("PUT",
+                                        val (code, resp) = send("PUT",
                                             "https://filebin.net/$inboxBin/$fileName", body,
                                             "text/plain; charset=utf-8")
-                                        if (code in 200..299) "sent" else null
+                                        // A captive portal / intercepting
+                                        // proxy answering 200 with a login
+                                        // page is not a delivered log.
+                                        val looksHtml = resp.trimStart().startsWith("<")
+                                        if (code in 200..299 && !looksHtml) "sent" else null
                                     }
                                     if (inboxSent != null) {
                                         return@withContext "Log sent ✓ — Muse will get it " +
@@ -555,10 +613,11 @@ fun AboutScreen(
                                         "abcdefghijklmnopqrstuvwxyz0123456789".random()
                                     }.joinToString("")
                                     val link = attempt {
-                                        val (code, _) = send("PUT",
+                                        val (code, resp) = send("PUT",
                                             "https://filebin.net/$bin/log.txt", body,
                                             "text/plain; charset=utf-8")
-                                        if (code in 200..299) "https://filebin.net/$bin/log.txt" else null
+                                        if (code in 200..299 && !resp.trimStart().startsWith("<"))
+                                            "https://filebin.net/$bin/log.txt" else null
                                     } ?: attempt {
                                         val (code, resp) = send("POST", "https://paste.rs/", body,
                                             "text/plain; charset=utf-8")
@@ -594,8 +653,19 @@ fun AboutScreen(
                                         "Upload failed — sob relay fail korlo. Wi-Fi-te abar try koro, " +
                                             "na hole Copy log diye chat-e paste koro."
                                     }
+                                } catch (e: CancellationException) {
+                                    // Leaving the screen / toggling OFF
+                                    // cancels: never swallow it into a
+                                    // fake "failed" or keep uploading.
+                                    throw e
                                 } catch (e: Throwable) { "Upload failed — Wi-Fi-te abar try koro, na hole Copy log diye chat-e paste koro." }
                             }
+                          } catch (e: CancellationException) {
+                            bugReportId = "Upload cancelled."
+                            throw e
+                          } finally {
+                            bugSending = false
+                          }
                         }
                     }
                     .padding(horizontal = 16.dp, vertical = 8.dp)) {

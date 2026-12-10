@@ -24,15 +24,31 @@ object DebugLog {
             val safe = event.replace(Regex("[\\r\\n]+"), " ").take(220)
             val f = File(context.filesDir, FILE)
             val lines = if (f.exists()) f.readLines() else emptyList()
-            f.writeText((lines + "$ts $safe").takeLast(MAX_LINES).joinToString("\n"))
+            val text = (lines + "$ts $safe").takeLast(MAX_LINES).joinToString("\n")
+            // Atomic replace: writeText truncates first, so a reader
+            // (upload tap in Settings while the IME logs a panel
+            // event) could see an empty/partial log, and process
+            // death mid-write - exactly when the crash handler is
+            // writing - destroyed the prior log and the crash itself.
+            val tmp = File(context.filesDir, "$FILE.tmp")
+            tmp.writeText(text)
+            if (!tmp.renameTo(f)) {
+                f.writeText(text)
+                tmp.delete()
+            }
         } catch (_: Throwable) {}
     }
 
+    // Synchronized like log(): an unsynchronized read during a
+    // rewrite uploaded an empty/partial log as "sent" (2026-12-11
+    // bug hunt).
+    @Synchronized
     fun read(context: Context): String = try {
         val f = File(context.filesDir, FILE)
         if (f.exists()) f.readText().ifBlank { "(empty)" } else "(empty — use the keyboard first)"
     } catch (_: Throwable) { "(unreadable)" }
 
+    @Synchronized
     fun clear(context: Context) {
         try { File(context.filesDir, FILE).delete() } catch (_: Throwable) {}
     }
@@ -46,11 +62,14 @@ object DebugLog {
         val appContext = context.applicationContext ?: context
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, e ->
-            // Class + message alone was not enough to diagnose the
-            // autofill tap crash (2026-12-11); keep the top stack
-            // frames too, one short line each. Still no typed text,
-            // no field contents - class/method names only.
-            log(appContext, "CRASH ${e.javaClass.name}: ${e.message?.take(120)}")
+            // Class alone was not enough to diagnose the autofill tap
+            // crash (2026-12-11); keep the top stack frames too, one
+            // short line each. The exception MESSAGE is deliberately
+            // not logged: messages routinely embed input (number
+            // parsing, JSON/SQLite errors, URI/autofill field values),
+            // which would break the "never typed text" rule once the
+            // log is uploaded. Class/method names only.
+            log(appContext, "CRASH ${e.javaClass.name}")
             e.stackTrace.take(8).forEach { frame ->
                 log(
                     appContext,
@@ -59,7 +78,7 @@ object DebugLog {
                 )
             }
             e.cause?.let { cause ->
-                log(appContext, "  caused by ${cause.javaClass.name}: ${cause.message?.take(100)}")
+                log(appContext, "  caused by ${cause.javaClass.name}")
                 cause.stackTrace.take(4).forEach { frame ->
                     log(
                         appContext,
@@ -111,6 +130,30 @@ object DebugLog {
             // Do not start mid-line.
             val nl = text.indexOf('\n')
             if (nl in 0 until text.length - 1) text = text.substring(nl + 1)
+            // The tail cap only keeps the newest crash if it is near
+            // the end; a crash followed by >maxChars of distinct
+            // lines (e.g. translator FAIL lines with varying timings,
+            // which do not collapse) was cut off - the exact lines
+            // the report exists for. Re-attach the last crash block
+            // at the front, shrinking the tail to fit.
+            if (!text.contains(" CRASH ")) {
+                val crashIdx = out.indexOfLast { it.contains(" CRASH ") }
+                if (crashIdx >= 0) {
+                    val block = mutableListOf(out[crashIdx])
+                    var j = crashIdx + 1
+                    while (j < out.size && j <= crashIdx + 14) {
+                        val key = out[j].replace(TIMESTAMP, "").trimStart()
+                        if (key.startsWith("at ") || key.startsWith("caused by ")) {
+                            block.add(out[j]); j++
+                        } else break
+                    }
+                    val header = block.joinToString("\n") + "\n... (older crash kept, middle cut) ...\n"
+                    if (header.length < maxChars) {
+                        text = header + text.takeLast(maxChars - header.length)
+                            .substringAfter('\n', text.takeLast(maxChars - header.length))
+                    }
+                }
+            }
         }
         return text
     }

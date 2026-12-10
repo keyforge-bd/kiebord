@@ -38,7 +38,11 @@ object BengaliBstiEngine {
     const val BENGALI_AU_LENGTH_MARK = 0x09D7 // ৗ
 
     // Precompiled regex patterns for BSTI / Bijoy typing rules
-    private const val C = "(?:\\u09AC\\u09BC|[\\u0995-\\u09B9\\u09DC-\\u09DF\\u09CE])" // Consonants (including ব়)
+    // Consonants, each optionally followed by nukta: decomposed ড়/ঢ়/য়/ব়
+    // (ড+়) must count as one consonant like precomposed ড়, or cluster
+    // rules (manual reph, pre-kar jump) break on them - the alone-nukta
+    // key added in v0.3.37 makes decomposed forms common.
+    private const val C = "(?:[\\u0995-\\u09B9\\u09DC-\\u09DF\\u09CE]\\u09BC?)"
     private const val CLUSTER = "(?:$C(?:\\u09CD$C)*+)" // Consonant cluster
     private const val ALL_KARS = "[\\u09BE-\\u09CC\\u09D7]" // All kars
     private const val PRE_KARS = "[\\u09BF\\u09C7\\u09C8\\u09CB\\u09CC]" // Pre-kars
@@ -66,6 +70,12 @@ object BengaliBstiEngine {
     private val PATTERN_INSERT_ZWSP_AFTER_KAR = Pattern.compile("($CLUSTER$ALL_KARS++)($PRE_KARS)$")
     private val PATTERN_PRE_KAR_WITH_ZWSP = Pattern.compile("\\u200B($PRE_KARS)($CLUSTER)$")
     private val PATTERN_CLEANUP_ZWSP = Pattern.compile("\\u200B(?![$PRE_KARS]$)")
+    // Nukta typed after a kar (বা+ি+ড+়: the ি already jumped after ড,
+    // then ় lands after the kar -> বাডি়). Nukta binds the consonant,
+    // never the kar, so swap it before the kar (বাড়ি).
+    private val PATTERN_KAR_NUKTA = Pattern.compile(
+        "([\\u0995-\\u09B9\\u09DC-\\u09DF\\u09CE])($ALL_KARS)\\u09BC$"
+    )
 
     fun isBengaliKar(codePoint: Int): Boolean {
         return (codePoint in BENGALI_KAR_AA..BENGALI_KAR_AU) || codePoint == BENGALI_AU_LENGTH_MARK
@@ -166,6 +176,14 @@ object BengaliBstiEngine {
             }
         }
 
+        // Nukta after kar -> before kar (both modes; see PATTERN_KAR_NUKTA).
+        if (primaryCode == BENGALI_NUKTA) {
+            val mNukta = PATTERN_KAR_NUKTA.matcher(text)
+            if (mNukta.find()) {
+                return mNukta.replaceFirst("$1\\u09BC$2")
+            }
+        }
+
         // If not in Traditional Mode, skip pre-kar, dual-kar, reph, phala reordering
         if (!isTraditionalMode) {
             return text
@@ -179,9 +197,12 @@ object BengaliBstiEngine {
         // InScript / Unijoy) have no র্ macro key, so Bijoy-order reph was
         // impossible there: কর্ম typed ক+ম+র+্ came out কমর্. Guards keep
         // logical-order typing intact where it is distinguishable:
-        // - a non-pre kar on the cluster (কার্, সূর্) means the র্ belongs
-        //   to the NEXT consonant (কার্য, সূর্য logical-first) — no reorder.
-        //   A pre-kar (কির্, কের্) only occurs in Bijoy order — reorder.
+        // - a non-pre kar on a SINGLE-consonant cluster (কার্, সূর্) means
+        //   the র্ belongs to the NEXT consonant (কার্য, সূর্য
+        //   logical-first) — no reorder. A pre-kar (কির্, কের্) only
+        //   occurs in Bijoy order — reorder. A kar on a MULTI-consonant
+        //   cluster (শমা+র্, দুগা+র্) is Bijoy full-cluster-before-reph
+        //   (শর্মা, দুর্গা were untypable manually) — reorder.
         // - a single bare consonant at word start (কর্) is the logical
         //   start of কর্ম/বর্ণ — no reorder. (Word-initial র্ক alone stays
         //   কর্ manually; the র্ macro key still produces it.)
@@ -189,7 +210,17 @@ object BengaliBstiEngine {
             m = PATTERN_REPH.matcher(result)
             if (m.find()) {
                 val cluster = m.group(1)
-                val hasNonPreKar = cluster.any { ch ->
+                // The regex cluster is only the LAST consonant+kar
+                // (মা in শমা+র্); Bijoy full-cluster-before-reph is
+                // recognised by a syllable right before it (শ before
+                // মা, দু before গা). Word-initial কার্ / vowel-initial
+                // অকার্ keep the logical-order guard.
+                val before = result.substring(0, m.start(1))
+                val precededBySyllable = before.isNotEmpty() &&
+                    (isBengaliConsonant(before.last().code) ||
+                        (isBengaliKar(before.last().code) && before.length >= 2 &&
+                            isBengaliConsonant(before[before.lastIndex - 1].code)))
+                val hasNonPreKar = !precededBySyllable && cluster.any { ch ->
                     val cp = ch.code
                     isBengaliKar(cp) && !isBengaliPreKar(cp)
                 }
@@ -316,7 +347,17 @@ object BengaliBstiEngine {
         // Drop the pending marker, plus a word-final ZWNJ/ZWJ (e.g. Borno
         // Easy kar-row ZWNJ key tapped then space): an invisible joiner at
         // the end of a committed word only breaks search/matching. A
-        // mid-word ZWNJ (ক‌ক) is intentional and stays.
-        return text.replace("\u200B", "").trimEnd('\u200C', '\u200D')
+        // mid-word ZWNJ (ক‌ক) is intentional and stays, and so does the
+        // ZWNJ of a standalone hasanta (্‌ from ্+্, or explicit ক্‌):
+        // stripping it committed a bare hasanta and broke the
+        // double-hasanta test.
+        var out = text.replace("\u200B", "")
+        while (out.isNotEmpty() && (out.last() == '\u200C' || out.last() == '\u200D')) {
+            if (out.last() == '\u200C' && out.length >= 2 &&
+                out[out.lastIndex - 1].code == BENGALI_HASANTA
+            ) break
+            out = out.dropLast(1)
+        }
+        return out
     }
 }

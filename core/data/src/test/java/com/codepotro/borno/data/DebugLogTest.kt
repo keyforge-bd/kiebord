@@ -39,6 +39,22 @@ class DebugLogTest {
     }
 
     @Test
+    fun `crash far from tail survives tail cap`() {
+        // Crash first, then >maxChars of distinct lines that do not
+        // collapse: the plain tail cap cut the crash off entirely.
+        val lines = listOf(
+            "12-11 02:07:00 CRASH java.lang.RuntimeException",
+            "12-11 02:07:00   at com.example.Foo.bar(Foo.kt:42)",
+            "12-11 02:07:00   caused by java.lang.IllegalStateException"
+        ) + (1..400).map { "12-11 02:08:10 translator FAIL ms=$it padding padding" }
+        val out = DebugLog.collapseForUpload(lines.joinToString("\n"), maxChars = 500)
+        assertTrue(out.length <= 500)
+        assertTrue(out.contains("CRASH java.lang.RuntimeException"))
+        assertTrue(out.contains("at com.example.Foo.bar(Foo.kt:42)"))
+        assertTrue(out.contains("caused by java.lang.IllegalStateException"))
+    }
+
+    @Test
     fun `blank lines dropped, empty stays empty`() {
         assertEquals("", DebugLog.collapseForUpload("\n\n"))
         assertEquals(

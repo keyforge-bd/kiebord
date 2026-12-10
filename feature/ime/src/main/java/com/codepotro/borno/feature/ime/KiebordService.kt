@@ -1580,6 +1580,8 @@ class KiebordService : InputMethodService() {
         } catch (_: Throwable) {
             // Returning null makes the system fall back to the classic
             // autofill dropdown instead of losing autofill entirely.
+            // Old chips must not stay up alongside that dropdown.
+            clearInlineAutofill()
             null
         }
     }
@@ -1591,6 +1593,11 @@ class KiebordService : InputMethodService() {
         // Inflate first, publish only chips that really inflated:
         // publishing un-inflated items left a blank toolbar centre
         // on device (2026-12-11) and suppressed the dropdown too.
+        // Clear the previous response's chips NOW: they stayed live
+        // and tappable for the whole inflation window (up to the
+        // timeout) after a new response arrived, so a tap could
+        // fill with the stale credential.
+        if (inlineAutofillItems.isNotEmpty()) inlineAutofillItems = emptyList()
         val generation = ++inlineAutofillGeneration
         return try {
             InlineAutofill.inflateItems(this, response) { items ->
@@ -1605,7 +1612,10 @@ class KiebordService : InputMethodService() {
         } catch (_: Throwable) {
             // Never let an autofill response take the IME down;
             // returning false lets the system use the classic
-            // dropdown instead.
+            // dropdown instead. Bump the generation so a late
+            // inflation from this response cannot publish chips
+            // alongside that dropdown.
+            clearInlineAutofill()
             false
         }
     }
@@ -2022,10 +2032,15 @@ class KiebordService : InputMethodService() {
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
-        // New field (not a restart of the same one): drop any chips
-        // from the previous editor before the system sends fresh
-        // inline suggestions for this field.
-        if (!restarting) clearInlineAutofill()
+        // Drop any chips from the previous editor before the system
+        // sends fresh inline suggestions for this field - including
+        // on restart: a WebView/in-app-browser form is ONE View, so
+        // moving username -> password arrives as restarting=true,
+        // and the username credential chip stayed visible/tappable
+        // in the password field (and an in-flight inflation for the
+        // old field could still publish into the new one, since the
+        // generation was never bumped). Bug hunt 2026-12-11.
+        clearInlineAutofill()
         currentEditorInfoState = attribute
         sessionInitializedInOnStartInput = false
         if (::hardwareKeyboardDetector.isInitialized) {
@@ -2331,6 +2346,9 @@ class KiebordService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        // Bump the autofill generation so an inflation still in
+        // flight cannot publish into the destroyed service.
+        clearInlineAutofill()
         super.onDestroy()
         if (::hardwareKeyboardDetector.isInitialized) {
             hardwareKeyboardDetector.stop()

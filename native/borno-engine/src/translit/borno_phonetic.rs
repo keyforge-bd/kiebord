@@ -289,6 +289,12 @@ impl BornoPhonetic {
                 } else {
                     if token == "r" { output.push_str("র"); }
                     else if token == "R" { output.push_str("ড়"); }
+                    // Reph + ja-phola: গর্য (gorry), কার্য (karrY). The
+                    // reph token leaves last_type=Other, so 'y' used to
+                    // fall here and become য় (গর্য়) - same shape as the
+                    // reph+ba-phola 'w' fix. After র্ it is plain য.
+                    else if (token == "y" || token == "Y")
+                        && output.ends_with("\u{09B0}\u{09CD}") { output.push_str("য"); }
                     else if token == "y" || token == "Y" { output.push_str("য়"); }
                     else if token == "z" || token == "Z" { output.push_str("য"); }
                 }
@@ -1409,6 +1415,10 @@ mod tests {
         assert_eq!(BornoPhonetic::convert_avro("gorrw"), "গর্ব");
         assert_eq!(BornoPhonetic::convert_avro("sorrw"), "সর্ব");
         assert_eq!(BornoPhonetic::convert_avro("pUrrw"), "পূর্ব");
+        // Reph + ja-phola: gorry was গর্য় (y fell through like w did).
+        assert_eq!(BornoPhonetic::convert("gorry"), "গর্য");
+        assert_eq!(BornoPhonetic::convert("karrY"), "কার্য");
+        assert_eq!(BornoPhonetic::convert_avro("gorry"), "গর্য");
         // Regressions: plain ba-phola and word-initial w unchanged.
         assert_eq!(BornoPhonetic::convert("dwar"), "দ্বার");
         assert_eq!(BornoPhonetic::convert("ucchwas"), "উচ্ছ্বাস");

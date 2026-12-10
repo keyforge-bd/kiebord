@@ -171,6 +171,20 @@ class BengaliBstiEngineTest {
     }
 
     @Test
+    fun testManualRephAfterKarClusterAndDecomposedNukta() {
+        // Bijoy full cluster + kar before manual reph (bug hunt
+        // 2026-12-11): শমা+র্ came out শমার্, দুগা+র্ দুগার্.
+        assertEquals("শর্মা", simulateTyping(listOf("শ", "ম", "া", "র", "্"), isTraditional = true))
+        assertEquals("দুর্গা", simulateTyping(listOf("দ", "ু", "গ", "া", "র", "্"), isTraditional = true))
+        // Vowel-initial logical order still preserved.
+        assertEquals("অকার্য", simulateTyping(listOf("অ", "ক", "া", "র", "্", "য"), isTraditional = true))
+        // Decomposed ড় (ড+় from the alone-nukta key): nukta after
+        // the jumped ি swapped before it; manual reph matches ড়.
+        assertEquals("বাড়ি", simulateTyping(listOf("ব", "া", "ি", "ড", "়"), isTraditional = true))
+        assertEquals("কার্ড়", simulateTyping(listOf("ক", "া", "ড", "়", "র", "্"), isTraditional = true))
+    }
+
+    @Test
     fun testChandrabinduReordering() {
         // ঁ + া -> া + ঁ
         assertEquals("াঁ", simulateTyping(listOf("ঁ", "া"), isTraditional = true))
