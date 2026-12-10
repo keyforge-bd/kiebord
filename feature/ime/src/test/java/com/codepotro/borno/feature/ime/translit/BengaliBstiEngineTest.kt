@@ -140,6 +140,37 @@ class BengaliBstiEngineTest {
     }
 
     @Test
+    fun testManualRephTraditional() {
+        // Pack layouts (অক্ষর/InScript/Unijoy) have no র্ macro key:
+        // cluster + র + ্ as separate keys must reorder like the র্ key.
+        assertEquals("কর্ম", simulateTyping(listOf("ক", "ম", "র", "্"), isTraditional = true))
+        assertEquals("সূর্য", simulateTyping(listOf("স", "ূ", "য", "র", "্"), isTraditional = true))
+        assertEquals("বর্ণ", simulateTyping(listOf("ব", "ণ", "র", "্"), isTraditional = true))
+        assertEquals("অর্থ", simulateTyping(listOf("অ", "থ", "র", "্"), isTraditional = true))
+        assertEquals("কার্য", simulateTyping(listOf("ক", "া", "য", "র", "্"), isTraditional = true))
+        assertEquals("কর্তা", simulateTyping(listOf("ক", "ত", "র", "্", "া"), isTraditional = true))
+        assertEquals("বর্ণমালা", simulateTyping(listOf("ব", "ণ", "র", "্", "ম", "া", "ল", "া"), isTraditional = true))
+        assertEquals("র্ত্র", simulateTyping(listOf("ত", "্", "র", "র", "্"), isTraditional = true))
+        assertEquals("র্ব্য", simulateTyping(listOf("ব", "্", "য", "র", "্"), isTraditional = true))
+        // Pre-kar on the reph cluster only occurs in Bijoy order.
+        assertEquals("র্কি", simulateTyping(listOf("ি", "ক", "র", "্"), isTraditional = true))
+        assertEquals("র্কে", simulateTyping(listOf("ে", "ক", "র", "্"), isTraditional = true))
+    }
+
+    @Test
+    fun testManualRephLogicalOrderPreserved() {
+        // Logical-first র+্ in Traditional mode must not flip: the র্
+        // belongs to the following consonant.
+        assertEquals("কর্ম", simulateTyping(listOf("ক", "র", "্", "ম"), isTraditional = true))
+        assertEquals("বর্ণমালা", simulateTyping(listOf("ব", "র", "্", "ণ", "ম", "া", "ল", "া"), isTraditional = true))
+        assertEquals("সূর্য", simulateTyping(listOf("স", "ূ", "র", "্", "য"), isTraditional = true))
+        assertEquals("কার্য", simulateTyping(listOf("ক", "া", "র", "্", "য"), isTraditional = true))
+        // Modern mode never reorders manual reph.
+        assertEquals("কমর্", simulateTyping(listOf("ক", "ম", "র", "্"), isTraditional = false))
+        assertEquals("কর্ম", simulateTyping(listOf("ক", "র", "্", "ম"), isTraditional = false))
+    }
+
+    @Test
     fun testChandrabinduReordering() {
         // ঁ + া -> া + ঁ
         assertEquals("াঁ", simulateTyping(listOf("ঁ", "া"), isTraditional = true))

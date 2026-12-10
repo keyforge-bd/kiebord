@@ -174,6 +174,34 @@ object BengaliBstiEngine {
         var result = text
         var m: Matcher
 
+        // 4b. Manual reph (cluster + র + ্ as separate keys) in Traditional
+        // mode reorders like the dedicated র্ key. Pack layouts (অক্ষর /
+        // InScript / Unijoy) have no র্ macro key, so Bijoy-order reph was
+        // impossible there: কর্ম typed ক+ম+র+্ came out কমর্. Guards keep
+        // logical-order typing intact where it is distinguishable:
+        // - a non-pre kar on the cluster (কার্, সূর্) means the র্ belongs
+        //   to the NEXT consonant (কার্য, সূর্য logical-first) — no reorder.
+        //   A pre-kar (কির্, কের্) only occurs in Bijoy order — reorder.
+        // - a single bare consonant at word start (কর্) is the logical
+        //   start of কর্ম/বর্ণ — no reorder. (Word-initial র্ক alone stays
+        //   কর্ manually; the র্ macro key still produces it.)
+        if (primaryCode == BENGALI_HASANTA && result.endsWith("\u09B0\u09CD")) {
+            m = PATTERN_REPH.matcher(result)
+            if (m.find()) {
+                val cluster = m.group(1)
+                val hasNonPreKar = cluster.any { ch ->
+                    val cp = ch.code
+                    isBengaliKar(cp) && !isBengaliPreKar(cp)
+                }
+                val isWordInitialSingleConsonant = m.start(1) == 0 &&
+                    !cluster.contains('\u09CD') &&
+                    cluster.none { isBengaliKar(it.code) }
+                if (!hasNonPreKar && !isWordInitialSingleConsonant) {
+                    result = applyRephReordering(result)
+                }
+            }
+        }
+
         if (isBengaliPreKar(primaryCode)) {
             // Dual-kar ৈ: ে + cluster + ি is ONE syllable in Bijoy order
             // (ে + ব + ি = বৈ, বৈঠক). Parking this ি for the next consonant
