@@ -1,0 +1,154 @@
+package com.codepotro.borno.feature.ime.voice
+
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import android.content.Context
+import com.codepotro.borno.data.DebugLog
+import org.json.JSONObject
+import java.nio.FloatBuffer
+import java.nio.LongBuffer
+import java.text.Normalizer
+import java.util.Locale
+
+/**
+ * On-device Bangla punctuation model (YellowMIST-Punct-1.0-INN, int8
+ * ONNX, Apache-2.0, ~15.2 MiB in assets/punct). Runs once per final
+ * voice utterance; the pause-segmented utterance is where the model
+ * measured well (F1 0.811 on our voice-style test set, vs 0.657 on
+ * joined multi-sentence text). Everything stays on the phone: no
+ * network, dictated text never leaves the device.
+ *
+ * Failure of any kind (model not loaded yet, load error, inference
+ * error) returns null and the caller falls back to the pause rule,
+ * so voice typing can never break because of the model.
+ */
+class BanglaPunctuationModel(context: Context) {
+
+    private val appContext = context.applicationContext
+
+    @Volatile
+    private var session: OrtSession? = null
+
+    @Volatile
+    private var vocab: Map<String, Int>? = null
+
+    @Volatile
+    private var loadFailed = false
+
+    @Volatile
+    private var loading = false
+
+    /** Loads the model on a background thread; safe to call repeatedly. */
+    fun preload() {
+        if (session != null || loadFailed || loading) return
+        loading = true
+        Thread {
+            val started = System.currentTimeMillis()
+            try {
+                val vocabJson = appContext.assets.open(VOCAB_ASSET)
+                    .bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val vocabArray = JSONObject(vocabJson).getJSONArray("vocab")
+                val map = HashMap<String, Int>(vocabArray.length() * 2)
+                for (i in 0 until vocabArray.length()) {
+                    map[vocabArray.getString(i)] = i
+                }
+                val modelBytes = appContext.assets.open(MODEL_ASSET)
+                    .use { it.readBytes() }
+                val options = OrtSession.SessionOptions().apply {
+                    setIntraOpNumThreads(2)
+                    setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                }
+                val created = OrtEnvironment.getEnvironment()
+                    .createSession(modelBytes, options)
+                vocab = map
+                session = created
+                DebugLog.log(
+                    appContext,
+                    "punct model loaded ms=${System.currentTimeMillis() - started}"
+                )
+            } catch (t: Throwable) {
+                loadFailed = true
+                DebugLog.log(appContext, "punct model load failed ${t.javaClass.simpleName}")
+            } finally {
+                loading = false
+            }
+        }.apply {
+            name = "kiebord-punct-load"
+            isDaemon = true
+        }.start()
+    }
+
+    /**
+     * Returns [text] with model punctuation marks inserted
+     * (। , ? !), or null when the model is not ready / fails /
+     * the text is too long for the 256-char context. The returned
+     * text is lowercased (model input form); the caller maps the
+     * marks back onto the original transcript.
+     */
+    fun punctuateOrNull(text: String): String? {
+        val activeSession = session ?: run {
+            preload()
+            return null
+        }
+        val activeVocab = vocab ?: return null
+        val normalized = Normalizer.normalize(text, Normalizer.Form.NFC)
+            .lowercase(Locale.ROOT)
+        if (normalized.isEmpty() || normalized.length > MAX_CHARS) return null
+        val started = System.currentTimeMillis()
+        return try {
+            val seqLen = normalized.length + 1
+            val ids = LongArray(SEQ_LENGTH)
+            val mask = FloatArray(SEQ_LENGTH)
+            ids[0] = (activeVocab[LANG_TOKEN] ?: return null).toLong()
+            mask[0] = 1f
+            for (i in normalized.indices) {
+                ids[i + 1] = (activeVocab[normalized[i].toString()] ?: UNK_ID).toLong()
+                mask[i + 1] = 1f
+            }
+            val env = OrtEnvironment.getEnvironment()
+            val shape = longArrayOf(1, SEQ_LENGTH.toLong())
+            OnnxTensor.createTensor(env, LongBuffer.wrap(ids), shape).use { idsTensor ->
+                OnnxTensor.createTensor(env, FloatBuffer.wrap(mask), shape).use { maskTensor ->
+                    activeSession.run(mapOf("ids" to idsTensor, "mask" to maskTensor)).use { result ->
+                        @Suppress("UNCHECKED_CAST")
+                        val punct = (result[0].value as Array<Array<FloatArray>>)[0]
+                        val out = StringBuilder(normalized.length + 8)
+                        for (i in normalized.indices) {
+                            out.append(normalized[i])
+                            val scores = punct[i + 1]
+                            var best = 0
+                            for (c in 1 until scores.size) {
+                                if (scores[c] > scores[best]) best = c
+                            }
+                            if (best in 1..4) out.append(GLYPHS[best])
+                        }
+                        DebugLog.log(
+                            appContext,
+                            "punct model run chars=${normalized.length} " +
+                                "ms=${System.currentTimeMillis() - started}"
+                        )
+                        out.toString()
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            DebugLog.log(appContext, "punct model run failed ${t.javaClass.simpleName}")
+            null
+        }
+    }
+
+    companion object {
+        private const val MODEL_ASSET = "punct/model.int8.onnx"
+        private const val VOCAB_ASSET = "punct/vocab.json"
+        private const val LANG_TOKEN = "<|lang:ben_Beng|>"
+        private const val UNK_ID = 1
+        private const val SEQ_LENGTH = 256
+
+        /** One slot is the language token; keep a small safety margin. */
+        const val MAX_CHARS = 240
+
+        // Classes: none, period, comma, question, exclaim (ben_Beng glyphs).
+        private val GLYPHS = charArrayOf(' ', '।', ',', '?', '!')
+    }
+}

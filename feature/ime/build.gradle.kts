@@ -118,6 +118,10 @@ dependencies {
     implementation(libs.androidx.autofill)
     // On-device translation only (ML Kit); language packs download on demand.
     implementation("com.google.mlkit:translate:17.0.3")
+    // On-device Bangla voice punctuation (YellowMIST int8 ONNX model
+    // in assets/punct, Apache-2.0). Fully offline; dictated text
+    // never leaves the phone.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
 
     testImplementation(libs.junit)
 }

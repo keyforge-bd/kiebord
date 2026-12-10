@@ -27,3 +27,6 @@
 -keep class com.codepotro.borno.theme.** { *; }
 -keep class com.codepotro.borno.data.layout.** { *; }
 
+
+# ONNX Runtime Java API is called from JNI by name
+-keep class ai.onnxruntime.** { *; }

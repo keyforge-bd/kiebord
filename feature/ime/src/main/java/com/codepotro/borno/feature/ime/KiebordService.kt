@@ -92,6 +92,7 @@ import com.codepotro.borno.feature.ime.ui.shouldReturnToAlphaOnBack
 import com.codepotro.borno.feature.ime.ui.suggestion.SuggestionCandidate
 import com.codepotro.borno.feature.ime.ui.textedit.TextAction
 import com.codepotro.borno.feature.ime.ui.toolbar.ToolbarAction
+import com.codepotro.borno.feature.ime.voice.BanglaPunctuationModel
 import com.codepotro.borno.feature.ime.voice.VoiceInputManager
 import com.codepotro.borno.feature.ime.voice.VoiceSessionTracker
 import com.codepotro.borno.feature.ime.voice.VoiceTextEdit
@@ -114,7 +115,8 @@ class KiebordService : InputMethodService() {
     private var preferencesState by mutableStateOf(KiebordPreferences())
     private var currentEditorInfoState by mutableStateOf<EditorInfo?>(null)
     private lateinit var voiceInputManager: VoiceInputManager
-    private val voiceSessionTracker = VoiceSessionTracker()
+    private lateinit var banglaPunctuationModel: BanglaPunctuationModel
+    private lateinit var voiceSessionTracker: VoiceSessionTracker
     private var isApplyingVoiceEdit: Boolean = false
 
     private val lifecycleOwner = KeyboardViewLifecycleOwner()
@@ -659,6 +661,10 @@ class KiebordService : InputMethodService() {
         userDictionaryRepo = UserDictionaryRepository.getInstance(this)
         bornoSuggestionChoiceRepo = BornoSuggestionChoiceRepository.getInstance(this)
         personalDictionaryRepo = PersonalDictionaryRepository.getInstance(this)
+        banglaPunctuationModel = BanglaPunctuationModel(this)
+        voiceSessionTracker = VoiceSessionTracker(
+            modelPunctuator = banglaPunctuationModel::punctuateOrNull
+        )
         voiceInputManager = VoiceInputManager(this).apply {
             onPartialResult = { text ->
                 val sink = translatorVoiceSink
@@ -1153,6 +1159,11 @@ class KiebordService : InputMethodService() {
                         lastGestureCommittedWord = ""
                         isGestureAlternativeActive = false
                         voiceSessionTracker.reset()
+                        // Load the Bangla punctuation model in the
+                        // background while the user speaks; if it is
+                        // not ready by the final result, the pause
+                        // rule alone punctuates that utterance.
+                        banglaPunctuationModel.preload()
                         voiceInputManager.start(primaryAlphaLayout.language)
                     },
                     onDismissVoiceTyping = { voiceInputManager.stop() },

@@ -30,7 +30,16 @@ data class VoiceTextEdit(
  * deduplicates repeated partial hypotheses, and never deletes unrelated editor text if
  * the user moves the cursor or edits externally.
  */
-class VoiceSessionTracker {
+class VoiceSessionTracker(
+    /**
+     * Optional on-device Bangla punctuation model: given the raw final
+     * transcript, returns it with model marks inserted, or null to
+     * fall back to the pause rule alone. Hybrid measured best:
+     * model per pause-segmented utterance + pause commas +
+     * question-word rule (YellowMIST test, 2026-12-11).
+     */
+    private val modelPunctuator: ((String) -> String?)? = null
+) {
 
     private var activeUtterance: String = ""
     private var utterancePrefix: String = ""
@@ -105,7 +114,7 @@ class VoiceSessionTracker {
         // result (partials are not guaranteed); the pause comma must
         // still land at that boundary.
         maybeInsertCommaForPause(rawText.trim(), nowMs)
-        val normalized = punctuateFinal(applyCommaInsertions(rawText.trim()))
+        val normalized = punctuateFinalHybrid(rawText.trim())
         if (normalized.isEmpty()) {
             reset()
             return VoiceTextEdit.NO_OP
@@ -140,6 +149,60 @@ class VoiceSessionTracker {
         commaInsertions.clear()
         lastRawPartial = ""
         lastPartialAtMs = 0L
+    }
+
+    /**
+     * Final punctuation, hybrid: model marks (when the on-device
+     * Bangla model is ready and the utterance is Bangla-dominant and
+     * not already punctuated by the recognizer) merged with the
+     * pause commas, then the question-word rule wins the final mark.
+     * Any model failure falls back to the pause rule unchanged.
+     */
+    private fun punctuateFinalHybrid(raw: String): String {
+        val withPauseCommas = applyCommaInsertions(raw)
+        val punctuator = modelPunctuator
+        if (punctuator == null || raw.isEmpty() ||
+            raw.length > BanglaPunctuationModel.MAX_CHARS ||
+            !isBanglaDominant(raw) ||
+            raw.trimEnd('"', '\'', '”', '’', ')', ']', '}', '»')
+                .lastOrNull() in TERMINAL_PUNCTUATION_CHARS
+        ) {
+            return punctuateFinal(withPauseCommas)
+        }
+        val modelOutput = try {
+            punctuator(raw)
+        } catch (_: Throwable) {
+            null
+        } ?: return punctuateFinal(withPauseCommas)
+        val modelMarks = modelMarksByRawIndex(raw, modelOutput)
+            ?: return punctuateFinal(withPauseCommas)
+        // Pause commas the model did not mark still land; a model
+        // mark at the same boundary is stronger and stays.
+        val marks = modelMarks.toMutableMap()
+        for (ins in commaInsertions) {
+            if (raw.length > ins.rawIndex && raw.startsWith(ins.rawPrefix) &&
+                ins.rawIndex !in marks
+            ) {
+                marks[ins.rawIndex] = ','
+            }
+        }
+        val withAll = buildString {
+            for (i in raw.indices) {
+                append(raw[i])
+                marks[i + 1]?.let { append(it) }
+            }
+        }
+        val core = withAll.trimEnd('"', '\'', '”', '’', ')', ']', '}', '»')
+        if (core.isNotEmpty() && core.last() in TERMINAL_PUNCTUATION_CHARS) {
+            // Question-word rule overrides a model dari at the end
+            // (তুমি কেমন আছো। -> ?), never the reverse.
+            return if (core.last() == '।' && isQuestionText(raw)) {
+                withAll.replaceRange(core.length - 1, core.length, "?")
+            } else {
+                withAll
+            }
+        }
+        return punctuateFinal(withAll)
     }
 
     private fun maybeInsertCommaForPause(raw: String, nowMs: Long) {
@@ -221,6 +284,8 @@ class VoiceSessionTracker {
     companion object {
         private const val OPENING_PUNCTUATION = "([{\"'“‘«"
         private const val TERMINAL_PUNCTUATION = "।.?!…"
+        private val TERMINAL_PUNCTUATION_CHARS = TERMINAL_PUNCTUATION.toSet()
+        private const val MODEL_MARKS = "।,?!"
         internal const val COMMA_PAUSE_MS = 900L
 
         private val BANGLA_QUESTION_STARTERS = setOf(
@@ -256,19 +321,64 @@ class VoiceSessionTracker {
             // Mixed Bangla/English is common: check question markers
             // in both languages, and pick dari vs period by which
             // script dominates ("I live in ঢাকা" gets a period).
-            val banglaChars = body.count { it in '\u0980'..'\u09FF' }
-            val latinChars = body.count { it in 'a'..'z' || it in 'A'..'Z' }
-            val isBangla = banglaChars >= latinChars && banglaChars > 0
-            val words = body.split(' ').filter { it.isNotBlank() }
-            val first = words.firstOrNull()?.trim('“', '‘', '"', '\'')?.lowercase() ?: ""
-            val isQuestion = first in BANGLA_QUESTION_STARTERS ||
-                BANGLA_QUESTION_ENDINGS.any { body == it || body.endsWith(" " + it) } ||
-                first in ENGLISH_QUESTION_STARTERS
             return body + when {
-                isQuestion -> "?"
-                isBangla -> "।"
+                isQuestionText(body) -> "?"
+                isBanglaDominant(body) -> "।"
                 else -> "."
             }
+        }
+
+        internal fun isBanglaDominant(text: String): Boolean {
+            val banglaChars = text.count { it in '\u0980'..'\u09FF' }
+            val latinChars = text.count { it in 'a'..'z' || it in 'A'..'Z' }
+            return banglaChars >= latinChars && banglaChars > 0
+        }
+
+        internal fun isQuestionText(text: String): Boolean {
+            val body = text.trim()
+            val words = body.split(' ').filter { it.isNotBlank() }
+            val first = words.firstOrNull()?.trim('“', '‘', '"', '\'')?.lowercase() ?: ""
+            return first in BANGLA_QUESTION_STARTERS ||
+                BANGLA_QUESTION_ENDINGS.any { body == it || body.endsWith(" " + it) } ||
+                first in ENGLISH_QUESTION_STARTERS
+        }
+
+        /**
+         * Maps model-inserted marks back onto the original transcript:
+         * key = number of original chars before the mark. The model
+         * output is the lowercased transcript with marks inserted;
+         * anything else (revised/dropped/added chars) returns null so
+         * the caller falls back to the pause rule instead of guessing.
+         * Marks the recognizer already supplied are not model marks.
+         */
+        internal fun modelMarksByRawIndex(
+            raw: String,
+            modelOutput: String
+        ): Map<Int, Char>? {
+            val marks = mutableMapOf<Int, Char>()
+            var r = 0
+            var m = 0
+            while (m < modelOutput.length) {
+                val mc = modelOutput[m]
+                if (r < raw.length &&
+                    mc.lowercaseChar() == raw[r].lowercaseChar()
+                ) {
+                    r++
+                    m++
+                } else if (mc in MODEL_MARKS) {
+                    // Ignore stray marks (start / after a space); one
+                    // mark per boundary, a second one is malformed.
+                    if (r > 0 && raw[r - 1] != ' ') {
+                        if (r in marks) return null
+                        marks[r] = mc
+                    }
+                    m++
+                } else {
+                    return null
+                }
+            }
+            if (r != raw.length) return null
+            return marks
         }
 
         internal fun needsLeadingSpace(textBeforeCursor: String?): Boolean {

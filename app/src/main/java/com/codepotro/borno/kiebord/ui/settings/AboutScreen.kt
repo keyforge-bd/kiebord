@@ -266,6 +266,20 @@ fun AboutScreen(
                 description = "Core phonetic transliteration engine ported from BornoTSF, alongside National (BSTI) and Probhat specifications."
             ),
             OpenSourceLib(
+                name = "YellowMIST-Punct (Bangla voice punctuation model)",
+                author = "Olaverse / YellowMIST contributors",
+                license = "Apache 2.0",
+                description = "On-device Bangla punctuation model for voice typing dari/comma (int8 ONNX, runs fully offline).",
+                url = "https://huggingface.co/olaverse/YellowMIST-Punct-1.0-INN"
+            ),
+            OpenSourceLib(
+                name = "ONNX Runtime",
+                author = "Microsoft Corporation",
+                license = "MIT",
+                description = "On-device inference runtime for the Bangla voice punctuation model.",
+                url = "https://onnxruntime.ai/"
+            ),
+            OpenSourceLib(
                 name = "Material Symbols & Google Icons",
                 author = "Google LLC",
                 license = "Apache 2.0",

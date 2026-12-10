@@ -1,0 +1,5 @@
+Bangla voice punctuation model: YellowMIST-Punct-1.0-INN (int8 ONNX)
+Source: https://huggingface.co/olaverse/YellowMIST-Punct-1.0-INN
+License: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+Files: model.int8.onnx, vocab.json (unmodified)
+Inference runtime: ONNX Runtime (Microsoft), MIT License.

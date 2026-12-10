@@ -84,6 +84,75 @@ class VoicePunctuationTest {
     }
 
     @Test
+    fun modelMarksMergeWithPauseCommaAndQuestionRule() {
+        // Model inserts a comma but misses the question mark and the
+        // pause comma; hybrid keeps all three signals.
+        val tracker = VoiceSessionTracker(modelPunctuator = { text ->
+            when (text) {
+                "কেমন আছো তুমি বাসায় সবাই ভালো" ->
+                    "কেমন আছো, তুমি বাসায় সবাই ভালো।"
+                else -> null
+            }
+        })
+        var editor = ""
+        fun apply(edit: VoiceTextEdit) {
+            editor = editor.dropLast(edit.deleteBeforeCursor) + edit.textToInsert
+        }
+        val before: (Int) -> String? = { n -> editor.takeLast(n) }
+        apply(tracker.onPartialResult("কেমন আছো তুমি বাসায়", before, nowMs = 1_000L))
+        apply(
+            tracker.onFinalResult(
+                "কেমন আছো তুমি বাসায় সবাই ভালো", before, nowMs = 2_500L
+            )
+        )
+        // Pause comma after বাসায়, model comma after আছো, question
+        // rule turns the model dari into "?".
+        assertEquals("কেমন আছো, তুমি বাসায়, সবাই ভালো? ", editor)
+    }
+
+    @Test
+    fun modelFailureFallsBackToPauseRule() {
+        val tracker = VoiceSessionTracker(modelPunctuator = { null })
+        var editor = ""
+        fun apply(edit: VoiceTextEdit) {
+            editor = editor.dropLast(edit.deleteBeforeCursor) + edit.textToInsert
+        }
+        val before: (Int) -> String? = { n -> editor.takeLast(n) }
+        apply(tracker.onFinalResult("আমি ঢাকায় থাকি", before, nowMs = 1_000L))
+        assertEquals("আমি ঢাকায় থাকি। ", editor)
+    }
+
+    @Test
+    fun malformedModelOutputFallsBack() {
+        // Model dropped a word: merge must refuse, pause rule applies.
+        val tracker = VoiceSessionTracker(modelPunctuator = { "আমি থাকি।" })
+        var editor = ""
+        fun apply(edit: VoiceTextEdit) {
+            editor = editor.dropLast(edit.deleteBeforeCursor) + edit.textToInsert
+        }
+        val before: (Int) -> String? = { n -> editor.takeLast(n) }
+        apply(tracker.onFinalResult("আমি ঢাকায় থাকি", before, nowMs = 1_000L))
+        assertEquals("আমি ঢাকায় থাকি। ", editor)
+    }
+
+    @Test
+    fun englishUtteranceSkipsModel() {
+        var modelCalled = false
+        val tracker = VoiceSessionTracker(modelPunctuator = {
+            modelCalled = true
+            it
+        })
+        var editor = ""
+        fun apply(edit: VoiceTextEdit) {
+            editor = editor.dropLast(edit.deleteBeforeCursor) + edit.textToInsert
+        }
+        val before: (Int) -> String? = { n -> editor.takeLast(n) }
+        apply(tracker.onFinalResult("How are you", before, nowMs = 1_000L))
+        assertEquals("How are you? ", editor)
+        assertEquals(false, modelCalled)
+    }
+
+    @Test
     fun noPauseNoComma() {
         val tracker = VoiceSessionTracker()
         var editor = ""
