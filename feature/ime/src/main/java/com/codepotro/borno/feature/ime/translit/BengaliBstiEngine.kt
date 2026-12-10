@@ -313,6 +313,10 @@ object BengaliBstiEngine {
      * Removes any pending zero-width space characters (e.g. When finishing composing).
      */
     fun cleanPending(text: String): String {
-        return text.replace("\u200B", "")
+        // Drop the pending marker, plus a word-final ZWNJ/ZWJ (e.g. Borno
+        // Easy kar-row ZWNJ key tapped then space): an invisible joiner at
+        // the end of a committed word only breaks search/matching. A
+        // mid-word ZWNJ (ক‌ক) is intentional and stays.
+        return text.replace("\u200B", "").trimEnd('\u200C', '\u200D')
     }
 }

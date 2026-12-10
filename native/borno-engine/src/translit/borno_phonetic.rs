@@ -125,6 +125,12 @@ impl BornoPhonetic {
                 } else if last_type == PrevTokenType::Symbol {
                     output.push_str(phola_map.get("w").unwrap_or(&"ব"));
                     last_type = PrevTokenType::Consonant;
+                } else if output.ends_with("\u{09B0}\u{09CD}") {
+                    // Reph + ba-phola: গর্ব (gorrw), সর্ব, পূর্ব. The reph
+                    // token leaves last_type=Other, so 'w' used to fall
+                    // through to ও (গর্ও). After র্ it is plain ব.
+                    output.push_str(phola_map.get("w").unwrap_or(&"ব"));
+                    last_type = PrevTokenType::Consonant;
                 } else {
                     if i + 1 < token_count && tokens[i + 1] == "a" {
                         output.push_str("ওয়া");
@@ -1392,6 +1398,22 @@ mod tests {
         assert_eq!(BornoPhonetic::convert("aa"), "আআ");
         assert_eq!(BornoPhonetic::convert("ia"), "ইআ");
         assert_eq!(BornoPhonetic::convert("ka ba"), "কা বা");
+    }
+
+    #[test]
+    fn test_reph_ba_phola_gorbo() {
+        // Reph + ba-phola (user report 2026-12-11): gorrw was গর্ও.
+        assert_eq!(BornoPhonetic::convert("gorrw"), "গর্ব");
+        assert_eq!(BornoPhonetic::convert("sorrw"), "সর্ব");
+        assert_eq!(BornoPhonetic::convert("pUrrw"), "পূর্ব");
+        assert_eq!(BornoPhonetic::convert_avro("gorrw"), "গর্ব");
+        assert_eq!(BornoPhonetic::convert_avro("sorrw"), "সর্ব");
+        assert_eq!(BornoPhonetic::convert_avro("pUrrw"), "পূর্ব");
+        // Regressions: plain ba-phola and word-initial w unchanged.
+        assert_eq!(BornoPhonetic::convert("dwar"), "দ্বার");
+        assert_eq!(BornoPhonetic::convert("ucchwas"), "উচ্ছ্বাস");
+        assert_eq!(BornoPhonetic::convert("korrm"), "কর্ম");
+        assert_eq!(BornoPhonetic::convert("wa"), "ওয়া");
     }
 
     #[test]

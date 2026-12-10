@@ -24,6 +24,10 @@ class PhoneticAutoCorrectTest {
         assertEquals("fesbuk", PhoneticAutoCorrect.lookup("facebook"))
         assertEquals("iuTiub", PhoneticAutoCorrect.lookup("youtube"))
         assertEquals("allah্", PhoneticAutoCorrect.lookup("allah"))
+        // Casual reph+ba-phola spellings (2026-12-11): gorbo was গরব.
+        assertEquals("gorrw", PhoneticAutoCorrect.lookup("gorbo"))
+        assertEquals("sorrw", PhoneticAutoCorrect.lookup("sorbo"))
+        assertEquals("pUrrw", PhoneticAutoCorrect.lookup("purbo"))
     }
 
     @Test

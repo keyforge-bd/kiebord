@@ -598,8 +598,14 @@ class KiebordService : InputMethodService() {
         if (text.isEmpty()) return TrailingClusterInfo("", endsWithConsonant = false, endsWithHasanta = false)
 
         val lastChar = text.last()
-        if (isBengaliConsonantChar(lastChar)) {
-            var i = text.length - 1
+        // Decomposed nukta consonants (য় = য + ়, ড়, ঢ়) end in U+09BC,
+        // e.g. text committed by the phonetic engine or already in the
+        // editor. The kar row must still appear after them (দেয়া, কুমড়ো),
+        // so treat consonant+nukta as ending in a consonant.
+        val endsWithNuktaConsonant = lastChar == '\u09BC' && text.length >= 2 &&
+            isBengaliConsonantChar(text[text.length - 2])
+        if (isBengaliConsonantChar(lastChar) || endsWithNuktaConsonant) {
+            var i = if (endsWithNuktaConsonant) text.length - 2 else text.length - 1
             while (i >= 2) {
                 val prevHasantaIdx = if (i >= 2 && text[i - 1] == '\u09BC') i - 2 else i - 1
                 if (prevHasantaIdx >= 1 && text[prevHasantaIdx] == '\u09CD') {
@@ -2723,7 +2729,7 @@ class KiebordService : InputMethodService() {
                 val prevWord = getPrecedingWord(excludeComposing = true).takeIf { it.isNotBlank() }
                 userDictionaryRepo.recordWord(clean, prevWord)
             }
-            if (composingBuffer.contains("\u200B")) {
+            if (clean != word) {
                 ic?.setComposingText(clean, 1)
             }
             clearComposingState()

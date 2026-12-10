@@ -22,8 +22,10 @@ class BornoEasyConjunctTest {
         if (text.isEmpty()) return TrailingClusterInfo("", endsWithConsonant = false, endsWithHasanta = false)
 
         val lastChar = text.last()
-        if (isBengaliConsonantChar(lastChar)) {
-            var i = text.length - 1
+        val endsWithNuktaConsonant = lastChar == '\u09BC' && text.length >= 2 &&
+            isBengaliConsonantChar(text[text.length - 2])
+        if (isBengaliConsonantChar(lastChar) || endsWithNuktaConsonant) {
+            var i = if (endsWithNuktaConsonant) text.length - 2 else text.length - 1
             while (i >= 2) {
                 val prevHasantaIdx = if (i >= 2 && text[i - 1] == '\u09BC') i - 2 else i - 1
                 if (prevHasantaIdx >= 1 && text[prevHasantaIdx] == '\u09CD') {
@@ -98,6 +100,37 @@ class BornoEasyConjunctTest {
         val infoRko = extractTrailingBengaliCluster("তর্ক")
         assertTrue(infoRko.endsWithConsonant)
         assertEquals("র্ক", infoRko.cluster)
+    }
+
+    @Test
+    fun testNuktaConsonantKarRow() {
+        // Decomposed য়/ড়/ঢ় (য+় etc., as committed by the phonetic
+        // engine) must keep the kar row: দেয়া, কুয়াশা, কুমড়ো, পড়ো.
+        val deyo = extractTrailingBengaliCluster("দে\u09AF\u09BC")
+        assertTrue(deyo.endsWithConsonant)
+        assertEquals("\u09AF\u09BC", deyo.cluster)
+
+        val kumro = extractTrailingBengaliCluster("কুম\u09A1\u09BC")
+        assertTrue(kumro.endsWithConsonant)
+        assertEquals("\u09A1\u09BC", kumro.cluster)
+
+        val asharh = extractTrailingBengaliCluster("আষা\u09A2\u09BC")
+        assertTrue(asharh.endsWithConsonant)
+        assertEquals("\u09A2\u09BC", asharh.cluster)
+
+        // Precomposed key form still works.
+        val precomposed = extractTrailingBengaliCluster("দে\u09DF")
+        assertTrue(precomposed.endsWithConsonant)
+        assertEquals("\u09DF", precomposed.cluster)
+
+        // Kar row labels build on the nukta cluster.
+        val row = PredefinedLayouts.getBornoEasyFirstRow(isKarMode = true, cluster = deyo.cluster)
+        assertEquals("\u09AF\u09BC\u09BE", row.keys[1].label)
+        assertEquals("\u09BE", row.keys[1].commitText)
+
+        // A lone nukta is not a consonant ending.
+        assertFalse(extractTrailingBengaliCluster("\u09BC").endsWithConsonant)
+        assertFalse(extractTrailingBengaliCluster("আ\u09BC").endsWithConsonant)
     }
 
     @Test
