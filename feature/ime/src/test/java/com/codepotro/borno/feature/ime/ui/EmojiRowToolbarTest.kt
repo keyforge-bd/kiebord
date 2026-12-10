@@ -4,6 +4,7 @@ import com.codepotro.borno.data.prefs.KiebordPreferences
 import com.codepotro.borno.feature.ime.ui.emoji.DEFAULT_EMOJI_ROW_ITEMS
 import com.codepotro.borno.feature.ime.ui.toolbar.ToolbarAction
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -60,5 +61,23 @@ class EmojiRowToolbarTest {
         assertEquals("😂", reordered[0])
         assertEquals(initialDisplay.size, reordered.size)
     }
-}
 
+    @Test
+    fun testEmojiRowHiddenWhileTranslatorOpen() {
+        fun visible(
+            show: Boolean = true, translate: Boolean = false, search: Boolean = false,
+            tools: Boolean = false, suggestions: Boolean = false, textEdit: Boolean = false,
+            clipboard: Boolean = false, emoji: Boolean = false
+        ) = isEmojiRowVisible(show, translate, search, tools, suggestions, textEdit, clipboard, emoji)
+
+        assertTrue(visible())
+        assertFalse(visible(translate = true))
+        assertFalse(visible(show = false))
+        assertFalse(visible(search = true))
+        assertFalse(visible(tools = true))
+        assertFalse(visible(suggestions = true))
+        assertFalse(visible(textEdit = true))
+        assertFalse(visible(clipboard = true))
+        assertFalse(visible(emoji = true))
+    }
+}

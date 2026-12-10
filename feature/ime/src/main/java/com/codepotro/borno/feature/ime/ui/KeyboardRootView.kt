@@ -196,6 +196,23 @@ fun resolveEffectiveKey(
 }
 
 /**
+ * Emoji row shows only over the plain keyboard: any open panel/bar
+ * (translator included) hides it, so bars never stack.
+ */
+fun isEmojiRowVisible(
+    showEmojiRow: Boolean,
+    isTranslateOpen: Boolean,
+    isEmojiSearchOpen: Boolean,
+    isToolsDrawerOpen: Boolean,
+    isSuggestionsExpanded: Boolean,
+    isTextEditOpen: Boolean,
+    isClipboardOpen: Boolean,
+    isEmojiOpen: Boolean
+): Boolean = showEmojiRow && !isTranslateOpen && !isEmojiSearchOpen &&
+    !isToolsDrawerOpen && !isSuggestionsExpanded && !isTextEditOpen &&
+    !isClipboardOpen && !isEmojiOpen
+
+/**
  * Bottom space below the keys. The default chin padding (22dp portrait) is
  * sized for gesture navigation, where the nav inset is small. On phones with
  * a 3-button navigation bar (inset ~48dp, e.g. Infinix SMART 8 Pro) adding
@@ -1378,14 +1395,16 @@ fun KeyboardRootView(
     }
 
     val emojiRowHeight = if (isLandscape) (37 * scaleFactor).coerceIn(30f, 44f).dp else (43 * scaleFactor).coerceIn(36f, 50f).dp
-    val isEmojiRowVisible = showEmojiRow && !isEmojiSearchOpen && !isToolsDrawerOpen &&
-        !isSuggestionsExpanded && !isTextEditOpen && !isClipboardOpen && !isEmojiOpen
+    val isEmojiRowVisible = isEmojiRowVisible(
+        showEmojiRow, isTranslateOpen, isEmojiSearchOpen, isToolsDrawerOpen,
+        isSuggestionsExpanded, isTextEditOpen, isClipboardOpen, isEmojiOpen
+    )
     val effectiveEmojiRowHeight = if (isEmojiRowVisible) emojiRowHeight else 0.dp
 
     fun calculateTotalKeyboardHeight(rowHeightDp: Dp): Dp {
         val s = (rowHeightDp.value / (if (activeBaseRowHeight.value > 0f) activeBaseRowHeight.value else 61f)).coerceIn(0.4f, 1.6f)
         val tbHeight = if (isLandscape) (38 * s).coerceIn(32f, 44f).dp else (44 * s).dp
-        val eRowHeight = if (showEmojiRow) (if (isLandscape) (37 * s).coerceIn(30f, 44f).dp else (43 * s).dp) else 0.dp
+        val eRowHeight = if (isEmojiRowVisible) (if (isLandscape) (37 * s).coerceIn(30f, 44f).dp else (43 * s).dp) else 0.dp
         val bRow = (if (isLandscape) baseLandscapeBottomRowHeight else baseStandardPortraitRowHeight) * s
         val content = if (isNumberLayout) {
             val topNum = if (showNumberRow) (50 * s).dp else 0.dp
@@ -1995,7 +2014,7 @@ fun KeyboardRootView(
                         .padding(start = topBarStartInset, end = topBarEndInset)
                 )
               }
-            PanelAnimatedVisibility(visible = showEmojiRow && !isEmojiSearchOpen, enterSlide = false, exitSlide = false) {
+            PanelAnimatedVisibility(visible = isEmojiRowVisible, enterSlide = false, exitSlide = false) {
                 EmojiRowBar(
                     recentEmojis = recentEmojis,
                     onEmojiClick = { emoji ->
