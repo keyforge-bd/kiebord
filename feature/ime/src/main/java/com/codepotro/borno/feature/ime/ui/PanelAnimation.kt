@@ -7,10 +7,12 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -85,6 +87,16 @@ fun PanelAnimatedVisibility(
 ) {
     var composed by remember { mutableStateOf(visible) }
     val progress = remember { Animatable(0f) }
+    // If this panel leaves composition before its exit finishes (e.g.
+    // tools drawer open -> clipboard panel swaps the whole branch out),
+    // the exit coroutine is cancelled and onShownChange(false) would
+    // never fire — the caller's shown flag stayed true forever, so the
+    // keys stayed alpha=0 and coming back showed a blank panel under
+    // the toolbar (device video 2026-12-10). Disposal means not shown.
+    val currentOnShownChange by rememberUpdatedState(onShownChange)
+    DisposableEffect(Unit) {
+        onDispose { currentOnShownChange(false) }
+    }
     LaunchedEffect(visible) {
         if (visible) {
             composed = true
@@ -97,6 +109,13 @@ fun PanelAnimatedVisibility(
                 .coerceAtLeast(1)
             progress.animateTo(0f, tween(exitMs, easing = PanelExitEasing))
             composed = false
+            onShownChange(false)
+            onExitFinished()
+        } else {
+            // Remounted already-closed (keyboard hidden mid-exit, then
+            // reopened): nothing to animate, but the caller still waits
+            // for onExitFinished to swap the keyboard back in — without
+            // this the slot stayed blank.
             onShownChange(false)
             onExitFinished()
         }
