@@ -290,6 +290,91 @@ class VoicePunctuationTest {
     }
 
     @Test
+    fun textEmotionGetsExclamationMark() {
+        // Interjection / strong phrases read off the text itself.
+        assertEquals("ও মাই গড!", VoiceSessionTracker.punctuateFinal("ও মাই গড"))
+        assertEquals("Oh my god!", VoiceSessionTracker.punctuateFinal("Oh my god"))
+        assertEquals("অভিনন্দন তুমি পাস করেছো!", VoiceSessionTracker.punctuateFinal("অভিনন্দন তুমি পাস করেছো"))
+        assertEquals("সাবধান সামনে গাড়ি!", VoiceSessionTracker.punctuateFinal("সাবধান সামনে গাড়ি"))
+        assertEquals("চমৎকার কাজ করেছো!", VoiceSessionTracker.punctuateFinal("চমৎকার কাজ করেছো"))
+        assertEquals("বিশ্বাস হচ্ছে না!", VoiceSessionTracker.punctuateFinal("বিশ্বাস হচ্ছে না"))
+        // Emotion word + intensifier.
+        assertEquals("আমি অনেক খুশি হয়েছি!", VoiceSessionTracker.punctuateFinal("আমি অনেক খুশি হয়েছি"))
+        assertEquals("আমি খুব অবাক হয়েছি!", VoiceSessionTracker.punctuateFinal("আমি খুব অবাক হয়েছি"))
+        assertEquals("খুব খারাপ খবর শুনলাম!", VoiceSessionTracker.punctuateFinal("খুব খারাপ খবর শুনলাম"))
+        assertEquals("হায় সে মারা গেছে!", VoiceSessionTracker.punctuateFinal("হায় সে মারা গেছে"))
+        assertEquals("I am very happy!", VoiceSessionTracker.punctuateFinal("I am very happy"))
+        assertEquals("খুব সুন্দর লাগছে!", VoiceSessionTracker.punctuateFinal("খুব সুন্দর লাগছে"))
+        // Exclamatory construction is praise, not a question.
+        assertEquals("কী সুন্দর লাগছে তোমাকে!", VoiceSessionTracker.punctuateFinal("কী সুন্দর লাগছে তোমাকে"))
+        assertEquals("কত ভালো লাগছে!", VoiceSessionTracker.punctuateFinal("কত ভালো লাগছে"))
+        // Recognizer dari on a strong emotion becomes "!".
+        assertEquals("ও মাই গড!", VoiceSessionTracker.punctuateFinal("ও মাই গড।"))
+        assertEquals(
+            "আমি অনেক খুশি হয়েছি!",
+            VoiceSessionTracker.punctuateFinal("আমি অনেক খুশি হয়েছি।")
+        )
+    }
+
+    @Test
+    fun mildEmotionAndBadNewsStatementsStayDari() {
+        // Naming an emotion without intensity is a statement.
+        assertEquals("আমি খুশি।", VoiceSessionTracker.punctuateFinal("আমি খুশি"))
+        assertEquals("আমি অবাক হয়েছি।", VoiceSessionTracker.punctuateFinal("আমি অবাক হয়েছি"))
+        assertEquals("ভালো লাগছে।", VoiceSessionTracker.punctuateFinal("ভালো লাগছে"))
+        assertEquals("I am happy.", VoiceSessionTracker.punctuateFinal("I am happy"))
+        // Bad news as a plain statement is not forced to "!".
+        assertEquals("একটা খারাপ খবর আছে।", VoiceSessionTracker.punctuateFinal("একটা খারাপ খবর আছে"))
+        assertEquals("সে মারা গেছে।", VoiceSessionTracker.punctuateFinal("সে মারা গেছে"))
+        assertEquals("কাজটা ভালো হয়েছে।", VoiceSessionTracker.punctuateFinal("কাজটা ভালো হয়েছে"))
+        // Negation and conditionals suppress the emotion reading.
+        assertEquals("আমি অনেক খুশি না।", VoiceSessionTracker.punctuateFinal("আমি অনেক খুশি না"))
+        assertEquals(
+            "যদি তুমি খুশি হও তাহলে যাব।",
+            VoiceSessionTracker.punctuateFinal("যদি তুমি খুশি হও তাহলে যাব")
+        )
+        // A real question wins "?" over emotion.
+        assertEquals(
+            "ও মাই গড তুমি এটা কী করলে?",
+            VoiceSessionTracker.punctuateFinal("ও মাই গড তুমি এটা কী করলে")
+        )
+        // Quoted speech is never rewritten.
+        assertEquals(
+            "সে বলল \"ও মাই গড।\"",
+            VoiceSessionTracker.punctuateFinal("সে বলল \"ও মাই গড।\"")
+        )
+    }
+
+    @Test
+    fun emotionWorksInPauseAndYellowButNotGoogle() {
+        // Pause mode: emotion analysis applies.
+        val pause = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.PAUSE }
+        )
+        assertEquals(
+            "আমি অনেক খুশি হয়েছি!",
+            pause.punctuateSegment("আমি অনেক খুশি হয়েছি", true, nowMs = 1_000L)
+        )
+        // Yellow mode: model dari is overridden by strong emotion.
+        val yellow = VoiceSessionTracker(
+            modelPunctuator = { "আমি অনেক খুশি হয়েছি।" },
+            punctuationModeProvider = { VoicePunctuationMode.YELLOW }
+        )
+        assertEquals(
+            "আমি অনেক খুশি হয়েছি!",
+            yellow.punctuateSegment("আমি অনেক খুশি হয়েছি", true, nowMs = 1_000L)
+        )
+        // Google mode adds nothing of ours, emotion included.
+        val google = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.GOOGLE }
+        )
+        assertEquals(
+            "ও মাই গড",
+            google.punctuateSegment("ও মাই গড", true, nowMs = 1_000L)
+        )
+    }
+
+    @Test
     fun modeSelectionAppliesToNextUtterance() {
         var mode = VoicePunctuationMode.GOOGLE
         val tracker = VoiceSessionTracker(punctuationModeProvider = { mode })

@@ -291,11 +291,20 @@ class VoiceSessionTracker(
         val core = withAll.trimEnd('"', '\'', '”', '’', ')', ']', '}', '»')
         if (core.isNotEmpty() && core.last() in TERMINAL_PUNCTUATION_CHARS) {
             // Question-word rule overrides a model dari at the end
-            // (তুমি কেমন আছো। -> ?), never the reverse.
-            return if (core.last() == '।' && isQuestionText(raw)) {
-                withAll.replaceRange(core.length - 1, core.length, "?")
-            } else {
-                withAll
+            // (তুমি কেমন আছো। -> ?), never the reverse. Text
+            // emotion analysis likewise overrides a model dari or
+            // period (ও মাই গড। -> !, আমি অনেক খুশি হয়েছি। -> !);
+            // a real question still wins "?" over "!".
+            val emotion = VoiceTextEmotion.analyze(raw)
+            return when {
+                core.last() in "।." && emotion.exclamatory &&
+                    (emotion.exclamatoryConstruction || !isQuestionText(raw)) ->
+                    withAll.replaceRange(core.length - 1, core.length, "!")
+                core.last() == '?' && emotion.exclamatoryConstruction ->
+                    withAll.replaceRange(core.length - 1, core.length, "!")
+                core.last() == '।' && isQuestionText(raw) ->
+                    withAll.replaceRange(core.length - 1, core.length, "?")
+                else -> withAll
             }
         }
         return punctuateFinal(withAll)
@@ -418,16 +427,37 @@ class VoiceSessionTracker(
             // Already punctuated, possibly inside a closing quote or
             // bracket: সে বলল "আমি যাব।" must not gain another dari.
             val core = trimmed.trimEnd('"', '\'', '”', '’', ')', ']', '}', '»')
-            if (core.isNotEmpty() && core.last() in TERMINAL_PUNCTUATION) return trimmed
+            if (core.isNotEmpty() && core.last() in TERMINAL_PUNCTUATION) {
+                // Recognizer dari/period on a strongly emotional
+                // utterance becomes "!": ও মাই গড। -> ও মাই গড!
+                // Quoted speech (closing quote after the mark) and
+                // "?" / "!" / "…" are never rewritten.
+                val emotion = VoiceTextEmotion.analyze(core)
+                return if (core.length == trimmed.length &&
+                    core.last() in "।." && emotion.exclamatory &&
+                    (emotion.exclamatoryConstruction || !isQuestionText(core))
+                ) {
+                    trimmed.replaceRange(core.length - 1, core.length, "!")
+                } else {
+                    trimmed
+                }
+            }
             val body = trimmed.trimEnd(',', ';', ':', '،')
             if (body.isEmpty()) return trimmed
             // "Really?," -> comma stripped above would re-add "?".
             val bodyCore = body.trimEnd('"', '\'', '”', '’', ')', ']', '}', '»')
             if (bodyCore.isNotEmpty() && bodyCore.last() in TERMINAL_PUNCTUATION) return body
+            // Text emotion analysis (ও মাই গড, আমি অনেক খুশি
+            // হয়েছি, খুব খারাপ খবর শুনলাম) earns "!"; a real
+            // question still wins "?", except the কী সুন্দর /
+            // কত ভালো exclamatory construction, which is praise.
+            val emotion = VoiceTextEmotion.analyze(body)
             // Mixed Bangla/English is common: check question markers
             // in both languages, and pick dari vs period by which
             // script dominates ("I live in ঢাকা" gets a period).
             return body + when {
+                emotion.exclamatory &&
+                    (emotion.exclamatoryConstruction || !isQuestionText(body)) -> "!"
                 isQuestionText(body) -> "?"
                 isBanglaDominant(body) -> "।"
                 else -> "."
