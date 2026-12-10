@@ -78,6 +78,7 @@ fun UpdateCheckCard(modifier: Modifier = Modifier) {
         mutableStateOf(UpdateChecker.testChannelEnabled(context))
     }
     var versionTapCount by remember { mutableIntStateOf(0) }
+    var recheckPending by remember { mutableStateOf(false) }
     // Permission is requested ONLY from this Settings button tap,
     // never on first open (user removed the first-open prompt).
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -98,7 +99,14 @@ fun UpdateCheckCard(modifier: Modifier = Modifier) {
     }
 
     fun check() {
-        if (state is UpdateState.Checking || state is UpdateState.Downloading) return
+        if (state is UpdateState.Downloading) return
+        if (state is UpdateState.Checking) {
+            // Toggling the test channel mid-check (hero line) used to
+            // be dropped, leaving the stale public-only result on
+            // screen. Queue one re-check for when this one lands.
+            recheckPending = true
+            return
+        }
         state = UpdateState.Checking
         scope.launch {
             try {
@@ -116,6 +124,10 @@ fun UpdateCheckCard(modifier: Modifier = Modifier) {
                 }
             } catch (e: Exception) {
                 state = UpdateState.Failed(e.message ?: "Update check failed")
+            }
+            if (recheckPending) {
+                recheckPending = false
+                check()
             }
         }
     }

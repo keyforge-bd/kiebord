@@ -35,6 +35,7 @@ object UpdateNotification {
     private const val KEY_NEXT_ALARM_MS = "next_alarm_ms"
     private const val KEY_LAST_BG_CHECK_MS = "last_bg_check_ms"
     private const val KEY_NOTIFIED_VERSION = "notified_version_code"
+    private const val KEY_NOTIFIED_TEST_VERSION = "notified_test_version_code"
     private const val BG_CHECK_INTERVAL_MS = 60L * 60 * 1000
     // Throttle slightly under the alarm interval: an inexact alarm
     // firing a few minutes early must not waste the tick and gap
@@ -162,7 +163,7 @@ object UpdateNotification {
                 // and notify twice.
                 context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                     .putLong(KEY_LAST_BG_CHECK_MS, System.currentTimeMillis()).apply()
-                val release = UpdateChecker.fetchLatestRelease(context) ?: return@thread
+                val release = UpdateChecker.fetchLatestRelease(context, markChecked = false) ?: return@thread
                 notifyIfUpdate(context, release)
             } catch (_: Throwable) {
                 // Silent: next daily alarm retries.
@@ -182,14 +183,23 @@ object UpdateNotification {
      */
     fun notifyIfUpdate(context: Context, release: UpdateChecker.ReleaseInfo) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        // Test and public markers are separate: notified for test
+        // v92 must not suppress the promoted public v92 notification.
+        val markerKey = if (release.isTest) KEY_NOTIFIED_TEST_VERSION else KEY_NOTIFIED_VERSION
         if (!shouldNotify(
                 UpdateChecker.currentVersionCode(context), release.versionCode,
-                prefs.getInt(KEY_NOTIFIED_VERSION, 0)
+                prefs.getInt(markerKey, 0)
             )
         ) return
         if (!notificationsEnabled(context)) return
-        notifyUpdate(context, release.versionName + if (release.isTest) " (test)" else "")
-        prefs.edit().putInt(KEY_NOTIFIED_VERSION, release.versionCode).apply()
+        // Mark notified only when the post actually went out: a
+        // permission revoked between check and post (or a
+        // SecurityException) used to mark it anyway, so that
+        // version never notified again.
+        val posted = notifyUpdate(
+            context, release.versionName + if (release.isTest) " (test)" else ""
+        )
+        if (posted) prefs.edit().putInt(markerKey, release.versionCode).apply()
     }
 
     /** Force a check now (e.g. right after the user grants permission). */
@@ -216,8 +226,8 @@ object UpdateNotification {
         }
     }
 
-    private fun notifyUpdate(context: Context, versionName: String) {
-        if (!notificationsEnabled(context)) return
+    private fun notifyUpdate(context: Context, versionName: String): Boolean {
+        if (!notificationsEnabled(context)) return false
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
@@ -249,9 +259,11 @@ object UpdateNotification {
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(pending)
             .build()
-        try {
+        return try {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
+            true
         } catch (_: SecurityException) {
+            false
         }
     }
 }

@@ -417,6 +417,7 @@ class KiebordService : InputMethodService() {
     private var hardwareRawPassthroughUntilMs: Long = 0L
     private var prevHardwareEnabled: Boolean? = null
     private var prevHardwareCandidateSelection: Boolean? = null
+    private var prevShowRecentScreenshot: Boolean? = null
 
     private fun getOrCreateHardwareKeyProcessor(): HardwareKeyEventProcessor {
         return hardwareKeyProcessorInstance ?: HardwareKeyEventProcessor(createHardwareImeHost()).also {
@@ -744,6 +745,27 @@ class KiebordService : InputMethodService() {
                         window?.window?.decorView?.requestLayout()
                     } catch (_: Exception) {}
                 }
+                if (prevShowRecentScreenshot != null &&
+                    prevShowRecentScreenshot != prefs.showRecentScreenshot
+                ) {
+                    // Screenshot opt-in toggled while keyboard is up
+                    // (split-screen Settings): apply now, not on the
+                    // next start-view. Off clears pill + observer;
+                    // on refreshes + observes in a non-sensitive field.
+                    if (!prefs.showRecentScreenshot) {
+                        recentScreenshotManager.clear()
+                    } else if (isInputViewShown &&
+                        !InputModeResolver.isPasswordField(currentEditorInfoState) &&
+                        !InputModeResolver.isIncognitoMode(currentEditorInfoState)
+                    ) {
+                        recentScreenshotManager.refresh(true, prefs.screenshotPillDurationSec)
+                        recentScreenshotManager.refreshClipboard(true, prefs.clipboardScreenshotCount)
+                        recentScreenshotManager.startObserving(
+                            true, prefs.screenshotPillDurationSec, prefs.clipboardScreenshotCount
+                        )
+                    }
+                }
+                prevShowRecentScreenshot = prefs.showRecentScreenshot
                 clipboardManager.updateAutoDeletePolicy(
                     enabled = prefs.autoDeleteRecentClips,
                     durationHours = prefs.autoDeleteRecentClipsDurationHours
@@ -1921,6 +1943,12 @@ class KiebordService : InputMethodService() {
         syncNavigationBarAppearance()
         updateClipboardCaptureGate(info)
         val isPass = InputModeResolver.isPasswordField(info) || InputModeResolver.isIncognitoMode(info)
+        if (isPass) {
+            // restartInput into a password/incognito field while
+            // dictating (or with a pending mic-permission start) must
+            // not keep listening/committing into the sensitive field.
+            stopVoiceTypingSession()
+        }
         if (!isPass) {
             clipboardManager.syncFromSystemClipboard(this)
             // Catch a screenshot taken in the last hour so it can be sent in one tap.

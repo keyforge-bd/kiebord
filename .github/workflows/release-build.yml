@@ -21,7 +21,9 @@ permissions:
 
 concurrency:
   group: release-build-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cancel mid-upload: cancelling during the test-channel
+  # --clobber upload can leave test-channel.json missing/broken.
+  cancel-in-progress: false
 
 jobs:
   release-build:
@@ -160,6 +162,23 @@ jobs:
           if gh release view "$TAG" --repo keyforge-bd/kiebord-releases > /dev/null 2>&1; then
             echo "::error::$TAG already exists as a release (promoted public or old draft). Bump the version instead of overwriting."
             exit 1
+          fi
+          # Refuse same/lower versionCode than the current test build:
+          # overwriting the test channel with code the phone will
+          # never offer (strict >) leaves the user testing stale code,
+          # and a lower build could later be promoted as public.
+          EXISTING_JSON=$(curl -fsSL "https://github.com/keyforge-bd/kiebord-releases/releases/download/test-channel/test-channel.json" 2>/dev/null || true)
+          EXISTING_CODE=$(printf '%s' "$EXISTING_JSON" | sed -n 's/.*"versionCode":[[:space:]]*\([0-9][0-9]*\).*/\1/p')
+          if [ -n "$EXISTING_CODE" ] && [ "$CODE" -lt "$EXISTING_CODE" ]; then
+            echo "::error::versionCode $CODE is lower than current test channel $EXISTING_CODE. Bump the version instead of overwriting."
+            exit 1
+          fi
+          if [ -n "$EXISTING_CODE" ] && [ "$CODE" -eq "$EXISTING_CODE" ]; then
+            if gh api "repos/keyforge-bd/kiebord-releases/releases/tags/test-channel" --jq '.assets[].name' 2>/dev/null | grep -qx "$APK_NAME"; then
+              echo "::error::Test channel already has versionCode $CODE ($APK_NAME). Bump the version instead of overwriting."
+              exit 1
+            fi
+            echo "Test channel manifest is $CODE but $APK_NAME is missing; repairing upload."
           fi
           SIZE=$(stat -c%s "$APK")
           printf '{"versionCode":%s,"versionName":"%s","apkName":"%s","sizeBytes":%s}\n'             "$CODE" "$VERSION" "$APK_NAME" "$SIZE" > artifacts/test-channel.json

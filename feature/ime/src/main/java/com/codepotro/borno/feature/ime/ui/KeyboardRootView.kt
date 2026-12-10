@@ -763,6 +763,7 @@ fun KeyboardRootView(
         mutableIntStateOf(if (translatorKeepOpen && TranslateSessionState.open) TranslateSessionState.cursorRaw else 0)
     }
     var translateCursorDisplay by remember { mutableIntStateOf(0) }
+    var translateConfirmRequest by remember { mutableIntStateOf(0) }
 
     // One surface at a time (2026-12-10; translator+voice pair is the
     // one exception): every panel/bar open path
@@ -773,6 +774,11 @@ fun KeyboardRootView(
     // close too; they re-open from the toolbar when wanted.
     fun closeTranslatorSurface() {
         if (!isTranslateOpen) return
+        // Closing mid-dictation: stop voice too, or the recognizer's
+        // final result falls through to the editor as raw transcript
+        // on top of the committed translation.
+        if (voiceInputState is VoiceInputState.Listening) onDismissVoiceTyping()
+        translateConfirmRequest = 0
         onTranslateCommit()
         isTranslateOpen = false
         translateInput = ""
@@ -878,7 +884,6 @@ fun KeyboardRootView(
         translateCursorRaw = from + text.length
         refreshTranslateInput()
     }
-    var translateConfirmRequest by remember { mutableIntStateOf(0) }
     LaunchedEffect(isTranslateOpen, translateRawInput, translateCursorRaw, translatorKeepOpen) {
         if (translatorKeepOpen) {
             TranslateSessionState.open = isTranslateOpen
@@ -922,7 +927,10 @@ fun KeyboardRootView(
                     val start = voiceSegmentStart.coerceIn(0, translateRawInput.length)
                     val end = (start + voiceSegmentLength).coerceIn(start, translateRawInput.length)
                     val prefix = translateRawInput.substring(0, start)
-                    val insert = if (prefix.endsWith(" ") && !clean.startsWith(" ")) " $clean" else clean
+                    // Separator needed when the text before the segment
+                    // does NOT end with whitespace (this was inverted:
+                    // partials glued to the previous word, or double-spaced).
+                    val insert = if (prefix.isNotEmpty() && !prefix.last().isWhitespace()) " $clean" else clean
                     translateRawInput = prefix + insert + translateRawInput.substring(end)
                     voiceSegmentLength = insert.length
                     translateCursorRaw = start + insert.length
@@ -1006,7 +1014,11 @@ fun KeyboardRootView(
                     // Empty query: no-op. Falling through deleted a
                     // character in the editor behind the search card.
                     if (emojiSearchQuery.isNotEmpty()) {
-                        emojiSearchQuery = emojiSearchQuery.dropLast(1)
+                        // Delete a whole code point: dropLast(1) split
+                        // surrogate pairs (emoji in the query).
+                        val q = emojiSearchQuery
+                        val cut = q.offsetByCodePoints(q.length, -1)
+                        emojiSearchQuery = q.substring(0, cut)
                     }
                 }
                 KeyType.SPACE -> {
@@ -2039,14 +2051,22 @@ fun KeyboardRootView(
                     isPasswordField = isPasswordField,
                     isIncognitoMode = isIncognitoMode,
                     input = translateInput,
-                    onInputChange = { translateRawInput = it; translateCursorRaw = it.length; refreshTranslateInput() },
+                    onInputChange = { voiceSegmentStart = -1; voiceSegmentLength = 0; translateRawInput = it; translateCursorRaw = it.length; refreshTranslateInput() },
                     cursorIndex = translateCursorDisplay,
                     onCursorTap = { placeTranslateCursor(it) },
-                    onReplaceDisplayRange = { a, b, text -> replaceTranslateDisplayRange(a, b, text) },
-                    onPasteText = { insertTranslateSource(it) },
+                    onReplaceDisplayRange = { a, b, text -> voiceSegmentStart = -1; voiceSegmentLength = 0; replaceTranslateDisplayRange(a, b, text) },
+                    onPasteText = { voiceSegmentStart = -1; voiceSegmentLength = 0; insertTranslateSource(it) },
                     confirmRequest = translateConfirmRequest,
                     sessionKey = inputSessionId,
-                    onClose = { isTranslateOpen = false; translateInput = ""; translateRawInput = ""; translateCursorRaw = 0; translateCursorDisplay = 0 },
+                    onClose = {
+                        // X mid-dictation: stop voice, or the final
+                        // transcript lands raw in the editor after the
+                        // translation was already committed.
+                        if (voiceInputState is VoiceInputState.Listening) onDismissVoiceTyping()
+                        voiceSegmentStart = -1; voiceSegmentLength = 0
+                        translateConfirmRequest = 0
+                        isTranslateOpen = false; translateInput = ""; translateRawInput = ""; translateCursorRaw = 0; translateCursorDisplay = 0
+                    },
                     onInsertText = onInsertText,
                     onComposingText = onTranslateComposing,
                     onCommitComposing = onTranslateCommit,
@@ -2102,6 +2122,7 @@ fun KeyboardRootView(
                 EmojiRowBar(
                     recentEmojis = recentEmojis,
                     onEmojiClick = { emoji ->
+                        if (voiceInputState is VoiceInputState.Listening) onDismissVoiceTyping()
                         onKeyTap(KeyDef(label = emoji, commitText = emoji, type = KeyType.CHARACTER))
                     },
                     onRecordRecentEmoji = onRecordRecentEmoji,
@@ -2439,10 +2460,25 @@ fun KeyboardRootView(
                                 when {
                                     // Search open: candidate goes to the
                                     // query, never the editor behind it.
-                                    isEmojiSearchOpen -> emojiSearchQuery =
-                                        if (emojiSearchQuery.isEmpty() || emojiSearchQuery.endsWith(" "))
-                                            emojiSearchQuery + candidate.text
-                                        else emojiSearchQuery + " " + candidate.text
+                                    isEmojiSearchOpen -> {
+                                        if (candidate.isEmoji) {
+                                            // Emoji candidate: insert it and
+                                            // close search. Appending the glyph
+                                            // to the query made it unmatchable
+                                            // ("No emoji found").
+                                            val keyDef = KeyDef(label = candidate.text, type = KeyType.CHARACTER)
+                                            onKeyPress(keyDef)
+                                            onKeyTap(keyDef)
+                                            onRecordRecentEmoji?.invoke(candidate.text)
+                                            isEmojiSearchOpen = false
+                                            emojiSearchQuery = ""
+                                        } else {
+                                            emojiSearchQuery =
+                                                if (emojiSearchQuery.isEmpty() || emojiSearchQuery.endsWith(" "))
+                                                    emojiSearchQuery + candidate.text
+                                                else emojiSearchQuery + " " + candidate.text
+                                        }
+                                    }
                                     isTranslateOpen -> insertTranslateSource(candidate.text + " ")
                                     else -> onCandidateSelect(candidate)
                                 }

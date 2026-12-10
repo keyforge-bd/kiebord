@@ -104,11 +104,21 @@ object UpdateChecker {
      * arbitrary file. Returns null on anything unexpected.
      */
     fun parseTestChannelJson(json: String): ReleaseInfo? {
-        val root = try { JSONObject(json) } catch (_: Exception) { return null }
-        val code = root.optInt("versionCode", -1)
-        val name = root.optString("versionName").trim()
-        val apkName = root.optString("apkName").trim()
+        // Strict field extraction instead of org.json: the manifest
+        // shape is fixed (CI-generated), and org.json is not mocked
+        // in local unit tests, so the JSONObject version's tests
+        // could never pass off-device.
+        fun intField(key: String): Long? =
+            Regex("\"" + key + "\"\\s*:\\s*(-?\\d+)").find(json)
+                ?.groupValues?.get(1)?.toLongOrNull()
+        fun stringField(key: String): String? =
+            Regex("\"" + key + "\"\\s*:\\s*\"([^\"]*)\"").find(json)
+                ?.groupValues?.get(1)?.trim()
+        val code = intField("versionCode")?.toInt() ?: return null
+        val name = stringField("versionName") ?: return null
+        val apkName = stringField("apkName") ?: return null
         if (code <= 0 || name.isBlank()) return null
+        if (!name.matches(Regex("[A-Za-z0-9._+\\-]+"))) return null
         if (apkName != apkFileName(name)) return null
         return ReleaseInfo(
             versionCode = code,
@@ -116,7 +126,7 @@ object UpdateChecker {
             apkUrl = "https://github.com/$RELEASES_REPO/releases/download/" +
                 "$TEST_CHANNEL_TAG/$apkName",
             apkName = apkName,
-            sizeBytes = root.optLong("sizeBytes", -1L),
+            sizeBytes = intField("sizeBytes") ?: -1L,
             notes = "",
             isTest = true
         )
@@ -178,15 +188,27 @@ object UpdateChecker {
      * keeps seeing only the public Latest. A test-feed failure never
      * hides a public update.
      */
-    fun fetchLatestRelease(context: Context): ReleaseInfo? {
-        val public = fetchLatestPublicRelease(context)
-        if (!testChannelEnabled(context)) return public
+    fun fetchLatestRelease(context: Context, markChecked: Boolean = true): ReleaseInfo? {
+        if (!testChannelEnabled(context)) {
+            return fetchLatestPublicRelease(context, markChecked)
+        }
+        // A public-feed failure (rate limit / 5xx) must not hide a
+        // reachable test build, and vice versa: only fail when both do.
+        var publicError: Exception? = null
+        val public = try {
+            fetchLatestPublicRelease(context, markChecked)
+        } catch (e: Exception) {
+            publicError = e
+            null
+        }
         val test = try {
             fetchTestChannelRelease()
         } catch (_: Exception) {
             null
         }
-        return pickNewer(public, test)
+        val picked = pickNewer(public, test)
+        if (picked == null && publicError != null) throw publicError
+        return picked
     }
 
     /** Test-channel manifest fetch. Blocking — call from IO dispatcher. */
@@ -224,7 +246,7 @@ object UpdateChecker {
      * Returns null when there is no release yet (404) or no APK asset.
      * Throws on network/HTTP errors so UI can show a retry message.
      */
-    private fun fetchLatestPublicRelease(context: Context): ReleaseInfo? {
+    private fun fetchLatestPublicRelease(context: Context, stampChecked: Boolean = true): ReleaseInfo? {
         var lastError: Exception? = null
         repeat(2) { attempt ->
             try {
@@ -253,11 +275,15 @@ object UpdateChecker {
                                 }
                                 out.toString(Charsets.UTF_8.name())
                             }
-                            markChecked(context)
+                            // Only in-app checks stamp the shared 24h
+                            // throttle: the hourly background check
+                            // stamping it starved the About card/dialog
+                            // auto-check (build never showed in About).
+                            if (stampChecked) markChecked(context)
                             return parseReleaseAtom(body)
                         }
                         HttpURLConnection.HTTP_NOT_FOUND -> {
-                            markChecked(context)
+                            if (stampChecked) markChecked(context)
                             return null
                         }
                         403, 429 -> throw IllegalStateException(
@@ -354,6 +380,11 @@ object UpdateChecker {
                 temp.delete()
                 throw IllegalStateException("Download incomplete ($downloaded/$total bytes)")
             }
+        } catch (e: Exception) {
+            // Network failure mid-download left orphaned .part files
+            // piling up in cacheDir/updates on every retry.
+            temp.delete()
+            throw e
         } finally {
             connection.disconnect()
         }
