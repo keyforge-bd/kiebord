@@ -620,4 +620,64 @@ class VoicePunctuationTest {
             google.punctuateSegment("এলাচ তেজপাতা ধনিয়া", true, nowMs = 1_000L)
         )
     }
+
+    @Test
+    fun rollingWholeSessionReanalysisPausedListAndLongDictation() {
+        // User 2026-12-11: many pauses; analysis periodically,
+        // re-read from the beginning, keep correct parts, fix
+        // only wrong punctuation as new chunks arrive.
+        val tracker = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.PAUSE }
+        )
+        var editor = ""
+        fun apply(edit: VoiceTextEdit) {
+            editor = editor.dropLast(edit.deleteBeforeCursor) + edit.textToInsert
+        }
+        val before: (Int) -> String? = { n -> editor.takeLast(n) }
+        var t = 1_000L
+        // Repeated sentences are preserved, never deduplicated.
+        apply(tracker.onFinalResult("আমি ভালো আছি", before, nowMs = t)); t += 2_000
+        apply(tracker.onFinalResult("আমি ভালো আছি", before, nowMs = t)); t += 2_000
+        assertEquals("আমি ভালো আছি। আমি ভালো আছি। ", editor)
+        // Paused shopping list: no dari inside the list, chunks
+        // join into one list sentence.
+        for (chunk in listOf(
+            "বাজার থেকে আনতে হবে চাল ডাল নুন",
+            "এলাচ তেজপাতা ধনিয়া",
+            "আর হচ্ছে",
+            "জিরা"
+        )) {
+            apply(tracker.onFinalResult(chunk, before, nowMs = t)); t += 2_000
+        }
+        assertEquals(
+            "আমি ভালো আছি। আমি ভালো আছি। বাজার থেকে আনতে হবে চাল, ডাল, " +
+                "নুন, এলাচ, তেজপাতা, ধনিয়া, আর হচ্ছে জিরা। ",
+            editor
+        )
+        // Provisional partial marks are revisable: partial first,
+        // then the final whole-sentence form replaces it cleanly.
+        apply(tracker.onPartialResult("তুমি বুঝতে", before, nowMs = t)); t += 500
+        apply(tracker.onFinalResult("তুমি বুঝতে পারছ", before, nowMs = t))
+        assertEquals(
+            "আমি ভালো আছি। আমি ভালো আছি। বাজার থেকে আনতে হবে চাল, ডাল, " +
+                "নুন, এলাচ, তেজপাতা, ধনিয়া, আর হচ্ছে জিরা। তুমি বুঝতে পারছ? ",
+            editor
+        )
+        // Direct rolling repair: an earlier dari inside a list is
+        // revised once the continuation is known; correct dari stay.
+        assertEquals(
+            "বাজার থেকে আনতে হবে চাল, ডাল, নুন, এলাচ, তেজপাতা, ধনিয়া, আর হচ্ছে জিরা।",
+            VoiceSessionTracker.analyzeSession(
+                "বাজার থেকে আনতে হবে চাল, ডাল, নুন। এলাচ, তেজপাতা, ধনিয়া। আর হচ্ছে। জিরা।",
+                isFinal = true
+            )
+        )
+        assertEquals(
+            "আমি ভালো আছি। তুমি কেমন আছো?",
+            VoiceSessionTracker.analyzeSession(
+                "আমি ভালো আছি। তুমি কেমন আছো?",
+                isFinal = true
+            )
+        )
+    }
 }

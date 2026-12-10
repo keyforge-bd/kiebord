@@ -305,6 +305,11 @@ internal object VoiceSentenceAnalysis {
         ) return ' '
         if (folded.size == 1 && last == fold("হচ্ছে")) return ' '
         if (last !in LIST_NOUNS) return null
+        // "আর হচ্ছে জিরা" — the connector phrase plus its noun
+        // closes the list; dari is correct here.
+        if (folded.size >= 3 && folded[folded.size - 3] == fold("আর") &&
+            folded[folded.size - 2] == fold("হচ্ছে")
+        ) return null
         // Closed list: ... ও লিচু। / ... আর তেল (joiner before last)
         if (folded.size >= 2 && folded[folded.size - 2] in LIST_JOINERS) {
             return null
@@ -314,6 +319,30 @@ internal object VoiceSentenceAnalysis {
         val listContext = commaCount >= 1 || listCount >= 2 ||
             trimmed.contains("আনতে হবে") || trimmed.contains("লাগবে")
         return if (listContext) ',' else null
+    }
+
+
+    /**
+     * Rolling re-analysis repair: a dari that closed a list or an
+     * incomplete connector phrase mid-session becomes a comma (or
+     * disappears for "আর হচ্ছে। জিরা") once later chunks show the
+     * list continued. Correct sentence dari are untouched.
+     */
+    fun repairListDari(text: String): String {
+        val rawWords = text.trim().split(' ').filter { it.isNotBlank() }
+        if (rawWords.size < 2) return text.trim()
+        val out = rawWords.toMutableList()
+        for (i in 0 until rawWords.size - 1) {
+            val w = out[i]
+            if (!w.endsWith('।') && !w.endsWith('.')) continue
+            val prefix = out.subList(0, i + 1).joinToString(" ")
+            when (listContinuationTerminal(prefix)) {
+                ',' -> out[i] = w.dropLast(1) + ","
+                ' ' -> out[i] = w.dropLast(1)
+                else -> Unit
+            }
+        }
+        return out.joinToString(" ")
     }
 
     fun isListenerQuestion(text: String): Boolean {

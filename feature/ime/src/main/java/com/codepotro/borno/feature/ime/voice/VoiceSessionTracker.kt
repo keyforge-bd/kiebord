@@ -85,6 +85,67 @@ class VoiceSessionTracker(
     private var lastRawPartial: String = ""
     private var lastPartialAtMs: Long = 0L
 
+    // Rolling whole-session re-analysis (user 2026-12-11: many
+    // pauses, analysis periodically, re-read from the beginning,
+    // keep correct parts, fix only wrong punctuation). Every
+    // partial and every final re-analyses the whole dictated
+    // session text; the editor edit is the minimal diff from the
+    // first changed character, so the correct prefix is never
+    // touched and the cursor ends where it was. Provisional
+    // marks from partials are revisable by later chunks.
+    private val sessionFinalSegments = mutableListOf<String>()
+    private var sessionEditorText: String = ""
+    private var sessionPrefix: String = ""
+    private var sessionStarted: Boolean = false
+
+    private fun clearUtterance() {
+        activeUtterance = ""
+        utterancePrefix = ""
+        commaInsertions.clear()
+        lastRawPartial = ""
+        lastPartialAtMs = 0L
+    }
+
+    private fun clearSession() {
+        sessionFinalSegments.clear()
+        sessionEditorText = ""
+        sessionPrefix = ""
+        sessionStarted = false
+    }
+
+    /** Minimal-diff edit to [target]; null if editor moved away. */
+    private fun sessionEdit(
+        target: String,
+        textBeforeCursorProvider: (Int) -> String?
+    ): VoiceTextEdit? {
+        val tracked = sessionEditorText
+        if (target == tracked) return VoiceTextEdit.NO_OP
+        if (tracked.isNotEmpty()) {
+            val actual = textBeforeCursorProvider(tracked.length + 1)
+            if (actual != null && !actual.endsWith(tracked)) return null
+        }
+        var prefix = 0
+        val minLen = minOf(tracked.length, target.length)
+        while (prefix < minLen && tracked[prefix] == target[prefix]) prefix++
+        if (prefix > 0 && prefix < tracked.length &&
+            Character.isHighSurrogate(tracked[prefix - 1])
+        ) prefix--
+        // Punctuation-only revision stays character-level (only
+        // the wrong mark is replaced); a word revision backs up
+        // to the word boundary so conjuncts are never split.
+        val punctDiff = (prefix < tracked.length &&
+            tracked[prefix] in "।,?!;: ") ||
+            (prefix < target.length && target[prefix] in "।,?!;: ")
+        if (!punctDiff && prefix < tracked.length) {
+            prefix = safeCommonPrefixLength(tracked, target)
+        }
+        sessionEditorText = target
+        return VoiceTextEdit(
+            deleteBeforeCursor = tracked.length - prefix,
+            textToInsert = target.substring(prefix)
+        )
+    }
+
     val hasActiveUtterance: Boolean
         get() = activeUtterance.isNotEmpty()
 
@@ -116,6 +177,26 @@ class VoiceSessionTracker(
             raw
         } else {
             applyCommaInsertions(raw)
+        }
+        if (mode != VoicePunctuationMode.GOOGLE) {
+            if (!sessionStarted) {
+                sessionPrefix =
+                    if (needsLeadingSpace(textBeforeCursorProvider(1))) " " else ""
+                sessionStarted = true
+            }
+            val sessionText = (sessionFinalSegments + normalized)
+                .joinToString(" ")
+            val target = sessionPrefix + analyzeSession(sessionText, isFinal = false)
+            val edit = sessionEdit(target, textBeforeCursorProvider)
+            if (edit != null) {
+                activeUtterance = normalized
+                return edit
+            }
+            // Editor moved away: drop session tracking, fall
+            // through to the safe append-only path below.
+            clearSession()
+        } else {
+            clearSession()
         }
 
         if (activeUtterance.isEmpty()) {
@@ -152,17 +233,41 @@ class VoiceSessionTracker(
         nowMs: Long = System.currentTimeMillis()
     ): VoiceTextEdit {
         val raw = rawText.trim()
+        val mode = punctuationModeProvider()
         val normalized = normalizeFinal(raw, nowMs)
         if (normalized.isEmpty()) {
-            reset()
+            clearUtterance()
             return VoiceTextEdit.NO_OP
         }
-
+        if (mode != VoicePunctuationMode.GOOGLE) {
+            if (!sessionStarted) {
+                sessionPrefix =
+                    if (needsLeadingSpace(textBeforeCursorProvider(1))) " " else ""
+                sessionStarted = true
+            }
+            sessionFinalSegments += normalized
+            // Re-read the whole session from the beginning: a
+            // later chunk can turn an earlier pause-dari inside a
+            // list into a comma; correct parts stay byte-identical.
+            val target = sessionPrefix +
+                analyzeSession(sessionFinalSegments.joinToString(" "), isFinal = true) +
+                " "
+            val edit = sessionEdit(target, textBeforeCursorProvider)
+            clearUtterance()
+            if (edit != null) return edit
+            // Editor moved away: never delete blindly; append
+            // only this segment and restart session tracking.
+            clearSession()
+            val prefix =
+                if (needsLeadingSpace(textBeforeCursorProvider(1))) " " else ""
+            return VoiceTextEdit(0, "$prefix$normalized ")
+        }
+        clearSession()
         if (activeUtterance.isEmpty()) {
             val beforeOne = textBeforeCursorProvider(1)
             val prefix = if (needsLeadingSpace(beforeOne)) " " else ""
             val target = "$prefix$normalized "
-            reset()
+            clearUtterance()
             return VoiceTextEdit(deleteBeforeCursor = 0, textToInsert = target)
         }
 
@@ -174,7 +279,7 @@ class VoiceSessionTracker(
             textBeforeCursorProvider = textBeforeCursorProvider,
             isFinal = true
         )
-        reset()
+        clearUtterance()
         return edit
     }
 
@@ -240,11 +345,8 @@ class VoiceSessionTracker(
      * Resets tracking without deleting text already committed in the editor.
      */
     fun reset() {
-        activeUtterance = ""
-        utterancePrefix = ""
-        commaInsertions.clear()
-        lastRawPartial = ""
-        lastPartialAtMs = 0L
+        clearUtterance()
+        clearSession()
     }
 
     /**
@@ -442,6 +544,27 @@ class VoiceSessionTracker(
             .replace("?।", "?").replace("!।", "!")
             .replace("।।", "।").replace("??", "?").replace("!!", "!")
             .replace(Regex("([।?!])\\s+([।?!])"), "$1")
+
+        /**
+         * Whole-session re-analysis: repair list dari, read
+         * grammar commas off the full text, and (final only)
+         * settle the terminal mark. Provisional partial analysis
+         * adds no terminal mark, so marks stay revisable.
+         */
+        internal fun analyzeSession(text: String, isFinal: Boolean): String {
+            val repaired = VoiceSentenceAnalysis.repairListDari(
+                cleanPunctuation(text.trim())
+            )
+            val withCommas = VoiceSentenceAnalysis.addInternalCommas(repaired)
+            if (!isFinal) return withCommas
+            val core = withCommas.trimEnd('"', '\'', '”', '’', ')', ']', '}', '»')
+            if (core.isNotEmpty() && core.last() in TERMINAL_PUNCTUATION &&
+                VoiceSentenceAnalysis.listContinuationTerminal(withCommas) == null
+            ) {
+                return withCommas
+            }
+            return punctuateFinal(withCommas)
+        }
 
         internal fun punctuateFinal(text: String): String {
             val trimmed = cleanPunctuation(text.trim())
