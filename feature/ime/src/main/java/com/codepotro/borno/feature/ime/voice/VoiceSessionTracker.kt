@@ -35,6 +35,17 @@ class VoiceSessionTracker {
     private var activeUtterance: String = ""
     private var utterancePrefix: String = ""
 
+    // Pause-rule punctuation (on-device, no model): a short pause
+    // between partial results inserts a comma at that word boundary;
+    // the end of an utterance (long pause / final result) gets a
+    // dari (Bangla) / period, or "?" for a question. Comma positions
+    // are remembered against the raw transcript so later partials
+    // (which arrive without the comma) keep it.
+    private data class CommaInsertion(val rawIndex: Int, val rawPrefix: String)
+    private val commaInsertions = mutableListOf<CommaInsertion>()
+    private var lastRawPartial: String = ""
+    private var lastPartialAtMs: Long = 0L
+
     val hasActiveUtterance: Boolean
         get() = activeUtterance.isNotEmpty()
 
@@ -47,10 +58,15 @@ class VoiceSessionTracker {
      */
     fun onPartialResult(
         rawText: String,
-        textBeforeCursorProvider: (Int) -> String?
+        textBeforeCursorProvider: (Int) -> String?,
+        nowMs: Long = System.currentTimeMillis()
     ): VoiceTextEdit {
-        val normalized = rawText.trim()
-        if (normalized.isEmpty()) return VoiceTextEdit.NO_OP
+        val raw = rawText.trim()
+        if (raw.isEmpty()) return VoiceTextEdit.NO_OP
+        maybeInsertCommaForPause(raw, nowMs)
+        lastRawPartial = raw
+        lastPartialAtMs = nowMs
+        val normalized = applyCommaInsertions(raw)
 
         if (activeUtterance.isEmpty()) {
             val beforeOne = textBeforeCursorProvider(1)
@@ -84,7 +100,7 @@ class VoiceSessionTracker {
         rawText: String,
         textBeforeCursorProvider: (Int) -> String?
     ): VoiceTextEdit {
-        val normalized = rawText.trim()
+        val normalized = punctuateFinal(applyCommaInsertions(rawText.trim()))
         if (normalized.isEmpty()) {
             reset()
             return VoiceTextEdit.NO_OP
@@ -116,6 +132,37 @@ class VoiceSessionTracker {
     fun reset() {
         activeUtterance = ""
         utterancePrefix = ""
+        commaInsertions.clear()
+        lastRawPartial = ""
+        lastPartialAtMs = 0L
+    }
+
+    private fun maybeInsertCommaForPause(raw: String, nowMs: Long) {
+        val prev = lastRawPartial
+        if (prev.isEmpty() || lastPartialAtMs == 0L) return
+        if (nowMs - lastPartialAtMs < COMMA_PAUSE_MS) return
+        // Only when speech resumed by extending the same transcript.
+        if (!raw.startsWith(prev) || raw.length <= prev.length) return
+        if (raw[prev.length] != ' ') return
+        if (prev.last() in TERMINAL_PUNCTUATION || prev.last() == ',') return
+        // A comma after one or two words is usually wrong.
+        if (prev.split(' ').count { it.isNotBlank() } < 3) return
+        if (commaInsertions.any { it.rawIndex == prev.length }) return
+        commaInsertions += CommaInsertion(rawIndex = prev.length, rawPrefix = prev)
+    }
+
+    private fun applyCommaInsertions(raw: String): String {
+        if (commaInsertions.isEmpty()) return raw
+        // Drop insertions whose transcript prefix was revised away.
+        commaInsertions.removeAll { ins ->
+            raw.length <= ins.rawIndex || !raw.startsWith(ins.rawPrefix) ||
+                raw[ins.rawIndex] != ' '
+        }
+        var result = raw
+        for (ins in commaInsertions.sortedByDescending { it.rawIndex }) {
+            result = result.substring(0, ins.rawIndex) + "," + result.substring(ins.rawIndex)
+        }
+        return result
     }
 
     private fun computeVerifiedEdit(
@@ -164,6 +211,48 @@ class VoiceSessionTracker {
 
     companion object {
         private const val OPENING_PUNCTUATION = "([{\"'“‘«"
+        private const val TERMINAL_PUNCTUATION = "।.?!…"
+        internal const val COMMA_PAUSE_MS = 900L
+
+        private val BANGLA_QUESTION_STARTERS = setOf(
+            "কি", "কী", "কেন", "কখন", "কোথায়", "কোথায়", "কিভাবে", "কীভাবে",
+            "কে", "কারা", "কার", "কাকে", "কোন", "কোনটা", "কত", "কয়টা", "কয়টা", "কেমন"
+        )
+        private val BANGLA_QUESTION_ENDINGS = listOf(
+            "কি", "কী", "নাকি", "তাই না", "ঠিক না", "কেমন আছো", "কেমন আছেন", "কেমন আছিস"
+        )
+        private val ENGLISH_QUESTION_STARTERS = setOf(
+            "what", "why", "when", "where", "how", "who", "whom", "whose", "which",
+            "is", "are", "was", "were", "do", "does", "did", "can", "could",
+            "will", "would", "should", "have", "has"
+        )
+
+        /**
+         * End-of-utterance punctuation: question -> "?", Bangla -> dari,
+         * otherwise period. Text that already ends with terminal
+         * punctuation (recognizer supplied it) is left untouched.
+         */
+        internal fun punctuateFinal(text: String): String {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return trimmed
+            if (trimmed.last() in TERMINAL_PUNCTUATION) return trimmed
+            val body = trimmed.trimEnd(',', ';', ':', '،')
+            if (body.isEmpty()) return trimmed
+            val isBangla = body.any { it in '\u0980'..'\u09FF' }
+            val words = body.split(' ').filter { it.isNotBlank() }
+            val first = words.firstOrNull()?.trim('“', '‘', '"', '\'')?.lowercase() ?: ""
+            val isQuestion = if (isBangla) {
+                first in BANGLA_QUESTION_STARTERS ||
+                    BANGLA_QUESTION_ENDINGS.any { body == it || body.endsWith(" " + it) }
+            } else {
+                first in ENGLISH_QUESTION_STARTERS
+            }
+            return body + when {
+                isQuestion -> "?"
+                isBangla -> "।"
+                else -> "."
+            }
+        }
 
         internal fun needsLeadingSpace(textBeforeCursor: String?): Boolean {
             if (textBeforeCursor.isNullOrEmpty()) return false
