@@ -384,7 +384,10 @@ class KiebordService : InputMethodService() {
     private val editHistory = EditHistory()
     private var historyCanUndo by mutableStateOf(false)
     private var historyCanRedo by mutableStateOf(false)
-    private var undoChipsUntilMs by mutableStateOf(0L)
+    private var undoPillUntilMs by mutableStateOf(0L)
+    // Which single pill is showing: "UNDO" after an edit, "REDO"
+    // after tapping Undo (Gboard-style, never both, never pinned).
+    private var undoPillAction by mutableStateOf<String?>(null)
     private var historyBaseline: String? = null
     private var historyEditorKey: String? = null
     private var lastHistoryRecordMs: Long = 0L
@@ -872,14 +875,14 @@ class KiebordService : InputMethodService() {
             val density = LocalDensity.current
             val navBarBottomDp = with(density) { navBarInsetBottomPx.toDp() }
 
-            val defaultPinnedActions = listOf(ToolbarAction.EMOJI, ToolbarAction.TEXT_EDIT, ToolbarAction.TRANSLATE, ToolbarAction.CLIPBOARD, ToolbarAction.UNDO, ToolbarAction.REDO, ToolbarAction.SETTINGS)
+            val defaultPinnedActions = listOf(ToolbarAction.EMOJI, ToolbarAction.TEXT_EDIT, ToolbarAction.TRANSLATE, ToolbarAction.CLIPBOARD, ToolbarAction.SETTINGS)
             val pinnedToolbarActions = preferencesState.pinnedTools.mapNotNull { name ->
                 try { ToolbarAction.valueOf(name) } catch (_: Exception) { null }
-            }.filter { it != ToolbarAction.SHARE_BORNO }.distinct()
+            }.filter { it != ToolbarAction.SHARE_BORNO && it != ToolbarAction.UNDO && it != ToolbarAction.REDO }.distinct()
             val pinnedSet = pinnedToolbarActions.toSet()
             val drawerToolbarActions = (preferencesState.drawerTools.mapNotNull { name ->
                 try { ToolbarAction.valueOf(name) } catch (_: Exception) { null }
-            }.filter { it != ToolbarAction.SHARE_BORNO && it !in pinnedSet } + ToolbarAction.values().filter { it != ToolbarAction.SHARE_BORNO && it !in pinnedSet }).distinct()
+            }.filter { it != ToolbarAction.SHARE_BORNO && it != ToolbarAction.UNDO && it != ToolbarAction.REDO && it !in pinnedSet } + ToolbarAction.values().filter { it != ToolbarAction.SHARE_BORNO && it != ToolbarAction.UNDO && it != ToolbarAction.REDO && it !in pinnedSet }).distinct()
 
             val voiceInputState by voiceInputManager.state.collectAsState()
 
@@ -1086,7 +1089,7 @@ class KiebordService : InputMethodService() {
                     },
                     onTranslatorVoiceSinkChange = { sink -> translatorVoiceSink = sink },
                     onPasteClip = { clipText ->
-                        captureEdit(showChips = true) {
+                        captureEdit(showPill = true) {
                             val ic = currentInputConnection
                             finishComposing()
                             lastGestureCommittedWord = ""
@@ -1098,7 +1101,8 @@ class KiebordService : InputMethodService() {
                     onOpenClipboardSettings = ::openClipboardSettings,
                     historyCanUndo = historyCanUndo,
                     historyCanRedo = historyCanRedo,
-                    undoChipsUntilMs = undoChipsUntilMs,
+                    undoPillUntilMs = undoPillUntilMs,
+                    undoPillAction = undoPillAction,
                     onHistoryUndo = { performHistoryUndo() },
                     onHistoryRedo = { performHistoryRedo() },
                     onGestureCommit = ::handleGestureCommit,
@@ -1378,12 +1382,25 @@ class KiebordService : InputMethodService() {
         }
     }
 
-    private fun publishHistory(showChips: Boolean = false) {
+    private fun publishHistory(showPill: Boolean = false, pillAction: String? = null) {
         historyCanUndo = editHistory.canUndo
         historyCanRedo = editHistory.canRedo
-        if (showChips && (historyCanUndo || historyCanRedo)) {
-            undoChipsUntilMs = SystemClock.uptimeMillis() + 8000L
+        if (showPill) {
+            // One temporary pill only, for 1 second: Undo after an
+            // edit, Redo after Undo, Undo after Redo.
+            val action = pillAction ?: when {
+                historyCanUndo -> "UNDO"
+                historyCanRedo -> "REDO"
+                else -> null
+            }
+            undoPillAction = action
+            undoPillUntilMs = if (action != null) SystemClock.uptimeMillis() + 1000L else 0L
         }
+    }
+
+    private fun clearUndoPill() {
+        undoPillAction = null
+        undoPillUntilMs = 0L
     }
 
     private fun freezeHistoryBaseline() {
@@ -1398,32 +1415,42 @@ class KiebordService : InputMethodService() {
      * baseline stays frozen at the pre-word state, so the finished word
      * (space/candidate/gesture commit) records as one op.
      */
-    private fun <T> captureEdit(showChips: Boolean = false, block: () -> T): T {
+    private fun <T> captureEdit(showPill: Boolean = false, block: () -> T): T {
         if (!historyEnabled() || applyingHistory || historyCaptureDepth > 0) return block()
         historyCaptureDepth++
         try {
-            return captureEditInternal(showChips, block)
+            return captureEditInternal(showPill, block)
         } finally {
             historyCaptureDepth--
         }
     }
 
-    private fun <T> captureEditInternal(showChips: Boolean, block: () -> T): T {
+    private fun <T> captureEditInternal(showPill: Boolean, block: () -> T): T {
         val before = historySnapshot() ?: return block()
         val result = block()
         if (isComposingActiveForHistory()) {
+            // Typing dismisses the temporary Undo/Redo pill at once.
+            if (!showPill) clearUndoPill()
             if (historyBaseline == null) historyBaseline = before
             return result
         }
         val base = historyBaseline ?: before
         historyBaseline = null
         val after = historySnapshot() ?: return result
-        val op = EditHistory.diff(base, after) ?: return result
+        val op = EditHistory.diff(base, after) ?: run {
+            if (!showPill) clearUndoPill()
+            return result
+        }
         val now = SystemClock.uptimeMillis()
         if (now - lastHistoryRecordMs > 4000L) editHistory.breakBurst()
         if (editHistory.record(op)) {
             lastHistoryRecordMs = now
-            publishHistory(showChips)
+            if (showPill) publishHistory(showPill = true, pillAction = "UNDO")
+            else {
+                // A fresh edit (typing etc.) dismisses the pill.
+                clearUndoPill()
+                publishHistory()
+            }
         }
         return result
     }
@@ -1479,7 +1506,7 @@ class KiebordService : InputMethodService() {
                 }
                 editHistory.commitUndo()
                 historyBaseline = null
-                publishHistory(showChips = true)
+                publishHistory(showPill = true, pillAction = "REDO")
                 updateSuggestions()
                 return true
             }
@@ -1518,7 +1545,7 @@ class KiebordService : InputMethodService() {
                 }
                 editHistory.commitRedo()
                 historyBaseline = null
-                publishHistory(showChips = true)
+                publishHistory(showPill = true, pillAction = "UNDO")
                 updateSuggestions()
                 return true
             }
@@ -1542,7 +1569,7 @@ class KiebordService : InputMethodService() {
         ) {
             editHistory.clear()
             historyBaseline = null
-            undoChipsUntilMs = 0L
+            clearUndoPill()
             publishHistory()
         }
         historyEditorKey = editorKey
@@ -3292,7 +3319,7 @@ class KiebordService : InputMethodService() {
     }
 
     private fun handleDeleteSwipeEnd() {
-        captureEdit(showChips = true) { handleDeleteSwipeEndInternal() }
+        captureEdit(showPill = true) { handleDeleteSwipeEndInternal() }
     }
 
     private fun handleDeleteSwipeEndInternal() {
@@ -3339,7 +3366,7 @@ class KiebordService : InputMethodService() {
         }
     }
     private fun handleFastDelete() {
-        captureEdit(showChips = true) { handleFastDeleteInternal() }
+        captureEdit(showPill = true) { handleFastDeleteInternal() }
     }
 
     private fun handleFastDeleteInternal() {
@@ -3452,7 +3479,7 @@ class KiebordService : InputMethodService() {
     private fun handleDeleteLongPressEnd() {
         if (!isDeleteLongPressActive) return
         isDeleteLongPressActive = false
-        captureEdit(showChips = true) { }
+        captureEdit(showPill = true) { }
         suppressRecomposeUntilMs = SystemClock.uptimeMillis() + 250L
         deleteRecomposeJob?.cancel()
         deleteRecomposeJob = serviceScope.launch {
@@ -3770,7 +3797,7 @@ class KiebordService : InputMethodService() {
             action == TextAction.DELETE_BACKWARD || action == TextAction.DELETE_FORWARD ||
             action == TextAction.NEW_LINE
         return if (mutating) {
-            captureEdit(showChips = action != TextAction.NEW_LINE) {
+            captureEdit(showPill = action != TextAction.NEW_LINE) {
                 handleTextActionInternal(action, isSelecting)
             }
         } else {
