@@ -168,11 +168,20 @@ object UpdateChecker {
     fun apkFileName(versionName: String): String =
         "Kiebord-" + versionName.replace('.', '-') + ".apk"
 
-    /** First atom entry tag -> ReleaseInfo with constructed APK URL. */
+    /**
+     * Highest-versionCode atom entry -> ReleaseInfo with constructed
+     * APK URL. The feed is newest-published first, not highest
+     * version first: re-publishing an older release (CI clobber path)
+     * after a newer one exists must not hide the newer update.
+     */
     fun parseReleaseAtom(xml: String): ReleaseInfo? {
-        val tag = Regex("""releases/tag/([^"<\s]+)""").find(xml)?.groupValues?.get(1)
-            ?: return null
-        val (code, name) = parseTag(tag) ?: return null
+        val best = Regex("""releases/tag/([^"<\s]+)""").findAll(xml)
+            .mapNotNull { match ->
+                val tag = match.groupValues[1]
+                parseTag(tag)?.let { (code, name) -> Triple(code, name, tag) }
+            }
+            .maxByOrNull { it.first } ?: return null
+        val (code, name, tag) = best
         val apkName = apkFileName(name)
         return ReleaseInfo(
             versionCode = code, versionName = name,
@@ -188,7 +197,11 @@ object UpdateChecker {
     fun downloadApk(context: Context, release: ReleaseInfo, onProgress: (Int) -> Unit): File {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val target = File(dir, release.apkName)
-        val temp = File(dir, release.apkName + ".part")
+        // Unique temp per attempt: leaving About cancels the UI
+        // coroutine but not this blocking loop, so a second Download
+        // tap used to interleave two writers into one .part file and
+        // could rename a corrupt APK into place.
+        val temp = File(dir, release.apkName + "." + System.nanoTime() + ".part")
         val connection = (URL(release.apkUrl).openConnection() as HttpURLConnection).apply {
             connectTimeout = 20_000
             readTimeout = 60_000

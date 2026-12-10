@@ -22,11 +22,11 @@ class EditHistoryTest {
     @Test
     fun typingBurstCoalescesPerWord() {
         val h = EditHistory()
-        h.record(op("", "h"))
-        h.record(op("", "i"))
-        h.record(op("", " "))
-        h.record(op("", "y"))
-        h.record(op("", "o"))
+        h.record(op("", "h", ""))
+        h.record(op("", "i", "h"))
+        h.record(op("", " ", "hi"))
+        h.record(op("", "y", "hi "))
+        h.record(op("", "o", "hi y"))
         assertEquals(2, h.undoDepth)
         assertEquals("yo", h.peekUndo()?.inserted)
         h.commitUndo()
@@ -36,10 +36,13 @@ class EditHistoryTest {
     @Test
     fun deleteBurstCoalesces() {
         val h = EditHistory()
-        h.record(op("i", ""))
-        h.record(op("h", ""))
+        h.record(op("i", "", "say h"))
+        h.record(op("h", "", "say "))
         assertEquals(1, h.undoDepth)
         assertEquals("hi", h.peekUndo()?.deleted)
+        // Context must move left with the deletions or undo's
+        // context check against "say " can never match.
+        assertEquals("say ", h.peekUndo()?.contextBefore)
     }
 
     @Test
@@ -94,6 +97,39 @@ class EditHistoryTest {
         val h = EditHistory(maxChars = 10)
         assertFalse(h.record(op("", "x".repeat(50))))
         assertFalse(h.canUndo)
+    }
+
+    @Test
+    fun burstDoesNotCoalesceAcrossCursorMove() {
+        val h = EditHistory()
+        h.record(op("", "a", "start "))
+        // Cursor tapped elsewhere; context does not continue "a".
+        h.record(op("", "b", "other "))
+        assertEquals(2, h.undoDepth)
+    }
+
+    @Test
+    fun hugeEditClearsRedo() {
+        val h = EditHistory(maxChars = 10)
+        h.record(op("", "a"))
+        h.commitUndo()
+        assertTrue(h.canRedo)
+        assertFalse(h.record(op("", "x".repeat(50))))
+        assertFalse(h.canRedo)
+    }
+
+    @Test
+    fun slidingWindowGarbageOpNotRecorded() {
+        // Long-document snapshot window shift: one typed char diffs
+        // as a ~1200-char both-sides replace. Recording/replaying it
+        // corrupts text; it must be dropped (and clear redo).
+        val h = EditHistory()
+        h.record(op("", "a"))
+        h.commitUndo()
+        val window = "abcdefghij".repeat(120)
+        assertFalse(h.record(op(window, window.drop(1) + "x", "")))
+        assertFalse(h.canUndo)
+        assertFalse(h.canRedo)
     }
 
     @Test

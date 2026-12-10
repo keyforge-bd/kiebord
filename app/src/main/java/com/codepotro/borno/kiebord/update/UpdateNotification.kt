@@ -43,7 +43,11 @@ object UpdateNotification {
         UpdateChecker.isUpdateAvailable(currentVersionCode, releaseVersionCode) &&
             releaseVersionCode != lastNotifiedVersionCode
 
-    fun scheduleDailyCheck(context: Context, onCheckDone: (() -> Unit)? = null) {
+    fun scheduleDailyCheck(
+        context: Context,
+        forceRearm: Boolean = false,
+        onCheckDone: (() -> Unit)? = null
+    ) {
         val now = System.currentTimeMillis()
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         // Do NOT push the alarm 24h ahead on every app open (that was
@@ -51,8 +55,15 @@ object UpdateNotification {
         // deferring the alarm forever). Only (re)arm when no future
         // alarm is recorded.
         val recordedTrigger = prefs.getLong(KEY_NEXT_ALARM_MS, 0L)
-        if (recordedTrigger <= now || recordedTrigger > now + UpdateChecker.AUTO_CHECK_INTERVAL_MS) {
-            val trigger = now + UpdateChecker.AUTO_CHECK_INTERVAL_MS
+        // forceRearm (boot): reboot/force-stop clears all alarms, so
+        // a still-future recorded trigger proves nothing; re-arm at
+        // the recorded time instead of skipping and going dead.
+        if (forceRearm || recordedTrigger <= now ||
+            recordedTrigger > now + UpdateChecker.AUTO_CHECK_INTERVAL_MS
+        ) {
+            val trigger = if (forceRearm && recordedTrigger > now &&
+                recordedTrigger <= now + UpdateChecker.AUTO_CHECK_INTERVAL_MS
+            ) recordedTrigger else now + UpdateChecker.AUTO_CHECK_INTERVAL_MS
             try {
                 val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
                 val pending = PendingIntent.getBroadcast(
@@ -87,7 +98,22 @@ object UpdateNotification {
             PackageManager.PERMISSION_GRANTED
         ) return false
         return try {
-            NotificationManagerCompat.from(context).areNotificationsEnabled()
+            if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                return false
+            }
+            // App-level enabled is not enough: if the user blocked
+            // just the "App updates" channel, notify() is silently
+            // dropped yet the version was marked notified, so
+            // unblocking later never re-notified that version.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
+                    as NotificationManager
+                val channel = manager.getNotificationChannel(CHANNEL_ID)
+                if (channel != null &&
+                    channel.importance == NotificationManager.IMPORTANCE_NONE
+                ) return false
+            }
+            true
         } catch (_: Throwable) { true }
     }
 
@@ -98,9 +124,14 @@ object UpdateNotification {
                 // markChecked consumes the shared 24h throttle and
                 // the in-app update dialog never shows either.
                 if (!notificationsEnabled(context)) return@thread
-                val release = UpdateChecker.fetchLatestRelease(context) ?: return@thread
+                // Claim the throttle BEFORE fetching: stamping only
+                // after a successful release meant offline / no-
+                // release users fetched on every app open (schedule
+                // runs from MainActivity) and alarm+open could fetch
+                // and notify twice.
                 context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                     .putLong(KEY_LAST_BG_CHECK_MS, System.currentTimeMillis()).apply()
+                val release = UpdateChecker.fetchLatestRelease(context) ?: return@thread
                 notifyIfUpdate(context, release)
             } catch (_: Throwable) {
                 // Silent: next daily alarm retries.
@@ -199,7 +230,10 @@ class UpdateCheckReceiver : BroadcastReceiver() {
         // checkAndNotify again fetched twice. goAsync keeps the
         // process alive for the background thread.
         val pending = goAsync()
-        UpdateNotification.scheduleDailyCheck(context.applicationContext) {
+        val isBoot = intent?.action == Intent.ACTION_BOOT_COMPLETED
+        UpdateNotification.scheduleDailyCheck(
+            context.applicationContext, forceRearm = isBoot
+        ) {
             pending.finish()
         }
     }

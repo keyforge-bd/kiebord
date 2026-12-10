@@ -98,8 +98,13 @@ class VoiceSessionTracker {
      */
     fun onFinalResult(
         rawText: String,
-        textBeforeCursorProvider: (Int) -> String?
+        textBeforeCursorProvider: (Int) -> String?,
+        nowMs: Long = System.currentTimeMillis()
     ): VoiceTextEdit {
+        // The extension after a pause may arrive only as the final
+        // result (partials are not guaranteed); the pause comma must
+        // still land at that boundary.
+        maybeInsertCommaForPause(rawText.trim(), nowMs)
         val normalized = punctuateFinal(applyCommaInsertions(rawText.trim()))
         if (normalized.isEmpty()) {
             reset()
@@ -153,13 +158,17 @@ class VoiceSessionTracker {
 
     private fun applyCommaInsertions(raw: String): String {
         if (commaInsertions.isEmpty()) return raw
-        // Drop insertions whose transcript prefix was revised away.
-        commaInsertions.removeAll { ins ->
-            raw.length <= ins.rawIndex || !raw.startsWith(ins.rawPrefix) ||
-                raw[ins.rawIndex] != ' '
-        }
+        // Suppress (do not drop) insertions whose transcript prefix
+        // was momentarily revised away: recognizer partials routinely
+        // shrink then re-extend to the same text, and dropping the
+        // insertion loses the pause comma for good (the re-extension
+        // gap is too short to re-trigger it).
         var result = raw
-        for (ins in commaInsertions.sortedByDescending { it.rawIndex }) {
+        val applicable = commaInsertions.filter { ins ->
+            raw.length > ins.rawIndex && raw.startsWith(ins.rawPrefix) &&
+                raw[ins.rawIndex] == ' '
+        }
+        for (ins in applicable.sortedByDescending { it.rawIndex }) {
             result = result.substring(0, ins.rawIndex) + "," + result.substring(ins.rawIndex)
         }
         return result
@@ -235,18 +244,26 @@ class VoiceSessionTracker {
         internal fun punctuateFinal(text: String): String {
             val trimmed = text.trim()
             if (trimmed.isEmpty()) return trimmed
-            if (trimmed.last() in TERMINAL_PUNCTUATION) return trimmed
+            // Already punctuated, possibly inside a closing quote or
+            // bracket: সে বলল "আমি যাব।" must not gain another dari.
+            val core = trimmed.trimEnd('"', '\'', '”', '’', ')', ']', '}', '»')
+            if (core.isNotEmpty() && core.last() in TERMINAL_PUNCTUATION) return trimmed
             val body = trimmed.trimEnd(',', ';', ':', '،')
             if (body.isEmpty()) return trimmed
-            val isBangla = body.any { it in '\u0980'..'\u09FF' }
+            // "Really?," -> comma stripped above would re-add "?".
+            val bodyCore = body.trimEnd('"', '\'', '”', '’', ')', ']', '}', '»')
+            if (bodyCore.isNotEmpty() && bodyCore.last() in TERMINAL_PUNCTUATION) return body
+            // Mixed Bangla/English is common: check question markers
+            // in both languages, and pick dari vs period by which
+            // script dominates ("I live in ঢাকা" gets a period).
+            val banglaChars = body.count { it in '\u0980'..'\u09FF' }
+            val latinChars = body.count { it in 'a'..'z' || it in 'A'..'Z' }
+            val isBangla = banglaChars >= latinChars && banglaChars > 0
             val words = body.split(' ').filter { it.isNotBlank() }
             val first = words.firstOrNull()?.trim('“', '‘', '"', '\'')?.lowercase() ?: ""
-            val isQuestion = if (isBangla) {
-                first in BANGLA_QUESTION_STARTERS ||
-                    BANGLA_QUESTION_ENDINGS.any { body == it || body.endsWith(" " + it) }
-            } else {
+            val isQuestion = first in BANGLA_QUESTION_STARTERS ||
+                BANGLA_QUESTION_ENDINGS.any { body == it || body.endsWith(" " + it) } ||
                 first in ENGLISH_QUESTION_STARTERS
-            }
             return body + when {
                 isQuestion -> "?"
                 isBangla -> "।"

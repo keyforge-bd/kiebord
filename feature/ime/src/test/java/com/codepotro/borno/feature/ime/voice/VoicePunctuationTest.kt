@@ -48,6 +48,42 @@ class VoicePunctuationTest {
     }
 
     @Test
+    fun mixedLanguagePunctuation() {
+        assertEquals("How do you say ঢাকা?", VoiceSessionTracker.punctuateFinal("How do you say ঢাকা"))
+        assertEquals("I live in ঢাকা.", VoiceSessionTracker.punctuateFinal("I live in ঢাকা"))
+        assertEquals("আমি Dhaka যাব।", VoiceSessionTracker.punctuateFinal("আমি Dhaka যাব"))
+    }
+
+    @Test
+    fun terminalInsideClosingQuoteNotDoubled() {
+        assertEquals("সে বলল \"আমি যাব।\"", VoiceSessionTracker.punctuateFinal("সে বলল \"আমি যাব।\""))
+        assertEquals("Really?", VoiceSessionTracker.punctuateFinal("Really?,"))
+    }
+
+    @Test
+    fun pauseCommaSurvivesPartialRevisionAndFinalOnlyExtension() {
+        val tracker = VoiceSessionTracker()
+        var editor = ""
+        fun apply(edit: VoiceTextEdit) {
+            editor = editor.dropLast(edit.deleteBeforeCursor) + edit.textToInsert
+        }
+        val before: (Int) -> String? = { n -> editor.takeLast(n) }
+        apply(tracker.onPartialResult("মা বললেন খেয়ে যাও", before, nowMs = 1_000L))
+        apply(tracker.onPartialResult("মা বললেন খেয়ে যাও তারপর বাইরে যেও", before, nowMs = 2_200L))
+        // Recognizer revises back, then re-extends quickly.
+        apply(tracker.onPartialResult("মা বললেন খেয়ে যাও", before, nowMs = 2_400L))
+        apply(tracker.onPartialResult("মা বললেন খেয়ে যাও তারপর বাইরে যেও", before, nowMs = 2_600L))
+        assertEquals("মা বললেন খেয়ে যাও, তারপর বাইরে যেও", editor)
+
+        val tracker2 = VoiceSessionTracker()
+        editor = ""
+        apply(tracker2.onPartialResult("মা বললেন খেয়ে যাও", before, nowMs = 1_000L))
+        // Extension arrives only as the final result after a pause.
+        apply(tracker2.onFinalResult("মা বললেন খেয়ে যাও তারপর বাইরে যেও", before, nowMs = 2_500L))
+        assertEquals("মা বললেন খেয়ে যাও, তারপর বাইরে যেও। ", editor)
+    }
+
+    @Test
     fun noPauseNoComma() {
         val tracker = VoiceSessionTracker()
         var editor = ""

@@ -114,7 +114,11 @@ class RecentScreenshotManager(context: Context) {
             if (!isActive) return@launch
             // A screenshot the user already dismissed (or sent) stays hidden;
             // only a newer media id brings the strip back.
-            val pending = found?.takeIf { it.mediaId != dismissedMediaId() }
+            // High-water mark, not just the last dismissed id: if the
+            // newest dismissed screenshot is deleted from the gallery,
+            // the query falls back to an older dismissed one, which
+            // must not resurrect.
+            val pending = found?.takeIf { it.mediaId > dismissedMediaId() }
             pendingScreenshot = pending
             scheduleAutoHide(pending)
         }
@@ -228,8 +232,9 @@ class RecentScreenshotManager(context: Context) {
 
     private fun rememberDismissed(mediaId: Long) {
         try {
-            cachedDismissedId = mediaId
-            prefs.edit().putLong(KEY_DISMISSED_MEDIA_ID, mediaId).apply()
+            val kept = maxOf(mediaId, dismissedMediaId())
+            cachedDismissedId = kept
+            prefs.edit().putLong(KEY_DISMISSED_MEDIA_ID, kept).apply()
         } catch (_: Exception) {
         }
     }

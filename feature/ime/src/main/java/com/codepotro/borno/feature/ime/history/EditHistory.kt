@@ -55,18 +55,39 @@ class EditHistory(
         if (deleted.length + inserted.length > maxChars) {
             // One huge paste must not evict the whole history or be
             // replayed from memory; it simply is not undoable here.
+            // It is still a real edit, so redo must not survive it.
+            redoStack.clear()
+            burstOpen = false
+            return false
+        }
+        if (deleted.length > MAX_REPLACE_SIDE && inserted.length > MAX_REPLACE_SIDE) {
+            // The service diffs a sliding snapshot window (1200 chars
+            // before + 300 after the cursor). In a long document the
+            // window shifts on every edit, so diff() reports a huge
+            // both-sides "replace" for a one-character edit; replaying
+            // that op corrupts text at the window boundary. A genuine
+            // large replace loses undo here, but never corrupts.
+            redoStack.clear()
             burstOpen = false
             return false
         }
         redoStack.clear()
         val prev = undoStack.lastOrNull()
-        if (burstOpen && prev != null && canCoalesce(prev, deleted, inserted)) {
+        if (burstOpen && prev != null && canCoalesce(prev, op) &&
+            prev.size + deleted.length + inserted.length <= maxChars
+        ) {
             undoStack.removeLast()
             undoStack.addLast(
                 Op(
                     deleted = deleted + prev.deleted,
                     inserted = prev.inserted + inserted,
-                    contextBefore = prev.contextBefore
+                    // Inserts keep the first context; deletions must
+                    // move left to the newest deletion's context, or
+                    // undo's context check never matches (the text
+                    // before the cursor no longer ends with the old
+                    // context once more chars are deleted).
+                    contextBefore = if (inserted.isNotEmpty()) prev.contextBefore
+                    else op.contextBefore
                 )
             )
         } else {
@@ -77,16 +98,31 @@ class EditHistory(
         return true
     }
 
-    private fun canCoalesce(prev: Op, deleted: String, inserted: String): Boolean {
+    private fun canCoalesce(prev: Op, op: Op): Boolean {
+        val deleted = op.deleted
+        val inserted = op.inserted
         // Typing burst: pure inserts, previous op also a pure insert
-        // that has not been closed by a space yet.
+        // that has not been closed by a space yet. The new edit must
+        // continue where the previous one ended: if the cursor was
+        // tapped/trackpad-moved elsewhere between bursts (no
+        // breakBurst on those paths), merging would make undo delete
+        // pre-existing text at the new location.
         if (prev.deleted.isEmpty() && deleted.isEmpty() && inserted.isNotEmpty()) {
-            return !prev.inserted.endsWith(' ') && !prev.inserted.endsWith('\n')
+            if (prev.inserted.endsWith(' ') || prev.inserted.endsWith('\n')) return false
+            val expected = (prev.contextBefore + prev.inserted).takeLast(CONTEXT_LEN)
+            return op.contextBefore == expected ||
+                // Context is truncated to CONTEXT_LEN; a long burst
+                // insert still has to be the tail of the new context.
+                op.contextBefore.endsWith(prev.inserted.takeLast(CONTEXT_LEN))
         }
         // Deleting burst: pure deletions, previous op also a pure
-        // deletion that has not crossed a space yet.
+        // deletion that has not crossed a space yet, continuing at
+        // the same cursor (new context + just-deleted text must end
+        // with the previous context).
         if (prev.inserted.isEmpty() && inserted.isEmpty() && deleted.isNotEmpty()) {
-            return !prev.deleted.startsWith(' ') && !prev.deleted.startsWith('\n')
+            if (prev.deleted.startsWith(' ') || prev.deleted.startsWith('\n')) return false
+            return (op.contextBefore + deleted).endsWith(prev.contextBefore) ||
+                prev.contextBefore.endsWith(op.contextBefore + deleted)
         }
         return false
     }
@@ -139,6 +175,11 @@ class EditHistory(
     }
 
     companion object {
+        internal const val CONTEXT_LEN = 20
+        // Both sides of a replace larger than this is treated as a
+        // sliding-window diff artifact, not a real edit (see record).
+        internal const val MAX_REPLACE_SIDE = 300
+
         /**
          * Diffs two editor snapshots (text around the cursor, before and
          * after one edit) into an [Op] via common prefix/suffix.
@@ -157,7 +198,7 @@ class EditHistory(
             val deleted = before.substring(prefix, before.length - suffix)
             val inserted = after.substring(prefix, after.length - suffix)
             if (deleted == inserted) return null
-            return Op(deleted, inserted, before.substring(0, prefix).takeLast(20))
+            return Op(deleted, inserted, before.substring(0, prefix).takeLast(CONTEXT_LEN))
         }
     }
 }

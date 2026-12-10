@@ -248,7 +248,17 @@ class VoiceInputManager(private val context: Context) {
             override fun onError(error: Int) {
                 if (sessionId != activeSessionId) return
                 activeSessionId++
+                // A partial already committed to the editor is a real
+                // utterance even when the recognizer then errors
+                // (NO_MATCH after a pause is the common end): finalize
+                // it so it gets terminal punctuation instead of being
+                // glued to the next sentence with only a space.
+                val pendingPartial = lastEmittedPartial
                 lastEmittedPartial = ""
+                fun endUtterance() {
+                    if (pendingPartial.isNotBlank()) onFinalResult?.invoke(pendingPartial)
+                    else onSpeechDismissed?.invoke()
+                }
                 // Persistent errors (unsupported language, no network,
                 // rate limit) used to restart every 0.4-1.2s forever:
                 // mic churn + stuck "Reconnecting" until manual dismiss.
@@ -262,7 +272,7 @@ class VoiceInputManager(private val context: Context) {
                     error == SpeechRecognizer.ERROR_AUDIO ||
                     error == SpeechRecognizer.ERROR_TOO_MANY_REQUESTS
                 if (isTerminal || consecutiveErrorCount >= 5) {
-                    onSpeechDismissed?.invoke()
+                    endUtterance()
                     stop()
                     _state.value = VoiceInputState.Error(
                         if (isTerminal) "Voice typing unavailable for this language"
@@ -275,14 +285,14 @@ class VoiceInputManager(private val context: Context) {
                     SpeechRecognizer.ERROR_NO_MATCH,
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
                         // User pause / silence in continuous listening: finalize utterance tracking and restart smoothly
-                        onSpeechDismissed?.invoke()
+                        endUtterance()
                         if (isListeningActive) {
                             restartListening()
                         }
                     }
                     SpeechRecognizer.ERROR_CLIENT,
                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
-                        onSpeechDismissed?.invoke()
+                        endUtterance()
                         if (isListeningActive) {
                             restartListening(recreate = true, delayMs = maxOf(150L, backoffMs))
                         }
@@ -293,14 +303,14 @@ class VoiceInputManager(private val context: Context) {
                     }
                     SpeechRecognizer.ERROR_NETWORK,
                     SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
-                        onSpeechDismissed?.invoke()
+                        endUtterance()
                         if (isListeningActive) {
                             _state.value = VoiceInputState.Listening("Reconnecting...")
                             restartListening(delayMs = maxOf(1200L, backoffMs))
                         }
                     }
                     else -> {
-                        onSpeechDismissed?.invoke()
+                        endUtterance()
                         if (isListeningActive) {
                             restartListening(delayMs = backoffMs)
                         }
@@ -312,11 +322,14 @@ class VoiceInputManager(private val context: Context) {
                 if (sessionId != activeSessionId) return
                 consecutiveErrorCount = 0
                 activeSessionId++
+                val pendingPartial = lastEmittedPartial
                 lastEmittedPartial = ""
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val text = matches?.firstOrNull()?.trim().orEmpty()
                 if (text.isNotBlank()) {
                     onFinalResult?.invoke(text)
+                } else if (pendingPartial.isNotBlank()) {
+                    onFinalResult?.invoke(pendingPartial)
                 } else {
                     onSpeechDismissed?.invoke()
                 }
@@ -336,7 +349,10 @@ class VoiceInputManager(private val context: Context) {
                     partialResults?.getStringArrayList(EXTRA_UNSTABLE_TEXT)?.firstOrNull()?.trim().orEmpty()
                 }
                 if (text.isNotEmpty() && text != lastEmittedPartial) {
-                    consecutiveErrorCount = 0
+                    // Do NOT reset the error cap on a partial: a flaky
+                    // network that emits one partial then errors every
+                    // session would restart forever, cap never reached.
+                    // Only a final result (onResults) resets it.
                     lastEmittedPartial = text
                     _state.value = VoiceInputState.Listening("Listening...")
                     onPartialResult?.invoke(text)
