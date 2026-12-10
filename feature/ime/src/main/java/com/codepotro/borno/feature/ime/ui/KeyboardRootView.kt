@@ -202,16 +202,34 @@ fun resolveEffectiveKey(
  * tools). Opening any one of these closes every other one. The tools
  * drawer and expanded suggestions are key-area overlays and may stay
  * with the translator bar, but never with emoji search.
+ *
+ * One compatible pair: TRANSLATOR + VOICE. Dictating while the
+ * translator is open must keep the translator open and route the
+ * transcript into the translator source (user, 2026-12-10: pressing
+ * the voice button turned the translator off, so voice translation
+ * could never work). The voice bar overlays the toolbar row below
+ * the translator card, so the two never stack visually.
  */
 enum class KeyboardSurface {
     TRANSLATOR, EMOJI_SEARCH, EMOJI, CLIPBOARD, TEXT_EDIT, RESIZER, VOICE
 }
 
-/** After opening [opening], exactly that surface is open. */
+/**
+ * After opening [opening], exactly that surface is open — except the
+ * translator/voice pair, which stays open together in either order.
+ */
 fun openSurfaceExclusively(
     opening: KeyboardSurface,
     currentlyOpen: Set<KeyboardSurface>
-): Set<KeyboardSurface> = setOf(opening)
+): Set<KeyboardSurface> = when {
+    opening == KeyboardSurface.VOICE &&
+        KeyboardSurface.TRANSLATOR in currentlyOpen ->
+        setOf(KeyboardSurface.TRANSLATOR, KeyboardSurface.VOICE)
+    opening == KeyboardSurface.TRANSLATOR &&
+        KeyboardSurface.VOICE in currentlyOpen ->
+        setOf(KeyboardSurface.TRANSLATOR, KeyboardSurface.VOICE)
+    else -> setOf(opening)
+}
 
 /** Surfaces that must close when [opening] opens. */
 fun surfacesToCloseOnOpen(
@@ -723,7 +741,8 @@ fun KeyboardRootView(
     }
     var translateCursorDisplay by remember { mutableIntStateOf(0) }
 
-    // One surface at a time (2026-12-10): every panel/bar open path
+    // One surface at a time (2026-12-10; translator+voice pair is the
+    // one exception): every panel/bar open path
     // goes through closeOtherSurfaces() first. Closing the translator
     // this way COMMITS the translated text, same as toolbar toggle /
     // opening clipboard, so it never vanishes. Emoji search closing
@@ -2597,9 +2616,12 @@ fun KeyboardRootView(
                                     if (isVoiceActive) {
                                         onDismissVoiceTyping()
                                     } else {
-                                        // Voice text goes to the editor:
-                                        // translator/search must not stay
-                                        // open over it.
+                                        // Voice closes other panels, but
+                                        // NOT the translator: dictation
+                                        // goes into the translator source
+                                        // and the translator stays open
+                                        // (closeOtherSurfaces keeps the
+                                        // translator+voice pair together).
                                         closeOtherSurfaces(KeyboardSurface.VOICE)
                                         onStartVoiceTyping()
                                     }

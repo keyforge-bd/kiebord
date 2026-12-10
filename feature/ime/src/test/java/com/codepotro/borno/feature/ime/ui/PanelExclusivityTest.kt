@@ -11,8 +11,27 @@ import org.junit.Test
  * Every open path in KeyboardRootView goes through
  * closeOtherSurfaces(), whose decision logic is tested here for
  * every opening surface against every possible currently-open set.
+ *
+ * Exception (user, 2026-12-10): translator + voice stay open
+ * together — pressing the mic with the translator open must not
+ * turn the translator off; dictation goes into the translator
+ * source. Every other pair remains exclusive.
  */
 class PanelExclusivityTest {
+
+    /** Expected open set: opening alone, plus its compatible partner. */
+    private fun expectedOpen(
+        opening: KeyboardSurface,
+        currentlyOpen: Set<KeyboardSurface>
+    ): Set<KeyboardSurface> = when {
+        opening == KeyboardSurface.VOICE &&
+            KeyboardSurface.TRANSLATOR in currentlyOpen ->
+            setOf(KeyboardSurface.TRANSLATOR, KeyboardSurface.VOICE)
+        opening == KeyboardSurface.TRANSLATOR &&
+            KeyboardSurface.VOICE in currentlyOpen ->
+            setOf(KeyboardSurface.TRANSLATOR, KeyboardSurface.VOICE)
+        else -> setOf(opening)
+    }
 
     @Test
     fun everyOpeningLeavesExactlyOneSurfaceOpen() {
@@ -21,14 +40,15 @@ class PanelExclusivityTest {
         for (mask in 0 until (1 shl all.size)) {
             val currentlyOpen = all.filterIndexed { i, _ -> mask and (1 shl i) != 0 }.toSet()
             for (opening in all) {
+                val expected = expectedOpen(opening, currentlyOpen)
                 assertEquals(
                     "opening $opening with $currentlyOpen open",
-                    setOf(opening),
+                    expected,
                     openSurfaceExclusively(opening, currentlyOpen)
                 )
                 assertEquals(
                     "closing for $opening with $currentlyOpen open",
-                    currentlyOpen - opening,
+                    currentlyOpen - expected,
                     surfacesToCloseOnOpen(opening, currentlyOpen)
                 )
             }
@@ -39,8 +59,9 @@ class PanelExclusivityTest {
     private fun runSequence(vararg opens: KeyboardSurface): Set<KeyboardSurface> {
         var open = emptySet<KeyboardSurface>()
         for (opening in opens) {
+            val expected = expectedOpen(opening, open)
             open = openSurfaceExclusively(opening, open)
-            assertEquals("after opening $opening", setOf(opening), open)
+            assertEquals("after opening $opening", expected, open)
         }
         return open
     }
@@ -71,10 +92,45 @@ class PanelExclusivityTest {
     fun translatorThenAnyOtherSurfaceClosesTranslator() {
         for (next in KeyboardSurface.entries) {
             if (next == KeyboardSurface.TRANSLATOR) continue
+            // Voice is the one exception: translator stays open so
+            // dictation can go into the translator source.
+            if (next == KeyboardSurface.VOICE) continue
             val end = runSequence(KeyboardSurface.TRANSLATOR, next)
             assertEquals(setOf(next), end)
             assertTrue(KeyboardSurface.TRANSLATOR !in end)
         }
+    }
+
+    @Test
+    fun translatorThenVoiceKeepsTranslatorOpen() {
+        // Exact user report: translator open, press voice button,
+        // translator turned off. It must stay open.
+        val end = runSequence(KeyboardSurface.TRANSLATOR, KeyboardSurface.VOICE)
+        assertEquals(
+            setOf(KeyboardSurface.TRANSLATOR, KeyboardSurface.VOICE),
+            end
+        )
+    }
+
+    @Test
+    fun voiceThenTranslatorKeepsBothOpen() {
+        val end = runSequence(KeyboardSurface.VOICE, KeyboardSurface.TRANSLATOR)
+        assertEquals(
+            setOf(KeyboardSurface.TRANSLATOR, KeyboardSurface.VOICE),
+            end
+        )
+    }
+
+    @Test
+    fun translatorAndVoiceThenEmojiClosesBoth() {
+        // The pair is compatible only with each other: any third
+        // surface still closes both, so nothing stacks.
+        val end = runSequence(
+            KeyboardSurface.TRANSLATOR,
+            KeyboardSurface.VOICE,
+            KeyboardSurface.EMOJI
+        )
+        assertEquals(setOf(KeyboardSurface.EMOJI), end)
     }
 
     @Test
