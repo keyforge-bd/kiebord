@@ -11,6 +11,7 @@ import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import kotlin.math.roundToInt
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -25,6 +26,8 @@ import android.view.WindowManager
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
+import android.view.inputmethod.InlineSuggestionsRequest
+import android.view.inputmethod.InlineSuggestionsResponse
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
@@ -56,6 +59,8 @@ import com.codepotro.borno.data.dictionary.UserDictionaryRepository
 import com.codepotro.borno.data.langpack.LanguagePackRepository
 import com.codepotro.borno.data.layout.LayoutRepository
 import com.codepotro.borno.data.layout.PredefinedLayouts
+import com.codepotro.borno.feature.ime.autofill.InlineAutofill
+import com.codepotro.borno.feature.ime.autofill.InlineAutofillItem
 import com.codepotro.borno.feature.ime.clipboard.SandboxedClipboardManager
 import com.codepotro.borno.feature.ime.gesture.CrossLanguageGestureDecoder
 import com.codepotro.borno.feature.ime.gesture.KeyCentroid
@@ -94,6 +99,7 @@ import com.codepotro.borno.theme.GradientType
 import com.codepotro.borno.theme.KeyboardColorScheme
 import com.codepotro.borno.theme.KiebordTheme
 import com.codepotro.borno.theme.ThemeColorUtils
+import com.codepotro.borno.theme.effectiveToolbarForeground
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -368,6 +374,14 @@ class KiebordService : InputMethodService() {
     private var colorScheme by mutableStateOf(KeyboardColorScheme.DefaultDark)
     private var navBarInsetBottomPx by mutableIntStateOf(0)
     private var activeSuggestions by mutableStateOf<List<SuggestionCandidate>>(emptyList())
+
+    // Inline autofill chips (password/credential suggestions from the
+    // system autofill service, API 30+). method.xml already declared
+    // supportsInlineSuggestions, but without the request/response
+    // implementation below no chip ever appeared (user, 2026-12-10:
+    // Borno-te pass autofill chilo, ekhane nai). Content is rendered
+    // by the autofill service; the keyboard never sees the password.
+    private var inlineAutofillItems by mutableStateOf<List<InlineAutofillItem>>(emptyList())
     private lateinit var clipboardManager: SandboxedClipboardManager
     private lateinit var recentScreenshotManager: RecentScreenshotManager
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
@@ -1081,6 +1095,7 @@ class KiebordService : InputMethodService() {
                     HardwareKeyboardBar(
                         activeLayout = activeLayout,
                         suggestions = activeSuggestions,
+                        inlineAutofillItems = inlineAutofillItems,
                         selectedCandidateIndex = hardwareCandidateIndex,
                         navBarBottomInset = navBarBottomDp,
                         onCandidateSelect = ::handleCandidateSelect,
@@ -1144,6 +1159,7 @@ class KiebordService : InputMethodService() {
                     onSpacebarTrackpadMove = ::handleSpacebarTrackpadMove,
                     onSpacebarTrackpadEnd = ::handleSpacebarTrackpadEnd,
                     suggestions = activeSuggestions,
+                    inlineAutofillItems = inlineAutofillItems,
                     selectedCandidateIndex = hardwareCandidateIndex,
                     suggestionBarMode = preferencesState.suggestionBarMode,
                     onCandidateSelect = ::handleCandidateSelect,
@@ -1517,6 +1533,57 @@ class KiebordService : InputMethodService() {
         voiceSessionTracker.reset()
     }
 
+    // ---- Inline autofill (password / credential chips) ----
+
+    override fun onCreateInlineSuggestionsRequest(
+        uiExtras: Bundle
+    ): InlineSuggestionsRequest? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return try {
+            // Chip pill matches the toolbar pills: key background
+            // composited over the container (translucent key colours
+            // must not be treated as opaque), toolbar foreground text.
+            val container = colorScheme.containerBackground
+            val keyBg = colorScheme.keyBackground
+            val chipBg = if (keyBg.alpha >= 0.99f) {
+                keyBg
+            } else {
+                val a = keyBg.alpha.coerceIn(0f, 1f)
+                Color(
+                    red = keyBg.red * a + container.red * (1f - a),
+                    green = keyBg.green * a + container.green * (1f - a),
+                    blue = keyBg.blue * a + container.blue * (1f - a),
+                    alpha = 1f
+                )
+            }
+            val title = colorScheme.effectiveToolbarForeground
+            InlineAutofill.createRequest(
+                context = this,
+                chipBackgroundArgb = chipBg.toArgb(),
+                titleArgb = title.toArgb(),
+                subtitleArgb = title.copy(alpha = 0.7f).toArgb()
+            )
+        } catch (_: Throwable) {
+            // Returning null makes the system fall back to the classic
+            // autofill dropdown instead of losing autofill entirely.
+            null
+        }
+    }
+
+    override fun onInlineSuggestionsResponse(
+        response: InlineSuggestionsResponse
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        inlineAutofillItems = InlineAutofill.itemsFromResponse(response)
+        return true
+    }
+
+    private fun clearInlineAutofill() {
+        if (inlineAutofillItems.isNotEmpty()) {
+            inlineAutofillItems = emptyList()
+        }
+    }
+
     override fun onWindowHidden() {
         stopVoiceTypingSession()
         resetSwipeDeleteState()
@@ -1527,6 +1594,9 @@ class KiebordService : InputMethodService() {
     }
 
     override fun onFinishInput() {
+        // Autofill chips belong to the field being left; never carry
+        // a credential chip into the next app/field.
+        clearInlineAutofill()
         // Leaving a password/incognito field: capture gate must not
         // stay armed, or the next normal copy is hash-marked
         // suppressed and permanently blocked from history.
@@ -1919,6 +1989,10 @@ class KiebordService : InputMethodService() {
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        // New field (not a restart of the same one): drop any chips
+        // from the previous editor before the system sends fresh
+        // inline suggestions for this field.
+        if (!restarting) clearInlineAutofill()
         currentEditorInfoState = attribute
         sessionInitializedInOnStartInput = false
         if (::hardwareKeyboardDetector.isInitialized) {
@@ -2184,6 +2258,7 @@ class KiebordService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        clearInlineAutofill()
         gestureCommitJob?.cancel()
         recentScreenshotManager.stopObserving()
         translatorComposingActive = false

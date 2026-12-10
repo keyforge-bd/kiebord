@@ -32,6 +32,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codepotro.borno.common.model.KeyboardLayoutDef
 import com.codepotro.borno.data.prefs.KiebordPreferences
+import com.codepotro.borno.feature.ime.autofill.InlineAutofillItem
+import com.codepotro.borno.feature.ime.ui.autofill.InlineAutofillStrip
 import com.codepotro.borno.feature.ime.ui.suggestion.SuggestionCandidate
 import com.codepotro.borno.feature.ime.ui.suggestion.SuggestionStripView
 import com.codepotro.borno.theme.KiebordTheme
@@ -43,6 +45,7 @@ import com.codepotro.borno.theme.effectiveToolbarForeground
 fun HardwareKeyboardBar(
     activeLayout: KeyboardLayoutDef,
     suggestions: List<SuggestionCandidate>,
+    inlineAutofillItems: List<InlineAutofillItem> = emptyList(),
     selectedCandidateIndex: Int = -1,
     navBarBottomInset: Dp,
     onCandidateSelect: (SuggestionCandidate) -> Unit,
@@ -110,7 +113,14 @@ fun HardwareKeyboardBar(
                     .fillMaxHeight(),
                 contentAlignment = Alignment.CenterStart
             ) {
-                if (suggestions.isNotEmpty()) {
+                if (inlineAutofillItems.isNotEmpty()) {
+                    // Claimed inline autofill must stay visible here
+                    // too, or the fill is lost in compact-bar mode.
+                    InlineAutofillStrip(
+                        items = inlineAutofillItems,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else if (suggestions.isNotEmpty()) {
                     SuggestionStripView(
                         candidates = suggestions,
                         onCandidateClick = onCandidateSelect,

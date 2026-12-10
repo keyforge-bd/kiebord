@@ -113,6 +113,9 @@ dependencies {
     implementation(libs.androidx.compose.material.icons)
     implementation(libs.androidx.emoji2.emojipicker)
     implementation(libs.androidx.emoji2)
+    // Inline autofill (password/credential chips in the toolbar row):
+    // style bundle helpers for the API-30+ inline suggestions UI.
+    implementation(libs.androidx.autofill)
     // On-device translation only (ML Kit); language packs download on demand.
     implementation("com.google.mlkit:translate:17.0.3")
 

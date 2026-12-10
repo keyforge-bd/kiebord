@@ -152,6 +152,8 @@ import com.codepotro.borno.feature.ime.ui.suggestion.ExpandedSuggestionsPanelVie
 import com.codepotro.borno.feature.ime.ui.suggestion.SuggestionCandidate
 import com.codepotro.borno.feature.ime.ui.suggestion.SuggestionLongPressDialog
 import com.codepotro.borno.feature.ime.ui.suggestion.SuggestionStripView
+import com.codepotro.borno.feature.ime.autofill.InlineAutofillItem
+import com.codepotro.borno.feature.ime.ui.autofill.InlineAutofillStrip
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -387,6 +389,7 @@ fun KeyboardRootView(
     defaultOneHandedMode: String = "OFF",
     onOneHandedModeChange: ((String) -> Unit)? = null,
     suggestions: List<SuggestionCandidate> = emptyList(),
+    inlineAutofillItems: List<InlineAutofillItem> = emptyList(),
     selectedCandidateIndex: Int = -1,
     suggestionBarMode: String = KiebordPreferences.SUGGESTION_BAR_MODE_SCROLLABLE,
     onCandidateSelect: (SuggestionCandidate) -> Unit = {},
@@ -2249,7 +2252,7 @@ fun KeyboardRootView(
                         else -> suggestions
                     }
 
-                    // 2. Main content: Voice Typing Status OR Suggestion Strip OR Quick Paste/Undo Pill OR Toolbar Options
+                    // 2. Main content: Voice Typing Status OR Inline Autofill OR Suggestion Strip OR Quick Paste/Undo Pill OR Toolbar Options
                     if (voiceInputState is VoiceInputState.Listening) {
                         VoiceTypingCenterBar(
                             statusText = voiceInputState.statusText,
@@ -2260,6 +2263,24 @@ fun KeyboardRootView(
                                 .weight(1f)
                                 .fillMaxHeight()
                         )
+                    } else if (inlineAutofillItems.isNotEmpty()) {
+                        // Password/credential chips from the system
+                        // autofill service, in the same toolbar row
+                        // (no height change). They outrank suggestions
+                        // and pills: in a password field those are
+                        // suppressed anyway, and hiding a claimed
+                        // autofill chip would lose the fill entirely
+                        // (no dropdown fallback once inline is used).
+                        InlineAutofillStrip(
+                            items = inlineAutofillItems,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .padding(horizontal = 4.dp)
+                        )
+                        if (trailingBalanceWidth > 0.dp) {
+                            Spacer(modifier = Modifier.width(trailingBalanceWidth))
+                        }
                     } else if (!isGesturing && !isToolbarOptionsVisible && !isToolsDrawerOpen &&
                         !isPasswordField && !isIncognitoMode &&
                         recentScreenshotManager?.pendingScreenshot != null
