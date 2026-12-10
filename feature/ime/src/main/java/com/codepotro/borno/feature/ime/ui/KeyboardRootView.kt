@@ -167,11 +167,6 @@ import com.codepotro.borno.theme.ThemeColorUtils
 import com.codepotro.borno.theme.effectiveToolbarBackground
 import com.codepotro.borno.theme.effectiveToolbarForeground
 
-sealed class UndoRedoPillState {
-    data class CanUndo(val text: String, val isPaste: Boolean = false, val isBatchDelete: Boolean = false) : UndoRedoPillState()
-    data class CanRedo(val text: String, val isPaste: Boolean = false, val isBatchDelete: Boolean = false) : UndoRedoPillState()
-}
-
 fun resolveEffectiveKey(
     key: KeyDef,
     displayLayout: KeyboardLayoutDef,
@@ -239,7 +234,6 @@ fun KeyboardRootView(
     onSetMapping: (String) -> Unit = {},
     clipboardManager: SandboxedClipboardManager? = null,
     onPasteClip: (String) -> Unit = {},
-    onDeleteExactTextBeforeCursor: (String) -> Boolean = { false },
     recentScreenshotManager: RecentScreenshotManager? = null,
     onScreenshotTap: () -> Unit = {},
     onScreenshotItemTap: (com.codepotro.borno.feature.ime.screenshot.RecentScreenshot) -> Unit = {},
@@ -273,7 +267,11 @@ fun KeyboardRootView(
     onTranslateOpenChange: (Boolean) -> Unit = {},
     onTranslatorVoiceSinkChange: (((String, Boolean) -> Unit)?) -> Unit = {},
     onOpenClipboardSettings: () -> Unit = {},
-    lastDeletedBatch: String? = null,
+    historyCanUndo: Boolean = false,
+    historyCanRedo: Boolean = false,
+    undoChipsUntilMs: Long = 0L,
+    onHistoryUndo: () -> Unit = {},
+    onHistoryRedo: () -> Unit = {},
     onGestureCommit: (List<Offset>, List<KeyCentroid>, Float) -> Unit = { _, _, _ -> },
     onGestureLivePredict: ((List<Offset>, List<KeyCentroid>, Float) -> String?)? = null,
     initialRowHeight: Dp? = null,
@@ -1019,7 +1017,21 @@ fun KeyboardRootView(
     } else null
     val context = LocalContext.current
     var isClipboardOpen by remember { mutableStateOf(false) }
-    var undoActionPillState by remember { mutableStateOf<UndoRedoPillState?>(null) }
+    // Gboard-style Undo/Redo chips in the suggestion bar: shown for a
+    // few seconds after a batch delete / paste / undo / redo, then the
+    // toolbar/suggestions return. Typing dismisses them at once.
+    var undoChipsDismissed by remember(undoChipsUntilMs) { mutableStateOf(false) }
+    var undoChipsVisible by remember(undoChipsUntilMs) {
+        mutableStateOf(undoChipsUntilMs > android.os.SystemClock.uptimeMillis())
+    }
+    LaunchedEffect(undoChipsUntilMs) {
+        val remaining = undoChipsUntilMs - android.os.SystemClock.uptimeMillis()
+        if (remaining > 0) {
+            undoChipsVisible = true
+            delay(remaining)
+        }
+        undoChipsVisible = false
+    }
     val quickPasteClip = clipboardManager?.quickPasteClip
 
     LaunchedEffect(quickPasteClip, copyPreviewDurationSec) {
@@ -1029,23 +1041,9 @@ fun KeyboardRootView(
         }
     }
 
-    LaunchedEffect(undoActionPillState) {
-        if (undoActionPillState != null) {
-            delay(8000)
-            undoActionPillState = null
-        }
-    }
-
     LaunchedEffect(isClipboardOpen) {
         if (isClipboardOpen) {
             clipboardManager?.syncFromSystemClipboard(context)
-        }
-    }
-
-    LaunchedEffect(lastDeletedBatch) {
-        if (!lastDeletedBatch.isNullOrEmpty()) {
-            undoActionPillState = UndoRedoPillState.CanUndo(text = lastDeletedBatch, isBatchDelete = true)
-            clipboardManager?.clearQuickPaste()
         }
     }
 
@@ -1239,7 +1237,6 @@ fun KeyboardRootView(
             emojiSearchQuery = ""
             isTextEditOpen = false
             isClipboardOpen = false
-            undoActionPillState = null
             isResizerOpen = false
             isSuggestionsExpanded = false
             isLanguagePickerOpen = false
@@ -1683,7 +1680,6 @@ fun KeyboardRootView(
                 onClipClick = { clip ->
                     onPasteClip(clip.text)
                     clipboardManager?.clearQuickPaste()
-                    undoActionPillState = UndoRedoPillState.CanUndo(text = clip.text, isPaste = true)
                 },
                 onTogglePin = { clip -> clipboardManager?.togglePin(clip) },
                 onDeleteClip = { clip -> clipboardManager?.deleteClip(clip) },
@@ -2038,13 +2034,93 @@ fun KeyboardRootView(
                         if (trailingBalanceWidth > 0.dp) {
                             Spacer(modifier = Modifier.width(trailingBalanceWidth))
                         }
+                    } else if (!isGesturing && !isToolbarOptionsVisible && !isToolsDrawerOpen &&
+                        !isPasswordField && !isIncognitoMode &&
+                        undoChipsVisible && !undoChipsDismissed &&
+                        (historyCanUndo || historyCanRedo)
+                    ) {
+                        // Gboard-style Undo + Redo chips in the suggestion
+                        // bar (both always shown, grey when unavailable).
+                        val pillHeight = (35 * scaleFactor).coerceIn(24f, 40f).dp
+                        val pillFontSize = (14 * scaleFactor).coerceIn(10f, 15f).sp
+                        val undoIconSize = (24 * scaleFactor).coerceIn(16f, 26f).dp
+                        val pillPaddingH = (14 * scaleFactor).coerceIn(8f, 16f).dp
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy((10 * scaleFactor).coerceIn(6f, 12f).dp, Alignment.CenterHorizontally)
+                        ) {
+                            val undoFg = if (historyCanUndo) colorScheme.keyForeground
+                                else colorScheme.keyForeground.copy(alpha = 0.35f)
+                            Row(
+                                modifier = Modifier
+                                    .height(pillHeight)
+                                    .clip(CircleShape)
+                                    .background(colorScheme.keyBackground)
+                                    .clickable(enabled = historyCanUndo) { onHistoryUndo() }
+                                    .padding(horizontal = pillPaddingH),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_undo),
+                                    contentDescription = "Undo",
+                                    tint = undoFg,
+                                    modifier = Modifier.size(undoIconSize)
+                                )
+                                Text(
+                                    text = "Undo",
+                                    color = undoFg,
+                                    fontSize = pillFontSize,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            val redoBaseFg = ThemeColorUtils.ensureContrast(
+                                foreground = colorScheme.actionKeyForeground,
+                                background = colorScheme.actionKeyBackground,
+                                minContrast = 4.0f
+                            )
+                            val redoFg = if (historyCanRedo) redoBaseFg
+                                else redoBaseFg.copy(alpha = 0.35f)
+                            Row(
+                                modifier = Modifier
+                                    .height(pillHeight)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (historyCanRedo) colorScheme.actionKeyBackground
+                                        else colorScheme.keyBackground
+                                    )
+                                    .clickable(enabled = historyCanRedo) { onHistoryRedo() }
+                                    .padding(horizontal = pillPaddingH),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_redo),
+                                    contentDescription = "Redo",
+                                    tint = redoFg,
+                                    modifier = Modifier.size(undoIconSize)
+                                )
+                                Text(
+                                    text = "Redo",
+                                    color = redoFg,
+                                    fontSize = pillFontSize,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        if (trailingBalanceWidth > 0.dp) {
+                            Spacer(modifier = Modifier.width(trailingBalanceWidth))
+                        }
                     } else if (displayedSuggestions.isNotEmpty() && !isToolbarOptionsVisible && !isToolsDrawerOpen) {
                         SuggestionStripView(
                             candidates = displayedSuggestions,
                             onCandidateClick = { candidate ->
                                 isSuggestionsExpanded = false
-                                undoActionPillState = null
-                                clipboardManager?.clearQuickPaste()
+                                                    clipboardManager?.clearQuickPaste()
                                 if (isTranslateOpen) insertTranslateSource(candidate.text + " ") else onCandidateSelect(candidate)
                             },
                             onCandidateLongClick = { candidate ->
@@ -2073,7 +2149,7 @@ fun KeyboardRootView(
                                 .weight(1f)
                                 .fillMaxHeight()
                         )
-                    } else if (!isGesturing && !isToolbarOptionsVisible && !isToolsDrawerOpen && !isPasswordField && !isIncognitoMode && (quickPasteClip != null || undoActionPillState != null)) {
+                    } else if (!isGesturing && !isToolbarOptionsVisible && !isToolsDrawerOpen && !isPasswordField && !isIncognitoMode && quickPasteClip != null) {
                         val pillHeight = (35 * scaleFactor).coerceIn(24f, 40f).dp
                         val pillFontSize = (14 * scaleFactor).coerceIn(10f, 15f).sp
                         val pillIconSize = (18 * scaleFactor).coerceIn(12f, 20f).dp
@@ -2087,7 +2163,6 @@ fun KeyboardRootView(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy((10 * scaleFactor).coerceIn(6f, 12f).dp, Alignment.CenterHorizontally)
                         ) {
-                            // SHOW ONLY ONE PILL AT A TIME (never beside each other)
                             if (quickPasteClip != null) {
                                 val textToPaste = quickPasteClip.text
                                 val ellipsized = if (textToPaste.length > 20) textToPaste.take(20) + "…" else textToPaste
@@ -2099,7 +2174,6 @@ fun KeyboardRootView(
                                         .clickable {
                                             onPasteClip(textToPaste)
                                             clipboardManager?.clearQuickPaste()
-                                            undoActionPillState = UndoRedoPillState.CanUndo(text = textToPaste, isPaste = true)
                                         }
                                         .padding(horizontal = pillPaddingH),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -2119,94 +2193,6 @@ fun KeyboardRootView(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                }
-                            } else if (undoActionPillState != null) {
-                                when (val state = undoActionPillState!!) {
-                                    is UndoRedoPillState.CanUndo -> {
-                                        Row(
-                                            modifier = Modifier
-                                                .height(pillHeight)
-                                                .clip(CircleShape)
-                                                .background(colorScheme.keyBackground)
-                                                .clickable {
-                                                    if (state.isBatchDelete) {
-                                                        onPasteClip(state.text)
-                                                    } else if (!onDeleteExactTextBeforeCursor(state.text)) {
-                                                        // Editor undo is app-dependent
-                                                        // (many chat apps ignore it);
-                                                        // deleting the pasted text
-                                                        // ourselves always works.
-                                                        onTextAction(TextAction.UNDO, false)
-                                                    }
-                                                    undoActionPillState = UndoRedoPillState.CanRedo(
-                                                        text = state.text,
-                                                        isPaste = state.isPaste,
-                                                        isBatchDelete = state.isBatchDelete
-                                                    )
-                                                }
-                                                .padding(horizontal = pillPaddingH),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                        ) {
-                                            Icon(
-                                                painter = painterResource(id = R.drawable.ic_undo),
-                                                contentDescription = "Undo",
-                                                tint = colorScheme.keyForeground,
-                                                modifier = Modifier.size(undoIconSize)
-                                            )
-                                            Text(
-                                                text = "Undo",
-                                                color = colorScheme.keyForeground,
-                                                fontSize = pillFontSize,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
-                                    is UndoRedoPillState.CanRedo -> {
-                                        val redoFg = ThemeColorUtils.ensureContrast(
-                                            foreground = colorScheme.actionKeyForeground,
-                                            background = colorScheme.actionKeyBackground,
-                                            minContrast = 4.0f
-                                        )
-                                        Row(
-                                            modifier = Modifier
-                                                .height(pillHeight)
-                                                .clip(CircleShape)
-                                                .background(colorScheme.actionKeyBackground)
-                                                .clickable {
-                                                    if (state.isBatchDelete) {
-                                                        if (!onDeleteExactTextBeforeCursor(state.text)) {
-                                                            onTextAction(TextAction.UNDO, false)
-                                                        }
-                                                    } else {
-                                                        // Re-paste instead of editor
-                                                        // redo, which many apps ignore.
-                                                        onPasteClip(state.text)
-                                                    }
-                                                    undoActionPillState = UndoRedoPillState.CanUndo(
-                                                        text = state.text,
-                                                        isPaste = state.isPaste,
-                                                        isBatchDelete = state.isBatchDelete
-                                                    )
-                                                }
-                                                .padding(horizontal = pillPaddingH),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                        ) {
-                                            Icon(
-                                                painter = painterResource(id = R.drawable.ic_redo),
-                                                contentDescription = "Redo",
-                                                tint = redoFg,
-                                                modifier = Modifier.size(undoIconSize)
-                                            )
-                                            Text(
-                                                text = "Redo",
-                                                color = redoFg,
-                                                fontSize = pillFontSize,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -2322,8 +2308,7 @@ fun KeyboardRootView(
                         if (moreKeysState != null) {
                             moreKeysState = null
                         }
-                        undoActionPillState = null
-                        clipboardManager?.clearQuickPaste()
+                                    clipboardManager?.clearQuickPaste()
                         onKeyPress(keyDef)
                     }
 

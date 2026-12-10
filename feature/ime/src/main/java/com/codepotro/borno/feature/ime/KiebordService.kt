@@ -1,5 +1,7 @@
 package com.codepotro.borno.feature.ime
 
+import com.codepotro.borno.feature.ime.history.EditHistory
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
@@ -378,7 +380,16 @@ class KiebordService : InputMethodService() {
     private var selectionAnchor: Int? = null
     private var selectionCursor: Int? = null
     private var inputSessionId by mutableIntStateOf(0)
-    private var lastDeletedBatchState by mutableStateOf<String?>(null)
+    // Gboard-style multi-step undo/redo history (see EditHistory).
+    private val editHistory = EditHistory()
+    private var historyCanUndo by mutableStateOf(false)
+    private var historyCanRedo by mutableStateOf(false)
+    private var undoChipsUntilMs by mutableStateOf(0L)
+    private var historyBaseline: String? = null
+    private var historyEditorKey: String? = null
+    private var lastHistoryRecordMs: Long = 0L
+    private var applyingHistory: Boolean = false
+    private var historyCaptureDepth: Int = 0
     private var isBornoEasyKarMode by mutableStateOf(false)
     private var bornoEasyTypedCluster by mutableStateOf("")
 
@@ -1022,9 +1033,11 @@ class KiebordService : InputMethodService() {
                         try { currentInputConnection?.getTextBeforeCursor(500, 0)?.toString() ?: "" } catch (_: Exception) { "" }
                     },
                     onInsertText = { text ->
-                        finishComposing()
-                        currentInputConnection?.commitText(text, 1)
-                        updateSuggestions()
+                        captureEdit {
+                            finishComposing()
+                            currentInputConnection?.commitText(text, 1)
+                            updateSuggestions()
+                        }
                     },
                     onTranslateComposing = { text ->
                         // Gboard-style live translation in the send box.
@@ -1051,12 +1064,15 @@ class KiebordService : InputMethodService() {
                         }
                     },
                     onTranslateCommit = {
-                        translatorComposingActive = false
-                        lastTranslatorComposingText = ""
-                        try { currentInputConnection?.finishComposingText() } catch (_: Throwable) {}
-                        try { updateSuggestions() } catch (_: Throwable) {}
+                        captureEdit {
+                            translatorComposingActive = false
+                            lastTranslatorComposingText = ""
+                            try { currentInputConnection?.finishComposingText() } catch (_: Throwable) {}
+                            try { updateSuggestions() } catch (_: Throwable) {}
+                        }
                     },
                     onTranslateCancel = {
+                        historyBaseline = null
                         translatorComposingActive = false
                         lastTranslatorComposingText = ""
                         try {
@@ -1064,34 +1080,27 @@ class KiebordService : InputMethodService() {
                             currentInputConnection?.finishComposingText()
                         } catch (_: Throwable) {}
                     },
-                    onTranslateOpenChange = { open -> translatorOpen = open },
+                    onTranslateOpenChange = { open ->
+                        translatorOpen = open
+                        if (open) freezeHistoryBaseline()
+                    },
                     onTranslatorVoiceSinkChange = { sink -> translatorVoiceSink = sink },
                     onPasteClip = { clipText ->
-                        val ic = currentInputConnection
-                        finishComposing()
-                        lastGestureCommittedWord = ""
-                        isGestureAlternativeActive = false
-                        ic?.commitText(clipText, 1)
-                        updateSuggestions()
-                    },
-                    onDeleteExactTextBeforeCursor = { text ->
-                        val ic = currentInputConnection
-                        if (ic == null || text.isEmpty()) {
-                            false
-                        } else {
+                        captureEdit(showChips = true) {
+                            val ic = currentInputConnection
                             finishComposing()
-                            val before = ic.getTextBeforeCursor(text.length, 0)?.toString()
-                            if (before == text) {
-                                ic.deleteSurroundingText(text.length, 0)
-                                updateSuggestions()
-                                true
-                            } else {
-                                false
-                            }
+                            lastGestureCommittedWord = ""
+                            isGestureAlternativeActive = false
+                            ic?.commitText(clipText, 1)
+                            updateSuggestions()
                         }
                     },
                     onOpenClipboardSettings = ::openClipboardSettings,
-                    lastDeletedBatch = lastDeletedBatchState,
+                    historyCanUndo = historyCanUndo,
+                    historyCanRedo = historyCanRedo,
+                    undoChipsUntilMs = undoChipsUntilMs,
+                    onHistoryUndo = { performHistoryUndo() },
+                    onHistoryRedo = { performHistoryRedo() },
                     onGestureCommit = ::handleGestureCommit,
                     onGestureLivePredict = ::predictLiveGestureCandidate,
                     gestureTypingEnabled = preferencesState.gestureTypingEnabled && activeLayout.isQwertyBased(),
@@ -1277,6 +1286,10 @@ class KiebordService : InputMethodService() {
 
     private fun applyVoiceEdit(edit: VoiceTextEdit) {
         if (edit.isNoOp) return
+        captureEdit { applyVoiceEditInternal(edit) }
+    }
+
+    private fun applyVoiceEditInternal(edit: VoiceTextEdit) {
         val ic = currentInputConnection ?: return
         isApplyingVoiceEdit = true
         try {
@@ -1310,7 +1323,6 @@ class KiebordService : InputMethodService() {
         stopVoiceTypingSession()
         resetSwipeDeleteState()
         finishComposing()
-        lastDeletedBatchState = null
         super.onWindowHidden()
         navBarInsetBottomPx = 0
         lifecycleOwner.onStop()
@@ -1340,12 +1352,202 @@ class KiebordService : InputMethodService() {
             InputModeResolver.isPasswordField(info) || InputModeResolver.isIncognitoMode(info)
     }
 
+
+    // ---- Undo/redo history (Gboard-style, multi-step) ----
+
+    private fun historyEnabled(): Boolean {
+        val info = currentEditorInfoState ?: currentInputEditorInfo
+        return !InputModeResolver.isPasswordField(info) &&
+            !InputModeResolver.isIncognitoMode(info) &&
+            !InputModeResolver.isDirectCommit(info)
+    }
+
+    private fun isComposingActiveForHistory(): Boolean =
+        composingBuffer.isNotEmpty() || transliterationManager.isComposing ||
+            translatorComposingActive
+
+    private fun historySnapshot(): String? {
+        val ic = currentInputConnection ?: return null
+        return try {
+            val before = ic.getTextBeforeCursor(1200, 0)?.toString() ?: ""
+            val selected = ic.getSelectedText(0)?.toString() ?: ""
+            val after = ic.getTextAfterCursor(300, 0)?.toString() ?: ""
+            before + selected + after
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun publishHistory(showChips: Boolean = false) {
+        historyCanUndo = editHistory.canUndo
+        historyCanRedo = editHistory.canRedo
+        if (showChips && (historyCanUndo || historyCanRedo)) {
+            undoChipsUntilMs = SystemClock.uptimeMillis() + 8000L
+        }
+    }
+
+    private fun freezeHistoryBaseline() {
+        if (historyEnabled() && historyBaseline == null) {
+            historyBaseline = historySnapshot()
+        }
+    }
+
+    /**
+     * Runs one edit and records it in the undo history by diffing the
+     * editor snapshot around it. While a composing region is active the
+     * baseline stays frozen at the pre-word state, so the finished word
+     * (space/candidate/gesture commit) records as one op.
+     */
+    private fun <T> captureEdit(showChips: Boolean = false, block: () -> T): T {
+        if (!historyEnabled() || applyingHistory || historyCaptureDepth > 0) return block()
+        historyCaptureDepth++
+        try {
+            return captureEditInternal(showChips, block)
+        } finally {
+            historyCaptureDepth--
+        }
+    }
+
+    private fun <T> captureEditInternal(showChips: Boolean, block: () -> T): T {
+        val before = historySnapshot() ?: return block()
+        val result = block()
+        if (isComposingActiveForHistory()) {
+            if (historyBaseline == null) historyBaseline = before
+            return result
+        }
+        val base = historyBaseline ?: before
+        historyBaseline = null
+        val after = historySnapshot() ?: return result
+        val op = EditHistory.diff(base, after) ?: return result
+        val now = SystemClock.uptimeMillis()
+        if (now - lastHistoryRecordMs > 4000L) editHistory.breakBurst()
+        if (editHistory.record(op)) {
+            lastHistoryRecordMs = now
+            publishHistory(showChips)
+        }
+        return result
+    }
+
+    private fun textBeforeCursorEndsWith(text: String): Boolean {
+        if (text.isEmpty()) return true
+        val ic = currentInputConnection ?: return false
+        return try {
+            ic.getTextBeforeCursor(text.length, 0)?.toString() == text
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun contextMatches(context: String): Boolean {
+        if (context.isEmpty()) {
+            // Edit was at the very start of the snapshot window; only
+            // trust it when the cursor really is at the document start.
+            return (currentInputConnection?.getTextBeforeCursor(1, 0)?.length ?: 0) == 0
+        }
+        return textBeforeCursorEndsWith(context)
+    }
+
+    private fun performHistoryUndo(): Boolean {
+        val ic = currentInputConnection ?: return false
+        if (!historyEnabled()) return false
+        if (isComposingActiveForHistory()) captureEdit { finishComposing() }
+        applyingHistory = true
+        try {
+            while (true) {
+                val op = editHistory.peekUndo() ?: return false
+                val ok = if (op.inserted.isNotEmpty()) {
+                    textBeforeCursorEndsWith(op.inserted)
+                } else {
+                    contextMatches(op.contextBefore)
+                }
+                if (!ok) {
+                    // Cursor moved away from this edit; drop the stale
+                    // op instead of deleting/inserting at the wrong place.
+                    editHistory.discardTopUndo()
+                    continue
+                }
+                ic.beginBatchEdit()
+                try {
+                    if (op.inserted.isNotEmpty()) {
+                        ic.deleteSurroundingText(op.inserted.length, 0)
+                    }
+                    if (op.deleted.isNotEmpty()) {
+                        ic.commitText(op.deleted, 1)
+                    }
+                } finally {
+                    ic.endBatchEdit()
+                }
+                editHistory.commitUndo()
+                historyBaseline = null
+                publishHistory(showChips = true)
+                updateSuggestions()
+                return true
+            }
+        } finally {
+            applyingHistory = false
+        }
+    }
+
+    private fun performHistoryRedo(): Boolean {
+        val ic = currentInputConnection ?: return false
+        if (!historyEnabled()) return false
+        if (isComposingActiveForHistory()) captureEdit { finishComposing() }
+        applyingHistory = true
+        try {
+            while (true) {
+                val op = editHistory.peekRedo() ?: return false
+                val ok = if (op.deleted.isNotEmpty()) {
+                    textBeforeCursorEndsWith(op.deleted)
+                } else {
+                    contextMatches(op.contextBefore)
+                }
+                if (!ok) {
+                    editHistory.discardTopRedo()
+                    continue
+                }
+                ic.beginBatchEdit()
+                try {
+                    if (op.deleted.isNotEmpty()) {
+                        ic.deleteSurroundingText(op.deleted.length, 0)
+                    }
+                    if (op.inserted.isNotEmpty()) {
+                        ic.commitText(op.inserted, 1)
+                    }
+                } finally {
+                    ic.endBatchEdit()
+                }
+                editHistory.commitRedo()
+                historyBaseline = null
+                publishHistory(showChips = true)
+                updateSuggestions()
+                return true
+            }
+        } finally {
+            applyingHistory = false
+        }
+    }
+
     private fun initializeInputSession(info: EditorInfo?, restarting: Boolean) {
         currentEditorInfoState = info
         updateClipboardCaptureGate(info)
+        // Undo history belongs to one editor field (Gboard keeps it
+        // across keyboard hide/show in the same field, drops it when
+        // leaving the app/field). Password/incognito never record.
+        val editorKey = info?.let {
+            "${it.packageName}|${it.fieldId}|${it.inputType}"
+        }
+        if (editorKey != historyEditorKey ||
+            InputModeResolver.isPasswordField(info) ||
+            InputModeResolver.isIncognitoMode(info)
+        ) {
+            editHistory.clear()
+            historyBaseline = null
+            undoChipsUntilMs = 0L
+            publishHistory()
+        }
+        historyEditorKey = editorKey
         // A pending gesture decode belongs to the previous field.
         gestureCommitJob?.cancel()
-        lastDeletedBatchState = null
         val isPass = InputModeResolver.isPasswordField(info)
         if (PredefinedLayouts.isBornoEasy(activeLayout.id) && !isPass) {
             val before = currentInputConnection?.getTextBeforeCursor(10, 0)?.toString() ?: ""
@@ -1760,7 +1962,6 @@ class KiebordService : InputMethodService() {
         symbolModeAutoReturn.reset()
         lastKnownSelStart = -1
         lastKnownSelEnd = -1
-        lastDeletedBatchState = null
         super.onFinishInputView(finishingInput)
         if (::voiceInputManager.isInitialized) {
             voiceInputManager.stop()
@@ -2245,6 +2446,16 @@ class KiebordService : InputMethodService() {
     }
 
     private fun handleKeyTap(key: KeyDef) {
+        if (key.type == KeyType.CHARACTER || key.type == KeyType.DELETE ||
+            key.type == KeyType.SPACE || key.type == KeyType.ACTION
+        ) {
+            captureEdit { handleKeyTapInternal(key) }
+        } else {
+            handleKeyTapInternal(key)
+        }
+    }
+
+    private fun handleKeyTapInternal(key: KeyDef) {
         isSpacebarTrackpadActive = false
         isDeleteLongPressActive = false
         cursorMoveRecomposeJob?.cancel()
@@ -2272,8 +2483,7 @@ class KiebordService : InputMethodService() {
 
         when (key.type) {
             KeyType.CHARACTER -> {
-                lastDeletedBatchState = null
-                val effectiveShift = when {
+                        val effectiveShift = when {
                     !activeLayout.hasShiftKey() || isDedicatedNumberKey(key) -> ShiftState.UNSHIFTED
                     else -> shiftState
                 }
@@ -2929,6 +3139,10 @@ class KiebordService : InputMethodService() {
     }
 
     private fun handleKeyLongPress(key: KeyDef) {
+        captureEdit { handleKeyLongPressInternal(key) }
+    }
+
+    private fun handleKeyLongPressInternal(key: KeyDef) {
         if (key.type == KeyType.SWITCH_LANGUAGE || key.type == KeyType.EMOJI) {
             return
         }
@@ -3032,6 +3246,7 @@ class KiebordService : InputMethodService() {
         }
         if (!isSwipeDeleting) {
             isSwipeDeleting = true
+            freezeHistoryBaseline()
             finishComposing()
             val req = ExtractedTextRequest().apply { token = 0; flags = 0 }
             val ext = ic.getExtractedText(req, 0)
@@ -3077,6 +3292,10 @@ class KiebordService : InputMethodService() {
     }
 
     private fun handleDeleteSwipeEnd() {
+        captureEdit(showChips = true) { handleDeleteSwipeEndInternal() }
+    }
+
+    private fun handleDeleteSwipeEndInternal() {
         val wasSwipeDeleting = isSwipeDeleting
         resetSwipeDeleteState()
         val ic = currentInputConnection ?: return
@@ -3099,13 +3318,13 @@ class KiebordService : InputMethodService() {
                 } finally {
                     ic.endBatchEdit()
                 }
-                lastDeletedBatchState = selectedText
-            }
+                }
             activeSuggestions = emptyList()
         }
     }
 
     private fun handleDeleteSwipeCancel() {
+        historyBaseline = null
         val wasSwipeDeleting = isSwipeDeleting
         val initialCursor = swipeDeleteInitialCursor
         val textLen = swipeDeleteInitialText.length
@@ -3120,6 +3339,10 @@ class KiebordService : InputMethodService() {
         }
     }
     private fun handleFastDelete() {
+        captureEdit(showChips = true) { handleFastDeleteInternal() }
+    }
+
+    private fun handleFastDeleteInternal() {
         val ic = currentInputConnection ?: return
         val editorInfo = currentEditorInfoState ?: currentInputEditorInfo
         if (InputModeResolver.isPasswordField(editorInfo) || PredefinedLayouts.isNumberLayout(activeLayout.id)) {
@@ -3146,7 +3369,6 @@ class KiebordService : InputMethodService() {
                 ic.deleteSurroundingText(textToDelete.length, 0)
             }
             ic.finishComposingText()
-            lastDeletedBatchState = textToDelete
         }
 
         if (isTransliterationLayout()) {
@@ -3166,6 +3388,7 @@ class KiebordService : InputMethodService() {
         try {
             if (!isDeleteLongPressActive) {
                 isDeleteLongPressActive = true
+                freezeHistoryBaseline()
                 cursorMoveRecomposeJob?.cancel()
                 cursorMoveRecomposeJob = null
                 deleteRecomposeJob?.cancel()
@@ -3229,6 +3452,7 @@ class KiebordService : InputMethodService() {
     private fun handleDeleteLongPressEnd() {
         if (!isDeleteLongPressActive) return
         isDeleteLongPressActive = false
+        captureEdit(showChips = true) { }
         suppressRecomposeUntilMs = SystemClock.uptimeMillis() + 250L
         deleteRecomposeJob?.cancel()
         deleteRecomposeJob = serviceScope.launch {
@@ -3542,6 +3766,23 @@ class KiebordService : InputMethodService() {
     }
 
     private fun handleTextAction(action: TextAction, isSelecting: Boolean): Boolean {
+        val mutating = action == TextAction.CUT || action == TextAction.PASTE ||
+            action == TextAction.DELETE_BACKWARD || action == TextAction.DELETE_FORWARD ||
+            action == TextAction.NEW_LINE
+        return if (mutating) {
+            captureEdit(showChips = action != TextAction.NEW_LINE) {
+                handleTextActionInternal(action, isSelecting)
+            }
+        } else {
+            if (action != TextAction.UNDO && action != TextAction.REDO) {
+                // Cursor/selection moves break the typing burst.
+                editHistory.breakBurst()
+            }
+            handleTextActionInternal(action, isSelecting)
+        }
+    }
+
+    private fun handleTextActionInternal(action: TextAction, isSelecting: Boolean): Boolean {
         val ic = currentInputConnection ?: return false
         val isCursorMoveOnly = !isSelecting && when (action) {
             TextAction.MOVE_LEFT,
@@ -4098,13 +4339,17 @@ class KiebordService : InputMethodService() {
             TextAction.UNDO -> {
                 selectionAnchor = null
                 selectionCursor = null
-                ic.performContextMenuAction(android.R.id.undo)
+                if (!performHistoryUndo()) {
+                    ic.performContextMenuAction(android.R.id.undo)
+                }
                 true
             }
             TextAction.REDO -> {
                 selectionAnchor = null
                 selectionCursor = null
-                ic.performContextMenuAction(android.R.id.redo)
+                if (!performHistoryRedo()) {
+                    ic.performContextMenuAction(android.R.id.redo)
+                }
                 true
             }
             TextAction.DELETE_BACKWARD -> {
@@ -4262,6 +4507,10 @@ class KiebordService : InputMethodService() {
     }
 
     private fun handleCandidateSelect(candidate: SuggestionCandidate) {
+        captureEdit { handleCandidateSelectInternal(candidate) }
+    }
+
+    private fun handleCandidateSelectInternal(candidate: SuggestionCandidate) {
         // Defensive: a stale suggestion must never commit into a
         // password/direct-commit field.
         val selectEditorInfo = currentEditorInfoState ?: currentInputEditorInfo
@@ -4273,7 +4522,6 @@ class KiebordService : InputMethodService() {
             return
         }
         performKeyFeedback()
-        lastDeletedBatchState = null
         if (PredefinedLayouts.isBornoEasy(activeLayout.id)) {
             isBornoEasyKarMode = false
             bornoEasyTypedCluster = ""
@@ -4585,7 +4833,7 @@ class KiebordService : InputMethodService() {
                     if (composingBuffer.isNotEmpty()) clearComposingState()
                     lastGestureCommittedWord = textToCommit
                     isGestureAlternativeActive = true
-                    ic?.commitText(textToCommit, 1)
+                    captureEdit { ic?.commitText(textToCommit, 1) }
                     if (shiftState == ShiftState.ONE_SHOT) {
                         shiftState = ShiftState.UNSHIFTED
                     }
