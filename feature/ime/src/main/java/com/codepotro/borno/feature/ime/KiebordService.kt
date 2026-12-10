@@ -402,6 +402,15 @@ class KiebordService : InputMethodService() {
     private var hardwareForceExpandSoftKeyboard by mutableStateOf(false)
     private var sessionInitializedInOnStartInput: Boolean = false
     private var hardwareKeyProcessorInstance: HardwareKeyEventProcessor? = null
+    // Highlighted suggestion for hardware Tab/Arrows candidate selection
+    // (-1 = none; Tab activates, Enter commits, Escape cancels).
+    private var hardwareCandidateIndex by mutableIntStateOf(-1)
+    // True only while a hardware Space press is being handled, so the
+    // double-space period follows the hardware setting, not the
+    // soft-keyboard one.
+    private var hardwareSpaceActive: Boolean = false
+    private var hardwareDoubleSpaceAllowed: Boolean = false
+    private var lastHardwarePrefsKey: String = ""
 
     private fun getOrCreateHardwareKeyProcessor(): HardwareKeyEventProcessor {
         return hardwareKeyProcessorInstance ?: HardwareKeyEventProcessor(createHardwareImeHost()).also {
@@ -418,7 +427,15 @@ class KiebordService : InputMethodService() {
     }
 
     private fun isCompactHardwareBarMode(): Boolean {
+        // Compact Suggestion Bar shows only when physical-keyboard
+        // support and the bar itself are on, and neither the
+        // Show On-Screen Keyboard setting, the system
+        // show-soft-with-hard-keyboard setting, nor the bar's own
+        // expand button asks for the full touch keyboard.
         return isHardwareKeyboardConnected &&
+            preferencesState.hardwareKeyboardEnabled &&
+            preferencesState.hardwareShowToolbar &&
+            !preferencesState.hardwareShowOnScreenKeyboard &&
             !hardwareForceExpandSoftKeyboard &&
             !isSystemShowSoftWithHardKeyboard()
     }
@@ -432,6 +449,18 @@ class KiebordService : InputMethodService() {
             get() = this@KiebordService.isTransliterationLayout()
         override val isM17nLayout: Boolean
             get() = this@KiebordService.isM17nLayout()
+        override val isHardwareKeyboardEnabled: Boolean
+            get() = preferencesState.hardwareKeyboardEnabled
+        override val hardwareLayoutSwitchShortcut: String
+            get() = preferencesState.hardwareLayoutSwitchShortcut
+        override val hardwareBanglaDigits: Boolean
+            get() = preferencesState.hardwareBanglaDigits
+        override val hardwareEnglishCompose: Boolean
+            get() = preferencesState.hardwareEnglishCompose
+        override val hardwareCandidateSelection: Boolean
+            get() = preferencesState.hardwareCandidateSelection
+        override val hardwareDoubleSpacePeriod: Boolean
+            get() = preferencesState.hardwareDoubleSpacePeriod
 
         override fun isPasswordOrNullInput(): Boolean {
             val info = currentEditorInfoState ?: currentInputEditorInfo
@@ -465,9 +494,52 @@ class KiebordService : InputMethodService() {
             )
         }
 
-        override fun handleHardwareSpace() {
-            lastSpaceTapTime = 0L
-            handleKeyTap(KeyDef(" ", type = KeyType.SPACE))
+        override fun handleHardwareSpace(allowDoubleSpacePeriod: Boolean) {
+            // Do not reset lastSpaceTapTime here: the SPACE branch uses
+            // it to spot the second quick Space. The flag makes that
+            // branch follow the hardware double-space setting.
+            hardwareSpaceActive = true
+            hardwareDoubleSpaceAllowed = allowDoubleSpacePeriod
+            try {
+                handleKeyTap(KeyDef(" ", type = KeyType.SPACE))
+            } finally {
+                hardwareSpaceActive = false
+                hardwareDoubleSpaceAllowed = false
+            }
+        }
+
+        override fun hardwareCandidateCount(): Int = activeSuggestions.size
+
+        override fun moveHardwareCandidateSelection(delta: Int): Boolean {
+            val count = activeSuggestions.size
+            if (count == 0) return false
+            hardwareCandidateIndex = if (hardwareCandidateIndex < 0) {
+                if (delta >= 0) 0 else count - 1
+            } else {
+                (hardwareCandidateIndex + delta).mod(count)
+            }
+            return true
+        }
+
+        override fun hasHardwareCandidateSelection(): Boolean =
+            hardwareCandidateIndex in activeSuggestions.indices
+
+        override fun commitHardwareCandidateSelection(): Boolean {
+            val candidate = activeSuggestions.getOrNull(hardwareCandidateIndex) ?: return false
+            hardwareCandidateIndex = -1
+            handleCandidateSelect(candidate)
+            return true
+        }
+
+        override fun clearHardwareCandidateSelection() {
+            hardwareCandidateIndex = -1
+        }
+
+        override fun selectHardwareCandidate(index: Int): Boolean {
+            val candidate = activeSuggestions.getOrNull(index) ?: return false
+            hardwareCandidateIndex = -1
+            handleCandidateSelect(candidate)
+            return true
         }
 
         override fun handleHardwareBackspace(): Boolean {
@@ -619,6 +691,28 @@ class KiebordService : InputMethodService() {
         serviceScope.launch {
             preferencesRepo.preferencesFlow.collect { prefs ->
                 preferencesState = prefs
+                val hardwarePrefsKey = listOf(
+                    prefs.hardwareKeyboardEnabled, prefs.hardwareShowToolbar,
+                    prefs.hardwareShowOnScreenKeyboard, prefs.hardwareLayoutSwitchShortcut,
+                    prefs.hardwareBanglaDigits, prefs.hardwareEnglishCompose,
+                    prefs.hardwareCandidateSelection, prefs.hardwareDoubleSpacePeriod
+                ).joinToString("|")
+                if (hardwarePrefsKey != lastHardwarePrefsKey) {
+                    val firstEmission = lastHardwarePrefsKey.isEmpty()
+                    lastHardwarePrefsKey = hardwarePrefsKey
+                    if (!prefs.hardwareKeyboardEnabled) {
+                        hardwareKeyProcessorInstance?.reset()
+                        hardwareCandidateIndex = -1
+                        hardwareForceExpandSoftKeyboard = false
+                    }
+                    if (!firstEmission) {
+                        // Bar/full-keyboard/hidden choice may have changed.
+                        try {
+                            updateInputViewShown()
+                            window?.window?.decorView?.requestLayout()
+                        } catch (_: Exception) {}
+                    }
+                }
                 clipboardManager.updateAutoDeletePolicy(
                     enabled = prefs.autoDeleteRecentClips,
                     durationHours = prefs.autoDeleteRecentClipsDurationHours
@@ -676,7 +770,16 @@ class KiebordService : InputMethodService() {
     override fun onEvaluateFullscreenMode(): Boolean = false
 
     override fun onEvaluateInputViewShown(): Boolean {
-        return super.onEvaluateInputViewShown() || isHardwareKeyboardConnected
+        // With a physical keyboard, force the input view only when
+        // something should be on screen: the compact bar, the full
+        // on-screen keyboard, or a bar-expanded keyboard. Support off,
+        // or bar + on-screen both off, leaves it to the system.
+        val hardwareWantsView = isHardwareKeyboardConnected &&
+            preferencesState.hardwareKeyboardEnabled &&
+            (preferencesState.hardwareShowToolbar ||
+                preferencesState.hardwareShowOnScreenKeyboard ||
+                hardwareForceExpandSoftKeyboard)
+        return super.onEvaluateInputViewShown() || hardwareWantsView
     }
 
     private var floatingTouchableRegionInWindow by mutableStateOf<android.graphics.Region?>(null)
@@ -892,6 +995,11 @@ class KiebordService : InputMethodService() {
 
             val voiceInputState by voiceInputManager.state.collectAsState()
 
+            // A new suggestion list invalidates the hardware highlight.
+            androidx.compose.runtime.LaunchedEffect(activeSuggestions) {
+                hardwareCandidateIndex = -1
+            }
+
             val currentActionVisual = remember(currentEditorInfoState, shiftState, manualShiftOneShot) {
                 ActionKeyResolver.resolve(currentEditorInfoState, shiftState, manualShiftOneShot)
             }
@@ -920,6 +1028,7 @@ class KiebordService : InputMethodService() {
                     HardwareKeyboardBar(
                         activeLayout = activeLayout,
                         suggestions = activeSuggestions,
+                        selectedCandidateIndex = hardwareCandidateIndex,
                         navBarBottomInset = navBarBottomDp,
                         onCandidateSelect = ::handleCandidateSelect,
                         onCycleLayout = { switchLayoutRelative(forward = true) },
@@ -982,6 +1091,7 @@ class KiebordService : InputMethodService() {
                     onSpacebarTrackpadMove = ::handleSpacebarTrackpadMove,
                     onSpacebarTrackpadEnd = ::handleSpacebarTrackpadEnd,
                     suggestions = activeSuggestions,
+                    selectedCandidateIndex = hardwareCandidateIndex,
                     suggestionBarMode = preferencesState.suggestionBarMode,
                     onCandidateSelect = ::handleCandidateSelect,
                     hasPersonalMapping = { word ->
@@ -1760,7 +1870,7 @@ class KiebordService : InputMethodService() {
         if (::hardwareKeyboardDetector.isInitialized) {
             isHardwareKeyboardConnected = hardwareKeyboardDetector.refresh()
         }
-        if (isHardwareKeyboardConnected) {
+        if (isHardwareKeyboardConnected && preferencesState.hardwareKeyboardEnabled) {
             initializeInputSession(attribute, restarting)
             sessionInitializedInOnStartInput = true
         }
@@ -3075,7 +3185,12 @@ class KiebordService : InputMethodService() {
                     }
                     lastAutoSpacePunctuationTime = 0L
 
-                    val isDoubleSpace = preferencesState.doubleSpacePeriod &&
+                    val isDoubleSpace = (if (hardwareSpaceActive) {
+                        hardwareDoubleSpaceAllowed &&
+                            preferencesState.hardwareDoubleSpacePeriod
+                    } else {
+                        preferencesState.doubleSpacePeriod
+                    }) &&
                             !activeLayout.noDoubleSpacePeriod &&
                             !primaryAlphaLayout.noDoubleSpacePeriod &&
                             !isUrlOrCodeField() &&

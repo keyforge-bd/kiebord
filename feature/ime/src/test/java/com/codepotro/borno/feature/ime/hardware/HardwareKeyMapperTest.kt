@@ -70,4 +70,16 @@ class HardwareKeyMapperTest {
         assertEquals("H", HardwareKeyMapper.mapKey(layout, input(KeyEvent.KEYCODE_H, 'H', shift = true), false, false, false))
         assertEquals(";", HardwareKeyMapper.mapKey(layout, input(KeyEvent.KEYCODE_SEMICOLON, ';'), false, false, false))
     }
+
+    @Test
+    fun banglaDigitsOffTypesEnglishDigitsOnBanglaLayouts() {
+        val national = PredefinedLayouts.BengaliNational
+        assertEquals("৪", HardwareKeyMapper.mapKey(national, input(KeyEvent.KEYCODE_4, '4'), false, false, false, banglaDigits = true))
+        assertEquals("4", HardwareKeyMapper.mapKey(national, input(KeyEvent.KEYCODE_4, '4'), false, false, false, banglaDigits = false))
+        assertEquals("0", HardwareKeyMapper.mapKey(national, input(KeyEvent.KEYCODE_NUMPAD_0, '0'), false, false, false, banglaDigits = false))
+
+        val phonetic = PredefinedLayouts.BengaliBorno
+        assertEquals("৫", HardwareKeyMapper.mapKey(phonetic, input(KeyEvent.KEYCODE_5, '5'), true, false, false, banglaDigits = true))
+        assertEquals("5", HardwareKeyMapper.mapKey(phonetic, input(KeyEvent.KEYCODE_5, '5'), true, false, false, banglaDigits = false))
+    }
 }

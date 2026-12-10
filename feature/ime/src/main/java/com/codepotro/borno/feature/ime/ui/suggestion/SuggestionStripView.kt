@@ -62,6 +62,8 @@ fun SuggestionStripView(
     scaleFactor: Float = 1.0f,
     isFloating: Boolean = false,
     maxVisibleCandidates: Int = 3,
+    // Hardware Tab/Arrows highlight (-1 = none, normal look unchanged).
+    selectedCandidateIndex: Int = -1,
     onExpandToggle: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -265,6 +267,13 @@ fun SuggestionStripView(
                                 modifier = Modifier
                                     .fillMaxHeight()
                                     .clip(RoundedCornerShape(cornerRadius))
+                                    .background(
+                                        if (index == selectedCandidateIndex) {
+                                            colorScheme.accentColor.copy(alpha = 0.22f)
+                                        } else {
+                                            androidx.compose.ui.graphics.Color.Transparent
+                                        }
+                                    )
                                     .then(chipClickModifier)
                                     .padding(horizontal = (12 * effectiveScale).coerceIn(6f, 16f).dp),
                                 contentAlignment = Alignment.Center
@@ -325,6 +334,13 @@ fun SuggestionStripView(
                                     .weight(1f)
                                     .fillMaxHeight()
                                     .clip(RoundedCornerShape(cornerRadius))
+                                    .background(
+                                        if (candidates.indexOf(candidate) == selectedCandidateIndex) {
+                                            colorScheme.accentColor.copy(alpha = 0.22f)
+                                        } else {
+                                            androidx.compose.ui.graphics.Color.Transparent
+                                        }
+                                    )
                                     .then(chipClickModifier)
                                     .padding(horizontal = (4 * effectiveScale).coerceIn(2f, 6f).dp),
                                 contentAlignment = Alignment.Center

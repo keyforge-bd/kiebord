@@ -25,9 +25,49 @@ class HardwareKeyEventProcessorTest {
 
         val typedChars = mutableListOf<String>()
         var spacesHandled = 0
+        var lastSpaceAllowDouble = false
         var backspacesHandled = 0
         var finishComposingCalls = 0
         var switchLayoutCalls = 0
+
+        override var isHardwareKeyboardEnabled: Boolean = true
+        override var hardwareLayoutSwitchShortcut: String = "ctrl_space"
+        override var hardwareBanglaDigits: Boolean = true
+        override var hardwareEnglishCompose: Boolean = true
+        override var hardwareCandidateSelection: Boolean = true
+        override var hardwareDoubleSpacePeriod: Boolean = true
+
+        var candidateCount = 0
+        var candidateIndex = -1
+        val selectedCandidates = mutableListOf<Int>()
+
+        override fun hardwareCandidateCount(): Int = candidateCount
+        override fun moveHardwareCandidateSelection(delta: Int): Boolean {
+            if (candidateCount == 0) return false
+            candidateIndex = if (candidateIndex < 0) {
+                if (delta >= 0) 0 else candidateCount - 1
+            } else {
+                (candidateIndex + delta).mod(candidateCount)
+            }
+            return true
+        }
+        override fun hasHardwareCandidateSelection(): Boolean =
+            candidateIndex in 0 until candidateCount
+        override fun commitHardwareCandidateSelection(): Boolean {
+            if (!hasHardwareCandidateSelection()) return false
+            selectedCandidates.add(candidateIndex)
+            candidateIndex = -1
+            isComposing = false
+            return true
+        }
+        override fun clearHardwareCandidateSelection() { candidateIndex = -1 }
+        override fun selectHardwareCandidate(index: Int): Boolean {
+            if (index !in 0 until candidateCount) return false
+            selectedCandidates.add(index)
+            candidateIndex = -1
+            isComposing = false
+            return true
+        }
 
         override fun isPasswordOrNullInput(): Boolean = passwordOrNull
         override fun isDirectCommitEditor(): Boolean = directCommit
@@ -39,8 +79,9 @@ class HardwareKeyEventProcessorTest {
             isComposing = true
         }
 
-        override fun handleHardwareSpace() {
+        override fun handleHardwareSpace(allowDoubleSpacePeriod: Boolean) {
             spacesHandled++
+            lastSpaceAllowDouble = allowDoubleSpacePeriod
             isComposing = false
         }
 
@@ -177,5 +218,116 @@ class HardwareKeyEventProcessorTest {
 
         assertFalse(processor.onKeyDown(key(KeyEvent.KEYCODE_H, 'h')))
         assertTrue(host.typedChars.isEmpty())
+    }
+
+    @Test
+    fun disabledSupportPassesEveryKeyThrough() {
+        val host = FakeHost().apply { isHardwareKeyboardEnabled = false }
+        val processor = HardwareKeyEventProcessor(host)
+        assertFalse(processor.onKeyDown(key(KeyEvent.KEYCODE_A, 'a')))
+        assertFalse(processor.onKeyDown(key(KeyEvent.KEYCODE_SPACE, ' ', ctrl = true)))
+        assertTrue(host.typedChars.isEmpty())
+        assertEquals(0, host.switchLayoutCalls)
+    }
+
+    @Test
+    fun layoutSwitchShortcutFollowsSetting() {
+        val host = FakeHost().apply { hardwareLayoutSwitchShortcut = "shift_space" }
+        val processor = HardwareKeyEventProcessor(host)
+        // Ctrl+Space no longer switches; it passes to the app.
+        assertFalse(processor.onKeyDown(key(KeyEvent.KEYCODE_SPACE, ' ', ctrl = true)))
+        assertEquals(0, host.switchLayoutCalls)
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_SPACE, ' ', shift = true)))
+        assertEquals(1, host.switchLayoutCalls)
+
+        host.hardwareLayoutSwitchShortcut = "meta_space"
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_SPACE, ' ', meta = true)))
+        assertEquals(2, host.switchLayoutCalls)
+
+        host.hardwareLayoutSwitchShortcut = "alt_shift"
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_SHIFT_LEFT, alt = true)))
+        assertEquals(3, host.switchLayoutCalls)
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_ALT_LEFT, shift = true)))
+        assertEquals(4, host.switchLayoutCalls)
+        // Plain Shift alone still passes through.
+        assertFalse(processor.onKeyDown(key(KeyEvent.KEYCODE_SHIFT_LEFT)))
+    }
+
+    @Test
+    fun englishComposeOffPassesEnglishRaw() {
+        val host = FakeHost(
+            activeLayout = PredefinedLayouts.EnglishQwerty,
+            isTransliterationLayout = false
+        ).apply { hardwareEnglishCompose = false }
+        val processor = HardwareKeyEventProcessor(host)
+        assertFalse(processor.onKeyDown(key(KeyEvent.KEYCODE_H, 'h')))
+        assertTrue(host.typedChars.isEmpty())
+
+        host.hardwareEnglishCompose = true
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_H, 'h')))
+        assertEquals(listOf("h"), host.typedChars)
+    }
+
+    @Test
+    fun doubleSpacePeriodInterceptsSecondSpaceOnlyWhenOn() {
+        val host = FakeHost()
+        val processor = HardwareKeyEventProcessor(host)
+        // Not composing: Space is intercepted so the second quick Space
+        // can become a period/dari.
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_SPACE, ' ')))
+        assertEquals(1, host.spacesHandled)
+        assertTrue(host.lastSpaceAllowDouble)
+        // Held Space (repeat) must not turn into a period.
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_SPACE, ' ', repeatCount = 3)))
+        assertFalse(host.lastSpaceAllowDouble)
+
+        host.hardwareDoubleSpacePeriod = false
+        assertFalse(processor.onKeyDown(key(KeyEvent.KEYCODE_SPACE, ' ')))
+        assertEquals(2, host.spacesHandled)
+    }
+
+    @Test
+    fun candidateSelectionTabArrowsEnterAndAltDigits() {
+        val host = FakeHost().apply {
+            isComposing = true
+            candidateCount = 3
+        }
+        val processor = HardwareKeyEventProcessor(host)
+
+        // Alt+2 picks the second candidate directly.
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_2, '@', alt = true)))
+        assertEquals(listOf(1), host.selectedCandidates)
+
+        // Tab highlights, Right moves, Enter commits the highlight.
+        host.isComposing = true
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_TAB)))
+        assertEquals(0, host.candidateIndex)
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_DPAD_RIGHT)))
+        assertEquals(1, host.candidateIndex)
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_ENTER)))
+        assertEquals(listOf(1, 1), host.selectedCandidates)
+
+        // Escape cancels the highlight without finishing composing.
+        host.isComposing = true
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_TAB)))
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_ESCAPE)))
+        assertEquals(-1, host.candidateIndex)
+        assertTrue(host.isComposing)
+
+        // Setting off: Tab/Alt+digit keep normal app behaviour.
+        host.hardwareCandidateSelection = false
+        assertFalse(processor.onKeyDown(key(KeyEvent.KEYCODE_TAB)))
+        assertFalse(processor.onKeyDown(key(KeyEvent.KEYCODE_1, '!', alt = true)))
+    }
+
+    @Test
+    fun arrowsWithoutHighlightMoveCursor() {
+        val host = FakeHost().apply {
+            isComposing = true
+            candidateCount = 3
+        }
+        val processor = HardwareKeyEventProcessor(host)
+        assertFalse(processor.onKeyDown(key(KeyEvent.KEYCODE_DPAD_LEFT)))
+        assertEquals(-1, host.candidateIndex)
     }
 }

@@ -305,6 +305,7 @@ fun KeyboardRootView(
     defaultOneHandedMode: String = "OFF",
     onOneHandedModeChange: ((String) -> Unit)? = null,
     suggestions: List<SuggestionCandidate> = emptyList(),
+    selectedCandidateIndex: Int = -1,
     suggestionBarMode: String = KiebordPreferences.SUGGESTION_BAR_MODE_SCROLLABLE,
     onCandidateSelect: (SuggestionCandidate) -> Unit = {},
     onUnlearnWord: (String) -> Unit = {},
@@ -2338,6 +2339,7 @@ fun KeyboardRootView(
                                 }
                             },
                             mode = suggestionBarMode,
+                            selectedCandidateIndex = selectedCandidateIndex,
                             isExpanded = isSuggestionsExpanded,
                             scaleFactor = scaleFactor,
                             isFloating = isFloating,

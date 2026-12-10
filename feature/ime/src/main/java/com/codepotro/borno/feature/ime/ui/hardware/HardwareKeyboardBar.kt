@@ -43,6 +43,7 @@ import com.codepotro.borno.theme.effectiveToolbarForeground
 fun HardwareKeyboardBar(
     activeLayout: KeyboardLayoutDef,
     suggestions: List<SuggestionCandidate>,
+    selectedCandidateIndex: Int = -1,
     navBarBottomInset: Dp,
     onCandidateSelect: (SuggestionCandidate) -> Unit,
     onCycleLayout: () -> Unit,
@@ -114,6 +115,7 @@ fun HardwareKeyboardBar(
                         candidates = suggestions,
                         onCandidateClick = onCandidateSelect,
                         mode = KiebordPreferences.SUGGESTION_BAR_MODE_SCROLLABLE,
+                        selectedCandidateIndex = selectedCandidateIndex,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

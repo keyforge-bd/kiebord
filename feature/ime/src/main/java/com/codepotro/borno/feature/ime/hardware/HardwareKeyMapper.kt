@@ -45,12 +45,13 @@ object HardwareKeyMapper {
         input: HardwareKeyInput,
         isTransliterationLayout: Boolean,
         isM17nLayout: Boolean,
-        isPrecededByDigit: Boolean
+        isPrecededByDigit: Boolean,
+        banglaDigits: Boolean = true
     ): String? {
         if (isTransliterationLayout) {
             if (!isM17nLayout) {
                 if (!input.isShiftPressed) {
-                    resolveNumberKey(layout, input.keyCode, shifted = false)?.let { return it }
+                    resolveNumberKey(layout, input.keyCode, shifted = false, banglaDigits = banglaDigits)?.let { return it }
                     if (input.keyCode == KeyEvent.KEYCODE_PERIOD && !isPrecededByDigit) {
                         findSpaceRowPunctuation(layout, rightOfSpace = true)?.let { return it }
                     }
@@ -65,7 +66,7 @@ object HardwareKeyMapper {
 
         if (PredefinedLayouts.isBornoEasy(layout.id)) {
             if (!input.isShiftPressed) {
-                resolveNumberKey(layout, input.keyCode, shifted = false)?.let { return it }
+                resolveNumberKey(layout, input.keyCode, shifted = false, banglaDigits = banglaDigits)?.let { return it }
             }
             return null
         }
@@ -77,14 +78,25 @@ object HardwareKeyMapper {
             input.isShiftPressed
         }
 
-        resolveNumberKey(layout, input.keyCode, shifted = input.isShiftPressed)?.let { return it }
+        resolveNumberKey(layout, input.keyCode, shifted = input.isShiftPressed, banglaDigits = banglaDigits)?.let { return it }
         resolveFromLayoutRows(layout, input.keyCode, effectiveShift)?.let { return it }
 
         return unicodeToString(if (useCapsLock) input.unicodeChar else input.unicodeCharNoCapsLock)
     }
 
-    private fun resolveNumberKey(layout: KeyboardLayoutDef, keyCode: Int, shifted: Boolean): String? {
-        val numRow = layout.numberRow ?: PredefinedLayouts.createNumberRow(layout.language)
+    private fun resolveNumberKey(
+        layout: KeyboardLayoutDef,
+        keyCode: Int,
+        shifted: Boolean,
+        banglaDigits: Boolean = true
+    ): String? {
+        // Bangla Digits off: Bangla layouts use the English number row
+        // (0-9, and its shifted symbols) on number row / numpad.
+        val numRow = if (!banglaDigits && layout.language == "bn") {
+            PredefinedLayouts.NumberRowEn
+        } else {
+            layout.numberRow ?: PredefinedLayouts.createNumberRow(layout.language)
+        }
         val topIdx = NUMBER_ROW_KEYS.indexOf(keyCode)
         if (topIdx in numRow.keys.indices) {
             val state = if (shifted) ShiftState.ONE_SHOT else ShiftState.UNSHIFTED
