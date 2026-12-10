@@ -1623,6 +1623,13 @@ class KiebordService : InputMethodService() {
     private fun clearInlineAutofill() {
         inlineAutofillGeneration++
         if (inlineAutofillItems.isNotEmpty()) {
+            // Tap-fill diagnosis (user 2026-12-11: app closes on
+            // autofill tap, but the log had no crash stack): record
+            // when live chips are cleared so the next log shows
+            // whether the strip was torn down around the tap.
+            com.codepotro.borno.data.DebugLog.log(
+                this, "inline autofill chips cleared=" + inlineAutofillItems.size
+            )
             inlineAutofillItems = emptyList()
         }
     }

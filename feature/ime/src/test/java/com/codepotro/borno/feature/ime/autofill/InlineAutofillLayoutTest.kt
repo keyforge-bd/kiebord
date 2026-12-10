@@ -34,6 +34,25 @@ class InlineAutofillLayoutTest {
     }
 
     @Test
+    fun twoChipsPlusPinnedFitPhoneRow() {
+        // User device case (2026-12-11, Rail Sheba): credential chip
+        // + "Open Proton Pass" chip + pinned icon on a ~393dp phone.
+        // Wrap-content inflation cut the second chip; sized chips
+        // must fit the row together.
+        val available = InlineAutofillLayout.availableForRegularDp(
+            screenWidthDp = 393f,
+            hasPinned = true
+        )
+        val widths = InlineAutofillLayout.chipWidthsDp(available, 2)
+        assertEquals(2, widths.size)
+        val total = widths.sum() + InlineAutofillLayout.GAP_DP +
+            InlineAutofillLayout.PINNED_WIDTH_DP + InlineAutofillLayout.GAP_DP +
+            InlineAutofillLayout.RESERVED_ROW_DP
+        assertTrue("chips must fit the row: $total", total <= 393f)
+        assertTrue(widths.all { it >= InlineAutofillLayout.MIN_CHIP_WIDTH_DP })
+    }
+
+    @Test
     fun narrowRowStillGivesUsableChip() {
         // One-handed / floating narrow keyboard: equal share below the
         // minimum switches to the scroll width instead of squeezing

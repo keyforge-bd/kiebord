@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.ViewGroup
 import android.util.Size
 import android.util.TypedValue
 import android.view.View
@@ -60,13 +59,24 @@ interface InlineAutofillItem {
 
     /** Already-inflated system chip view, ready to attach. */
     val view: View
+
+    /**
+     * Exact width (dp) the chip was inflated at. The host must lay
+     * the chip out at this width: wrap-content inflation let the
+     * first credential chip take its full content width (up to the
+     * 240dp spec max), so the next chip was cut off at the row end
+     * on device (2026-12-11, Rail Sheba login vs Gboard, where both
+     * chips fit with ellipsized text).
+     */
+    val widthDp: Float
 }
 
 @RequiresApi(Build.VERSION_CODES.R)
 private class PlatformInlineAutofillItem(
     override val id: Long,
     override val isPinned: Boolean,
-    override val view: View
+    override val view: View,
+    override val widthDp: Float
 ) : InlineAutofillItem
 
 /**
@@ -140,6 +150,39 @@ object InlineAutofill {
         val density = context.resources.displayMetrics.density
         val chipHeightPx = (InlineAutofillLayout.CHIP_HEIGHT_DP * density)
             .toInt().coerceAtLeast(1)
+        // Size every chip to the space it will really get, Gboard
+        // style: regular chips share the row width left after the
+        // toolbar buttons and the pinned chip, text ellipsizing
+        // inside its chip. Wrap-content inflation (the old size)
+        // gave the first chip its full content width and cut the
+        // next chip off at the row end; a z-ordered surface view
+        // also does not clip/scroll like a normal view, so the cut
+        // chip could not even be scrolled into view reliably.
+        val pinnedFlags = suggestions.map { suggestion ->
+            try {
+                suggestion.info.isPinned
+            } catch (_: Throwable) {
+                false
+            }
+        }
+        val screenWidthDp = context.resources.displayMetrics.widthPixels / density
+        val regularWidths = InlineAutofillLayout.chipWidthsDp(
+            availableWidthDp = InlineAutofillLayout.availableForRegularDp(
+                screenWidthDp = screenWidthDp,
+                hasPinned = pinnedFlags.any { it }
+            ),
+            suggestionCount = pinnedFlags.count { !it }
+        )
+        var regularIndex = 0
+        val widthDpByIndex = pinnedFlags.map { pinned ->
+            if (pinned) {
+                InlineAutofillLayout.PINNED_WIDTH_DP
+            } else {
+                regularWidths.getOrElse(regularIndex++) {
+                    InlineAutofillLayout.SCROLL_CHIP_WIDTH_DP
+                }
+            }
+        }
         val inflated = arrayOfNulls<InlineAutofillItem>(suggestions.size)
         var remaining = suggestions.size
         var timedOut = false
@@ -171,15 +214,15 @@ object InlineAutofill {
             publish()
         }, INFLATE_TIMEOUT_MS)
         suggestions.forEachIndexed { index, suggestion ->
-            val pinned = try {
-                suggestion.info.isPinned
-            } catch (_: Throwable) {
-                false
-            }
+            val pinned = pinnedFlags[index]
+            val widthDp = widthDpByIndex[index]
             try {
                 suggestion.inflate(
                     context,
-                    Size(ViewGroup.LayoutParams.WRAP_CONTENT, chipHeightPx),
+                    Size(
+                        (widthDp * density).toInt().coerceAtLeast(1),
+                        chipHeightPx
+                    ),
                     context.mainExecutor
                 ) { view ->
                     if (view != null) {
@@ -193,7 +236,8 @@ object InlineAutofill {
                         inflated[index] = PlatformInlineAutofillItem(
                             id = nextItemId++,
                             isPinned = pinned,
-                            view = view
+                            view = view,
+                            widthDp = widthDp
                         )
                     }
                     finishOne()

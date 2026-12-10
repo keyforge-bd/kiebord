@@ -21,6 +21,25 @@ object InlineAutofillLayout {
     const val GAP_DP = 8f
 
     /**
+     * Toolbar-row space (dp) the chips can never use: row padding,
+     * the leading tools button, the trailing mic button and the
+     * strip's own horizontal padding. Used at inflation time (before
+     * Compose measures the row) to size chips to the real available
+     * width instead of wrap-content.
+     */
+    const val RESERVED_ROW_DP = 100f
+
+    /**
+     * Width (dp) available to the non-pinned chips on a screen
+     * [screenWidthDp] wide, after the reserved toolbar space and
+     * the pinned chip (plus its gap) are taken out.
+     */
+    fun availableForRegularDp(screenWidthDp: Float, hasPinned: Boolean): Float {
+        val pinned = if (hasPinned) PINNED_WIDTH_DP + GAP_DP else 0f
+        return (screenWidthDp - RESERVED_ROW_DP - pinned).coerceAtLeast(MIN_CHIP_WIDTH_DP)
+    }
+
+    /**
      * Widths (dp) for the non-pinned chips inside [availableWidthDp]
      * (the pinned chip, when present, is laid out separately at the
      * end and its width is already excluded by the caller).

@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -126,8 +126,12 @@ private fun InlineAutofillChip(item: InlineAutofillItem) {
             } catch (_: Throwable) {
             }
         },
+        // Exact inflated width: chips are sized at inflation to
+        // share the available row (see InlineAutofill.inflateItems),
+        // so laying them out wrap-content here re-expanded the
+        // first chip and cut the next one off at the row end.
         modifier = Modifier
+            .width(item.widthDp.dp)
             .height(InlineAutofillLayout.CHIP_HEIGHT_DP.dp)
-            .padding(horizontal = 2.dp)
     )
 }
