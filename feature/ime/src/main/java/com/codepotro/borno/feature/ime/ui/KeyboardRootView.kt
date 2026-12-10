@@ -37,6 +37,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -288,6 +289,28 @@ internal fun dismissScreenshotAndCopyPills(
 ) {
     dismissScreenshot()
     clearQuickPaste()
+}
+
+/**
+ * Full panels overlay the stationary keyboard: taps on empty panel
+ * area must not fall through to the toolbar/keys underneath, but
+ * scroll drags must reach the panel content. Consuming EVERY pointer
+ * event (0.3.24) also consumed the moves, so the emoji grid (an
+ * AndroidView RecyclerView) and the clipboard grid could not scroll
+ * at all (user report 2026-12-10). Consume only press/release;
+ * moves pass through to the scrolling child.
+ */
+private fun Modifier.consumePanelTapsOnly(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent()
+            if (event.type == PointerEventType.Press ||
+                event.type == PointerEventType.Release
+            ) {
+                event.changes.forEach { it.consume() }
+            }
+        }
+    }
 }
 
 /**
@@ -1869,13 +1892,7 @@ fun KeyboardRootView(
                     if (containerBgBrush != null) Modifier.background(containerBgBrush)
                     else Modifier.background(colorScheme.containerBackground.copy(alpha = 1f))
                 )
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            awaitPointerEvent().changes.forEach { it.consume() }
-                        }
-                    }
-                },
+                .consumePanelTapsOnly(),
             slideDistance = toolbarHeight + keyboardContentHeight + 90.dp,
             contentAlignment = Alignment.BottomCenter,
             onExitFinished = { keyboardRiseOnReturn = false; displayedPanel = "keyboard"; panelExiting = false },
@@ -1902,13 +1919,7 @@ fun KeyboardRootView(
                     if (containerBgBrush != null) Modifier.background(containerBgBrush)
                     else Modifier.background(colorScheme.containerBackground.copy(alpha = 1f))
                 )
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            awaitPointerEvent().changes.forEach { it.consume() }
-                        }
-                    }
-                },
+                .consumePanelTapsOnly(),
             slideDistance = toolbarHeight + keyboardContentHeight + 90.dp,
             contentAlignment = Alignment.BottomCenter,
             onExitFinished = { keyboardRiseOnReturn = false; displayedPanel = "keyboard"; panelExiting = false },
@@ -1949,13 +1960,7 @@ fun KeyboardRootView(
                     if (containerBgBrush != null) Modifier.background(containerBgBrush)
                     else Modifier.background(colorScheme.containerBackground.copy(alpha = 1f))
                 )
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            awaitPointerEvent().changes.forEach { it.consume() }
-                        }
-                    }
-                },
+                .consumePanelTapsOnly(),
             slideDistance = toolbarHeight + keyboardContentHeight + 90.dp,
             contentAlignment = Alignment.BottomCenter,
             onExitFinished = { keyboardRiseOnReturn = false; displayedPanel = "keyboard"; panelExiting = false },
