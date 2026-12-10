@@ -470,6 +470,12 @@ fun KiebordSettingsApp(
                         currentScreen = SettingsScreen.BackupRestore
                     }
                 }
+                "about" -> {
+                    if (currentScreen != SettingsScreen.About) {
+                        backStack = listOf(SettingsScreen.Main)
+                        currentScreen = SettingsScreen.About
+                    }
+                }
             }
             onNavigationTargetConsumed()
         }

@@ -74,9 +74,10 @@ object BornoClipboardBackupHelper {
             }
 
             for (element in dataList) {
+                if (items.size >= 500) break
                 val itemMap = element as? Map<*, *> ?: continue
                 val text = (itemMap["text"] as? String)?.trim()
-                if (text.isNullOrEmpty()) continue
+                if (text.isNullOrEmpty() || text.length > 100_000) continue
 
                 val isPinned = when (val pinVal = itemMap["isPinned"]) {
                     is Boolean -> pinVal

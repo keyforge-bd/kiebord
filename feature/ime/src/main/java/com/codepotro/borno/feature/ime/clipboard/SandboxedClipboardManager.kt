@@ -38,6 +38,10 @@ class SandboxedClipboardManager internal constructor(
     var quickPasteClip by mutableStateOf<ClipboardEntry?>(null)
 
     private val otpPattern = Regex("^\\b\\d{4,8}\\b$")
+    // API keys copied in a browser are not marked sensitive, but must
+    // never land in plaintext clipboard history / quick-paste pill.
+    private val apiKeyPattern = Regex("(AIza[0-9A-Za-z_-]{20,}|gsk_[0-9A-Za-z]{20,})")
+    private fun looksLikeApiKey(text: String): Boolean = apiKeyPattern.containsMatchIn(text)
     private val storageFile by lazy { File(filesDir, "kiebord_clipboard_v1.json") }
     private val ioScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     private val fileWriteMutex = Mutex()
@@ -77,7 +81,8 @@ class SandboxedClipboardManager internal constructor(
     init {
         loadAutoDeletePolicyFromPrefs()
         loadClipsFromDiskSync()
-        purgeExpiredRecentClipsFromPrefs()
+        // No purge here: policy may be stale until preferencesFlow's
+        // first emission calls updateAutoDeletePolicy().
         if (appContext != null) {
             ioScope.launch {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
@@ -178,7 +183,24 @@ class SandboxedClipboardManager internal constructor(
                 (clipTimestamp == 0L || clipTimestamp == suppressedClipTimestamp)
             ) return
 
+            if (looksLikeApiKey(trimmed)) {
+                suppressedClipHash = clipHash(trimmed)
+                suppressedClipTimestamp = clipTimestamp
+                return
+            }
+
             val now = System.currentTimeMillis()
+            // Expired OTP still on the system clipboard (purge ran
+            // before reading it, so it was re-added fresh with pill).
+            if (isPotentialOtp(trimmed) && clipTimestamp > 0L &&
+                now - clipTimestamp > 5 * 60 * 1000L &&
+                clips.none { it.isPinned && it.text == trimmed }
+            ) {
+                clearSystemClipboardIfMatching { text, clipTs ->
+                    text == trimmed && (clipTs == 0L || clipTs <= clipTimestamp)
+                }
+                return
+            }
             if (autoDeleteRecentClipsEnabled && clipTimestamp > 0L) {
                 val cutoff = now - (autoDeleteRecentClipsDurationHours.coerceIn(1, 48) * 3600_000L)
                 val isPinnedMatch = clips.any { it.isPinned && it.text == trimmed }
@@ -210,6 +232,7 @@ class SandboxedClipboardManager internal constructor(
         if (captureSuppressed) return null
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return null
+        if (looksLikeApiKey(trimmed)) return null
 
         val existingIndex = clips.indexOfFirst { it.text == trimmed }
         val entry = if (existingIndex >= 0) {
@@ -258,36 +281,47 @@ class SandboxedClipboardManager internal constructor(
         if (quickPasteClip?.id == entry.id) {
             quickPasteClip = null
         }
-        clearSystemClipboardIfMatching { text, _ -> text == entry.text.trim() }
+        clearSystemClipboardIfMatching { text, clipTs ->
+            text == entry.text.trim() && (clipTs == 0L || clipTs <= entry.timestamp)
+        }
         saveClipsToDisk()
     }
 
     fun deleteClips(ids: Collection<String>) {
         if (ids.isEmpty()) return
         val idSet = ids.toSet()
-        val deletedTexts = clips.filter { it.id in idSet }.map { it.text.trim() }.toSet()
+        val deleted = clips.filter { it.id in idSet }
         clips.removeAll { it.id in idSet }
         if (quickPasteClip?.id in idSet) {
             quickPasteClip = null
         }
-        clearSystemClipboardIfMatching { text, _ -> text in deletedTexts }
+        // Timestamp check: deleting an old entry must not kill a
+        // fresh re-copy of the same text.
+        clearSystemClipboardIfMatching { text, clipTs ->
+            deleted.any { it.text.trim() == text && (clipTs == 0L || clipTs <= it.timestamp) }
+        }
         saveClipsToDisk()
     }
 
     fun clearAllUnpinned() {
-        val unpinnedTexts = clips.filter { !it.isPinned }.map { it.text.trim() }.toSet()
+        val unpinned = clips.filter { !it.isPinned }
         clips.removeAll { !it.isPinned }
         if (quickPasteClip?.isPinned == false) {
             quickPasteClip = null
         }
-        clearSystemClipboardIfMatching { text, _ -> text in unpinnedTexts }
+        clearSystemClipboardIfMatching { text, clipTs ->
+            unpinned.any { it.text.trim() == text && (clipTs == 0L || clipTs <= it.timestamp) }
+        }
         saveClipsToDisk()
     }
 
     fun clearAll() {
+        val cleared = clips.toList()
         clips.clear()
         quickPasteClip = null
-        clearSystemClipboardIfMatching { _, _ -> true }
+        clearSystemClipboardIfMatching { text, clipTs ->
+            cleared.any { it.text.trim() == text && (clipTs == 0L || clipTs <= it.timestamp) }
+        }
         saveClipsToDisk()
     }
 
@@ -295,6 +329,10 @@ class SandboxedClipboardManager internal constructor(
         items: List<BornoImportItem>,
         replaceExisting: Boolean
     ): BornoImportResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+        // Caps: a crafted backup must not wedge history/OOM on load.
+        // Excess pinned are demoted to unpinned (50-cap then applies).
+        val cappedItems = items.take(MAX_IMPORT_ITEMS)
+            .filter { it.text.trim().length <= MAX_CLIP_CHARS }
         if (replaceExisting) {
             clips.clear()
             quickPasteClip = null
@@ -302,11 +340,12 @@ class SandboxedClipboardManager internal constructor(
             val deduplicated = mutableListOf<ClipboardEntry>()
             val seenTexts = mutableSetOf<String>()
 
-            for (item in items) {
+            for (item in cappedItems) {
                 val trimmed = item.text.trim()
                 if (trimmed.isEmpty()) continue
+                val pin = item.isPinned && pinnedCount < MAX_PINNED_CLIPS
                 if (seenTexts.add(trimmed)) {
-                    if (item.isPinned) pinnedCount++
+                    if (pin) pinnedCount++
                     deduplicated.add(
                         ClipboardEntry(
                             text = trimmed,
@@ -314,11 +353,11 @@ class SandboxedClipboardManager internal constructor(
                             // 1-48h auto-delete purge the restore on the
                             // next sync, right after "Imported N".
                             timestamp = System.currentTimeMillis(),
-                            isPinned = item.isPinned,
+                            isPinned = pin,
                             isOtp = isPotentialOtp(trimmed)
                         )
                     )
-                } else if (item.isPinned) {
+                } else if (pin) {
                     val idx = deduplicated.indexOfFirst { it.text == trimmed }
                     if (idx >= 0 && !deduplicated[idx].isPinned) {
                         deduplicated[idx] = deduplicated[idx].copy(isPinned = true)
@@ -330,18 +369,19 @@ class SandboxedClipboardManager internal constructor(
             trimUnpinnedToLimit()
             saveClipsToDiskAwait()
             BornoImportResult(
-                totalFound = items.size,
+                totalFound = cappedItems.size,
                 importedCount = deduplicated.size,
                 updatedPinnedCount = 0,
-                skippedDuplicates = items.size - deduplicated.size
+                skippedDuplicates = cappedItems.size - deduplicated.size
             )
         } else {
             var importedCount = 0
             var updatedPinnedCount = 0
             var skippedDuplicates = 0
             val toAdd = mutableListOf<ClipboardEntry>()
+            var pinnedTotal = clips.count { it.isPinned }
 
-            for (item in items) {
+            for (item in cappedItems) {
                 val trimmed = item.text.trim()
                 if (trimmed.isEmpty()) continue
 
@@ -351,8 +391,9 @@ class SandboxedClipboardManager internal constructor(
                 val pendingIndex = toAdd.indexOfFirst { it.text == trimmed }
                 if (pendingIndex >= 0) {
                     val pending = toAdd[pendingIndex]
-                    if (item.isPinned && !pending.isPinned) {
+                    if (item.isPinned && !pending.isPinned && pinnedTotal < MAX_PINNED_CLIPS) {
                         toAdd[pendingIndex] = pending.copy(isPinned = true)
+                        pinnedTotal++
                         updatedPinnedCount++
                     } else {
                         skippedDuplicates++
@@ -363,18 +404,21 @@ class SandboxedClipboardManager internal constructor(
                 val existingIndex = clips.indexOfFirst { it.text == trimmed }
                 if (existingIndex >= 0) {
                     val existing = clips[existingIndex]
-                    if (item.isPinned && !existing.isPinned) {
+                    if (item.isPinned && !existing.isPinned && pinnedTotal < MAX_PINNED_CLIPS) {
                         clips[existingIndex] = existing.copy(isPinned = true)
+                        pinnedTotal++
                         updatedPinnedCount++
                     } else {
                         skippedDuplicates++
                     }
                 } else {
+                    val pin = item.isPinned && pinnedTotal < MAX_PINNED_CLIPS
+                    if (pin) pinnedTotal++
                     toAdd.add(
                         ClipboardEntry(
                             text = trimmed,
                             timestamp = System.currentTimeMillis(),
-                            isPinned = item.isPinned,
+                            isPinned = pin,
                             isOtp = isPotentialOtp(trimmed)
                         )
                     )
@@ -388,7 +432,7 @@ class SandboxedClipboardManager internal constructor(
             trimUnpinnedToLimit()
             saveClipsToDiskAwait()
             BornoImportResult(
-                totalFound = items.size,
+                totalFound = cappedItems.size,
                 importedCount = importedCount,
                 updatedPinnedCount = updatedPinnedCount,
                 skippedDuplicates = skippedDuplicates
@@ -450,20 +494,28 @@ class SandboxedClipboardManager internal constructor(
         }
     }
 
+    // Same device-protected storage the preferences repo uses: the
+    // CE-context file of the same name was a split-brain copy that
+    // Reset (DPS) never cleared, so stale policy purged clips.
+    private fun fastCachePrefs(): android.content.SharedPreferences? {
+        val ctx = appContext ?: return null
+        val dps = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N &&
+            !ctx.isDeviceProtectedStorage
+        ) ctx.createDeviceProtectedStorageContext() else ctx
+        return dps.getSharedPreferences("kiebord_fast_cache", Context.MODE_PRIVATE)
+    }
+
     fun updateAutoDeletePolicy(enabled: Boolean, durationHours: Int) {
         val clamped = durationHours.coerceIn(1, 48)
         autoDeleteRecentClipsEnabled = enabled
         autoDeleteRecentClipsDurationHours = clamped
-        val ctx = appContext
-        if (ctx != null) {
-            try {
-                ctx.getSharedPreferences("kiebord_fast_cache", Context.MODE_PRIVATE)
-                    .edit()
-                    .putBoolean("auto_delete_recent_clips", enabled)
-                    .putInt("auto_delete_recent_clips_duration_hours", clamped)
-                    .apply()
-            } catch (_: Exception) {}
-        }
+        try {
+            fastCachePrefs()
+                ?.edit()
+                ?.putBoolean("auto_delete_recent_clips", enabled)
+                ?.putInt("auto_delete_recent_clips_duration_hours", clamped)
+                ?.apply()
+        } catch (_: Exception) {}
         if (enabled) {
             purgeExpiredRecentClips(clamped)
         }
@@ -492,11 +544,12 @@ class SandboxedClipboardManager internal constructor(
     }
 
     private fun loadAutoDeletePolicyFromPrefs() {
-        val ctx = appContext ?: return
         try {
-            val prefs = ctx.getSharedPreferences("kiebord_fast_cache", Context.MODE_PRIVATE)
-            autoDeleteRecentClipsEnabled = prefs.getBoolean("auto_delete_recent_clips", autoDeleteRecentClipsEnabled)
-            autoDeleteRecentClipsDurationHours = prefs.getInt("auto_delete_recent_clips_duration_hours", autoDeleteRecentClipsDurationHours).coerceIn(1, 48)
+            val prefs = fastCachePrefs() ?: return
+            // Defaults, not current in-memory values: after Reset the
+            // keys are gone and must read as auto-delete OFF.
+            autoDeleteRecentClipsEnabled = prefs.getBoolean("auto_delete_recent_clips", false)
+            autoDeleteRecentClipsDurationHours = prefs.getInt("auto_delete_recent_clips_duration_hours", 24).coerceIn(1, 48)
         } catch (_: Exception) {}
     }
 
@@ -589,7 +642,20 @@ class SandboxedClipboardManager internal constructor(
     private fun loadClipsFromDiskSync() {
         try {
             if (!storageFile.exists()) return
-            val jsonStr = storageFile.readText()
+            if (storageFile.length() > MAX_STORAGE_BYTES) return
+            val jsonStr = storageFile.inputStream().use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                var total = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    if (total > MAX_STORAGE_BYTES) return
+                    out.write(buffer, 0, read)
+                }
+                out.toString(Charsets.UTF_8.name())
+            }
             if (jsonStr.isBlank()) return
             val parsed = BornoClipboardBackupHelper.MiniJson.parse(jsonStr) as? List<Map<String, Any?>> ?: return
             val loaded = mutableListOf<ClipboardEntry>()
@@ -603,7 +669,8 @@ class SandboxedClipboardManager internal constructor(
                 }
                 val isPinned = map["isPinned"] as? Boolean ?: (map["isPinned"] == 1 || map["isPinned"] == "1")
                 val isOtp = map["isOtp"] as? Boolean ?: (map["isOtp"] == 1 || map["isOtp"] == "1")
-                if (text.isNotBlank()) {
+                if (text.isNotBlank() && text.length <= MAX_CLIP_CHARS &&
+                    loaded.size < MAX_IMPORT_ITEMS + 50) {
                     loaded.add(
                         ClipboardEntry(
                             id = id,
@@ -621,6 +688,11 @@ class SandboxedClipboardManager internal constructor(
     }
 
     companion object {
+        private const val MAX_IMPORT_ITEMS = 500
+        private const val MAX_PINNED_CLIPS = 200
+        private const val MAX_CLIP_CHARS = 100_000
+        private const val MAX_STORAGE_BYTES = 20L * 1024 * 1024
+
         @Volatile
         private var instance: SandboxedClipboardManager? = null
 

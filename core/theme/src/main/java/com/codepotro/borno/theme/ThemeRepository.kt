@@ -401,11 +401,50 @@ class ThemeRepository private constructor(private val context: Context) {
         }
     }
 
+    // Single-file JSON import: asset paths are untrusted (the zip path
+    // already resolve-or-drops). Keep only bare relative names and
+    // absolute paths inside the theme asset folders; drop content://,
+    // other schemes, traversal, and absolute paths elsewhere, or an
+    // imported theme could display/export arbitrary app files.
+    private fun sanitizeAssetPath(path: String?): String? {
+        if (path.isNullOrBlank()) return path
+        if (path.contains("://")) return null
+        val file = File(path)
+        if (file.isAbsolute) return path.takeIf { isThemeAssetFile(file) }
+        if (path.split('/', '\\').contains("..")) return null
+        return path
+    }
+
+    private fun sanitizeSpecAssets(spec: KeyboardThemeSpec): KeyboardThemeSpec {
+        fun bg(b: ThemeBackgroundSpec?): ThemeBackgroundSpec? =
+            b?.copy(image = b.image?.copy(imagePath = sanitizeAssetPath(b.image.imagePath) ?: ""))
+        val icons = spec.icons
+        return spec.copy(
+            background = bg(spec.background) ?: spec.background,
+            suggestionBackground = bg(spec.suggestionBackground),
+            fontPath = sanitizeAssetPath(spec.fontPath),
+            icons = icons.copy(
+                shift = sanitizeAssetPath(icons.shift),
+                shiftOneShot = sanitizeAssetPath(icons.shiftOneShot),
+                capsLock = sanitizeAssetPath(icons.capsLock),
+                backspace = sanitizeAssetPath(icons.backspace),
+                action = sanitizeAssetPath(icons.action),
+                language = sanitizeAssetPath(icons.language),
+                emoji = sanitizeAssetPath(icons.emoji),
+                settings = sanitizeAssetPath(icons.settings),
+                voice = sanitizeAssetPath(icons.voice),
+                search = sanitizeAssetPath(icons.search),
+                moreKeys = sanitizeAssetPath(icons.moreKeys)
+            )
+        )
+    }
+
     private fun recordParsedSpec(
         spec: KeyboardThemeSpec,
         sink: MutableMap<String, KeyboardThemeSpec>?
     ) {
-        if (sink != null) sink[spec.id] = spec else richThemes[spec.id] = spec
+        val clean = sanitizeSpecAssets(spec)
+        if (sink != null) sink[clean.id] = clean else richThemes[clean.id] = clean
     }
 
     /** An imported theme must never hijack a bundled/original id (it

@@ -27,7 +27,7 @@ object UpdateNotification {
     private const val NOTIFICATION_ID = 2401
     private const val REQUEST_CODE = 2401
 
-    fun scheduleDailyCheck(context: Context) {
+    fun scheduleDailyCheck(context: Context, onCheckDone: (() -> Unit)? = null) {
         try {
             val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val pending = PendingIntent.getBroadcast(
@@ -48,13 +48,29 @@ object UpdateNotification {
                 System.currentTimeMillis(), UpdateChecker.lastCheckMs(context)
             )
         ) {
-            checkAndNotify(context.applicationContext)
+            checkAndNotify(context.applicationContext, onCheckDone)
+        } else {
+            onCheckDone?.invoke()
         }
     }
 
-    fun checkAndNotify(context: Context) {
+    private fun canPostNotification(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) return false
+        return try {
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
+        } catch (_: Throwable) { true }
+    }
+
+    fun checkAndNotify(context: Context, onDone: (() -> Unit)? = null) {
         thread(name = "kiebord-update-check") {
             try {
+                // Notification can't post: do NOT fetch, or fetch's
+                // markChecked consumes the shared 24h throttle and
+                // the in-app update dialog never shows either.
+                if (!canPostNotification(context)) return@thread
                 val release = UpdateChecker.fetchLatestRelease(context) ?: return@thread
                 if (!UpdateChecker.isUpdateAvailable(
                         UpdateChecker.currentVersionCode(context), release.versionCode
@@ -63,15 +79,14 @@ object UpdateNotification {
                 notifyUpdate(context, release.versionName)
             } catch (_: Throwable) {
                 // Silent: next daily alarm retries.
+            } finally {
+                onDone?.invoke()
             }
         }
     }
 
     private fun notifyUpdate(context: Context, versionName: String) {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) return
+        if (!canPostNotification(context)) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
@@ -104,10 +119,13 @@ object UpdateNotification {
 
 class UpdateCheckReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        // Boot: re-arm the daily alarm. Alarm tick: check + notify.
-        UpdateNotification.scheduleDailyCheck(context.applicationContext)
-        if (intent?.action != Intent.ACTION_BOOT_COMPLETED) {
-            UpdateNotification.checkAndNotify(context.applicationContext)
+        // Single path (boot re-arm + alarm tick): scheduleDailyCheck
+        // already checks when the throttle allows; calling
+        // checkAndNotify again fetched twice. goAsync keeps the
+        // process alive for the background thread.
+        val pending = goAsync()
+        UpdateNotification.scheduleDailyCheck(context.applicationContext) {
+            pending.finish()
         }
     }
 }

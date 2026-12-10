@@ -123,12 +123,20 @@ fun OnboardingScreen(
         navigateBack()
     }
 
-    // Polling effect when on ENABLE or SELECT step
+    // Auto-advance only on a false->true transition while on the
+    // step: firing whenever already enabled/selected trapped Back
+    // (returning to ENABLE/SELECT instantly re-advanced).
+    var wasImeEnabled by remember { mutableStateOf(isImeEnabled) }
+    var wasImeSelected by remember { mutableStateOf(isImeSelected) }
     LaunchedEffect(currentStep, isImeEnabled, isImeSelected) {
-        if (currentStep == OnboardingStep.ENABLE && isImeEnabled) {
+        val enabledJustNow = isImeEnabled && !wasImeEnabled
+        val selectedJustNow = isImeSelected && !wasImeSelected
+        wasImeEnabled = isImeEnabled
+        wasImeSelected = isImeSelected
+        if (currentStep == OnboardingStep.ENABLE && enabledJustNow) {
             delay(650L) // Delight delay showing morph checkmark
             navigateToStep(OnboardingStep.SELECT)
-        } else if (currentStep == OnboardingStep.SELECT && isImeSelected) {
+        } else if (currentStep == OnboardingStep.SELECT && selectedJustNow) {
             delay(650L) // Delight delay showing morph checkmark
             navigateToStep(OnboardingStep.LAYOUT)
         }

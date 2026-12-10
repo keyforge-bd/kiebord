@@ -14,6 +14,8 @@ import java.util.Locale
 object DebugLog {
     private const val FILE = "debug-log.txt"
     private const val MAX_LINES = 200
+    @Volatile
+    private var crashHandlerInstalled = false
 
     @Synchronized
     fun log(context: Context, event: String) {
@@ -35,10 +37,16 @@ object DebugLog {
         try { File(context.filesDir, FILE).delete() } catch (_: Throwable) {}
     }
 
+    @Synchronized
     fun installCrashHandler(context: Context) {
+        // Install once: every service onCreate re-wrapped the previous
+        // handler, growing an unbounded chain of duplicate writes.
+        if (crashHandlerInstalled) return
+        crashHandlerInstalled = true
+        val appContext = context.applicationContext ?: context
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, e ->
-            log(context, "CRASH ${e.javaClass.simpleName}: ${e.message?.take(120)}")
+            log(appContext, "CRASH ${e.javaClass.simpleName}: ${e.message?.take(120)}")
             prev?.uncaughtException(thread, e)
         }
     }

@@ -1404,6 +1404,22 @@ internal fun geminiPrompt(
  * x-goog-api-key header (never URL, never logged). Returns null on any
  * error so the caller falls back to on-device ML Kit.
  */
+// Capped streaming read: readText().take(N) still buffers the whole
+// (possibly endless) body first and OOMs before the take.
+private fun readTextCapped(input: java.io.InputStream, maxBytes: Int = 200_000): String {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    var total = 0
+    while (total <= maxBytes) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        total += read
+        out.write(buffer, 0, minOf(read, maxBytes - out.size()).coerceAtLeast(0))
+        if (out.size() >= maxBytes) break
+    }
+    return out.toString(Charsets.UTF_8.name())
+}
+
 private suspend fun geminiTranslate(
     apiKey: String,
     model: String,
@@ -1467,8 +1483,7 @@ private suspend fun geminiTranslate(
                     if (code == 503 || code == 404) continue
                     return@withContext (null to lastError)
                 }
-                val resp = conn.inputStream.bufferedReader(Charsets.UTF_8)
-                    .use { it.readText().take(200_000) }
+                val resp = conn.inputStream.use { readTextCapped(it) }
                 val candidate0 = org.json.JSONObject(resp).optJSONArray("candidates")
                     ?.takeIf { it.length() > 0 }?.getJSONObject(0)
                 if (candidate0?.optString("finishReason") == "MAX_TOKENS") {
@@ -1535,7 +1550,7 @@ private suspend fun groqTranslate(
         conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
         val code = conn.responseCode
         if (code !in 200..299) { conn.disconnect(); return@withContext (null to "HTTP $code") }
-        val resp = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText().take(200_000) }
+        val resp = conn.inputStream.use { readTextCapped(it) }
         conn.disconnect()
         val choice0 = org.json.JSONObject(resp).optJSONArray("choices")
             ?.takeIf { it.length() > 0 }?.getJSONObject(0)

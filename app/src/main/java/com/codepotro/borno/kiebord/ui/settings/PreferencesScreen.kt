@@ -44,6 +44,8 @@ import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import com.codepotro.borno.data.GeminiKeyStore
 import com.codepotro.borno.data.GroqKeyStore
 import androidx.compose.ui.Alignment
@@ -637,6 +639,9 @@ fun PreferencesScreen(
                         value = keyInput,
                         onValueChange = { keyInput = it },
                         visualTransformation = PasswordVisualTransformation(),
+                        // Password type: keeps the key out of clipboard
+                        // capture/suggestions in password-aware IMEs.
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         singleLine = true,
                         textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
@@ -798,8 +803,18 @@ fun PreferencesScreen(
                                             val code = conn.responseCode
                                             val ms = System.currentTimeMillis() - t0
                                             val errBody = if (code in 200..299) "" else try {
-                                                conn.errorStream?.bufferedReader(Charsets.UTF_8)?.readText()
-                                                    ?.replace(Regex("\\s+"), " ")?.take(160) ?: ""
+                                                conn.errorStream?.use { input ->
+                                                    val out = java.io.ByteArrayOutputStream()
+                                                    val buffer = ByteArray(4096)
+                                                    var total = 0
+                                                    while (total <= 16 * 1024) {
+                                                        val read = input.read(buffer)
+                                                        if (read < 0) break
+                                                        total += read
+                                                        out.write(buffer, 0, read)
+                                                    }
+                                                    out.toString(Charsets.UTF_8.name())
+                                                }?.replace(Regex("\\s+"), " ")?.take(160) ?: ""
                                             } catch (_: Throwable) { "" }
                                             conn.disconnect()
                                             if (code in 200..299) "\u2713 Works — $providerName OK, $model, ${ms}ms"

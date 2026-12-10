@@ -575,6 +575,13 @@ fun KeyboardRootView(
             onStartVoiceTyping()
         }
     }
+    // Dismiss/hide/error must not leave a restart armed to fire
+    // spontaneously on a later layout-language change.
+    LaunchedEffect(voiceInputState) {
+        if (voiceInputState !is VoiceInputState.Listening) {
+            voiceLanguageRestartPending = false
+        }
+    }
     var translateInput by remember { mutableStateOf("") }
     // Raw Latin keystrokes for phonetic Bangla layouts; the source bar (and
     // ML Kit) must see Bangla script, exactly as typed, never transliteration.
@@ -677,7 +684,10 @@ fun KeyboardRootView(
     var voiceSegmentStart by remember { mutableIntStateOf(-1) }
     var voiceSegmentLength by remember { mutableIntStateOf(0) }
     LaunchedEffect(isTranslateOpen, inputSessionId) {
-        if (!isTranslateOpen) { onTranslatorVoiceSinkChange(null); voiceSegmentStart = -1; voiceSegmentLength = 0 }
+        // New session/open: previous utterance segment is finished,
+        // or the next dictation would replace its text.
+        voiceSegmentStart = -1; voiceSegmentLength = 0
+        if (!isTranslateOpen) { onTranslatorVoiceSinkChange(null) }
         else onTranslatorVoiceSinkChange { text, isFinal ->
             val clean = text.trim()
             if (clean.isNotEmpty()) {
@@ -1845,11 +1855,12 @@ fun KeyboardRootView(
                         .fillMaxWidth()
                         .height(toolbarHeight)
                         .padding(start = topBarStartInset, end = topBarEndInset),
-                    languageLabel = layout.language.uppercase().take(2).ifBlank { "EN" },
-                    onBack = { onDismissVoiceTyping() },
+                    languageLabel = primaryAlphaLayout.language.uppercase().take(2).ifBlank { "EN" },
+                    onBack = { voiceLanguageRestartPending = false; onDismissVoiceTyping() },
                     onLanguageTap = {
-                        // Cycle voice language BN <-> EN.
-                        val toBn = layout.language != "bn"
+                        // Cycle voice language BN <-> EN. Primary alpha
+                        // layout, not the symbols layout ("sym").
+                        val toBn = primaryAlphaLayout.language != "bn"
                         voiceLanguageRestartPending = true
                         onSwitchToLayout(
                             if (toBn) enabledLayoutIds.firstOrNull { it == "bn_borno" }
@@ -1858,7 +1869,7 @@ fun KeyboardRootView(
                             else enabledLayoutIds.firstOrNull { it == "en_qwerty" } ?: "en_qwerty"
                         )
                     },
-                    onMic = { onDismissVoiceTyping() }
+                    onMic = { voiceLanguageRestartPending = false; onDismissVoiceTyping() }
                 )
               }
             } else Row(

@@ -348,7 +348,11 @@ fun AboutScreen(
             )
 
             Text(
-                text = "Version 0.3.6",
+                text = "Version " + remember(context) {
+                    try {
+                        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
+                    } catch (_: Exception) { "?" }
+                },
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 color = colors.textSecondary,

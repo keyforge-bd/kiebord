@@ -199,6 +199,50 @@ class KiebordService : InputMethodService() {
                 PredefinedLayouts.createNumberRow(activeLayout.language).keys.any { it.label == label }
     }
 
+    // TYPE_TEXT_FLAG_CAP_CHARACTERS: editor wants EVERY character
+    // capitalised, not just the first (ONE_SHOT is consumed per char).
+    private fun isCapCharactersField(
+        info: EditorInfo? = currentEditorInfoState ?: currentInputEditorInfo
+    ): Boolean {
+        val inputType = info?.inputType ?: return false
+        return (inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT &&
+            (inputType and InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS) != 0 &&
+            !InputModeResolver.isPasswordField(info)
+    }
+
+    private fun rearmCapCharactersShift(): Boolean {
+        if (!isCapCharactersField() || shiftState == ShiftState.CAPS_LOCK) return false
+        shiftState = ShiftState.ONE_SHOT
+        manualShiftOneShot = false
+        return true
+    }
+
+    // Gesture word may be stale (cursor moved by trackpad/selection
+    // without onUpdateSelection clearing it): only delete it when the
+    // text before the cursor still IS that word. Always clears state.
+    private fun deleteGestureWordIfStillBeforeCursor(ic: InputConnection): Boolean {
+        val word = lastGestureCommittedWord
+        lastGestureCommittedWord = ""
+        isGestureAlternativeActive = false
+        if (word.isEmpty()) return false
+        val textBefore = try {
+            ic.getTextBeforeCursor(word.length, 0)?.toString() ?: ""
+        } catch (_: Exception) { "" }
+        if (!textBefore.endsWith(word)) return false
+        ic.deleteSurroundingText(word.length, 0)
+        return true
+    }
+
+    // Alpha layout to RETURN to from symbols/number-pad: in a password
+    // field that is the forced English layout, never the user's Bangla
+    // primary (which symbols entry no longer overwrites).
+    private fun alphaLayoutForCurrentEditor(): KeyboardLayoutDef {
+        val info = currentEditorInfoState ?: currentInputEditorInfo
+        return if (InputModeResolver.isPasswordField(info) && !isEnglishLayout(primaryAlphaLayout)) {
+            layoutRepo.getLayout(KiebordPreferences.LAYOUT_EN_QWERTY)
+        } else primaryAlphaLayout
+    }
+
     private fun updateAutoCapitalizationState(
         ic: InputConnection? = currentInputConnection,
         info: EditorInfo? = currentEditorInfoState ?: currentInputEditorInfo
@@ -206,6 +250,11 @@ class KiebordService : InputMethodService() {
         // Caps lock is a manual user state: auto-capitalization being
         // inapplicable (search/URL/Bangla field, pref off) must not clear it.
         if (shiftState == ShiftState.CAPS_LOCK) return
+        if (isCapCharactersField(info)) {
+            shiftState = ShiftState.ONE_SHOT
+            manualShiftOneShot = false
+            return
+        }
         if (!shouldAutoCapitalize()) {
             shiftState = ShiftState.UNSHIFTED
             return
@@ -505,6 +554,9 @@ class KiebordService : InputMethodService() {
             }
             onSpeechDismissed = {
                 voiceSessionTracker.reset()
+                // End the translator voice segment too, or the next
+                // utterance replaces the previously dictated text.
+                translatorVoiceSink?.invoke("", true)
                 // Translator owns composing; finishing it here would
                 // commit the translation unexpectedly.
                 if (!translatorOpen) currentInputConnection?.finishComposingText()
@@ -869,7 +921,7 @@ class KiebordService : InputMethodService() {
                         isSymbolsMode = false
                         symbolModeAutoReturn.reset()
                         if (activeLayout.id == PredefinedLayouts.NumberPadExtended.id) {
-                            activeLayout = primaryAlphaLayout
+                            activeLayout = alphaLayoutForCurrentEditor()
                         } else {
                             activeLayout = PredefinedLayouts.NumberPadExtended
                         }
@@ -890,7 +942,7 @@ class KiebordService : InputMethodService() {
                         lastGestureCommittedWord = ""
                         isGestureAlternativeActive = false
                         voiceSessionTracker.reset()
-                        voiceInputManager.start(activeLayout.language)
+                        voiceInputManager.start(primaryAlphaLayout.language)
                     },
                     onDismissVoiceTyping = { voiceInputManager.stop() },
                     voiceTypingEnabled = preferencesState.voiceTypingEnabled && !isPasswordField && !isIncognitoMode,
@@ -1249,6 +1301,10 @@ class KiebordService : InputMethodService() {
     }
 
     override fun onFinishInput() {
+        // Leaving a password/incognito field: capture gate must not
+        // stay armed, or the next normal copy is hash-marked
+        // suppressed and permanently blocked from history.
+        if (::clipboardManager.isInitialized) clipboardManager.captureSuppressed = false
         stopVoiceTypingSession()
         resetSwipeDeleteState()
         rawNextWordPredictions = emptyList()
@@ -1705,6 +1761,7 @@ class KiebordService : InputMethodService() {
         nextWordManualShiftActive = false
         resetSwipeDeleteState()
         if (finishingInput) {
+            if (::clipboardManager.isInitialized) clipboardManager.captureSuppressed = false
             lifecycleOwner.onStop()
         }
     }
@@ -1823,7 +1880,7 @@ class KiebordService : InputMethodService() {
             activeSuggestions = emptyList()
             return
         }
-        activeLayout = primaryAlphaLayout
+        activeLayout = alphaLayoutForCurrentEditor()
         updateAutoCapitalizationState()
         val editorInfo = currentEditorInfoState ?: currentInputEditorInfo
         if (InputModeResolver.isPasswordField(editorInfo)) {
@@ -2229,8 +2286,10 @@ class KiebordService : InputMethodService() {
                         } catch (_: Exception) {}
                     }
                     if (initialShiftState == ShiftState.ONE_SHOT && shiftState == ShiftState.ONE_SHOT) {
-                        if (!shouldAutoCapitalize() || !isSentenceTerminator(text)) {
+                        if (!rearmCapCharactersShift() &&
+                            (!shouldAutoCapitalize() || !isSentenceTerminator(text))) {
                             shiftState = ShiftState.UNSHIFTED
+                            manualShiftOneShot = false
                         }
                     }
                     activeSuggestions = emptyList()
@@ -2411,8 +2470,10 @@ class KiebordService : InputMethodService() {
 
                 // If in one-shot shift mode, revert to unshifted after one character (unless a sentence terminator just set ONE_SHOT)
                 if (initialShiftState == ShiftState.ONE_SHOT && shiftState == ShiftState.ONE_SHOT) {
-                    if (!shouldAutoCapitalize() || !isSentenceTerminator(text)) {
+                    if (!rearmCapCharactersShift() &&
+                        (!shouldAutoCapitalize() || !isSentenceTerminator(text))) {
                         shiftState = ShiftState.UNSHIFTED
+                        manualShiftOneShot = false
                     }
                 }
 
@@ -2500,10 +2561,8 @@ class KiebordService : InputMethodService() {
                     return
                 }
 
-                if (lastGestureCommittedWord.isNotEmpty()) {
-                    ic.deleteSurroundingText(lastGestureCommittedWord.length, 0)
-                    lastGestureCommittedWord = ""
-                    isGestureAlternativeActive = false
+                if (lastGestureCommittedWord.isNotEmpty() &&
+                    deleteGestureWordIfStillBeforeCursor(ic)) {
                     updateSuggestions()
                     return
                 }
@@ -2593,18 +2652,21 @@ class KiebordService : InputMethodService() {
 
                 val visual = ActionKeyResolver.resolve(editorInfo, shiftState, manualShiftOneShot)
                 if (visual.isAction) {
-                    val actionIdToPerform = if (editorInfo?.actionId != 0 && editorInfo?.actionId != null) {
-                        editorInfo.actionId
-                    } else {
-                        visual.actionId
-                    }
-                    val handled = ic.performEditorAction(actionIdToPerform)
-                    if (!handled && actionIdToPerform == EditorInfo.IME_ACTION_UNSPECIFIED) {
+                    // Perform what the key SHOWS: raw editorInfo.actionId
+                    // can differ from the resolved visual action.
+                    val handled = ic.performEditorAction(visual.actionId)
+                    if (!handled && visual.actionId == EditorInfo.IME_ACTION_UNSPECIFIED) {
                         sendKeyChar('\n')
                     }
                 } else {
                     sendKeyChar('\n')
-                    if (shouldAutoCapitalize() && shiftState == ShiftState.UNSHIFTED) {
+                    // Shift+Enter newline consumes the manual one-shot,
+                    // or the next Enter is a newline again, not Send.
+                    if (manualShiftOneShot && shiftState == ShiftState.ONE_SHOT) {
+                        shiftState = ShiftState.UNSHIFTED; manualShiftOneShot = false
+                    }
+                    if (!rearmCapCharactersShift() &&
+                        shouldAutoCapitalize() && shiftState == ShiftState.UNSHIFTED) {
                         shiftState = ShiftState.ONE_SHOT; manualShiftOneShot = false
                     }
                 }
@@ -2756,6 +2818,16 @@ class KiebordService : InputMethodService() {
             }
             KeyType.SYMBOLS -> {
                 finishComposing()
+                // Kar cluster belongs to the alpha composing session;
+                // it must not survive a symbols round-trip.
+                isBornoEasyKarMode = false
+                bornoEasyTypedCluster = ""
+                // Password/number fields force a temporary layout:
+                // entering symbols from it must not overwrite the
+                // user's real primary (e.g. Bangla) layout.
+                val symbolsEditorInfo = currentEditorInfoState ?: currentInputEditorInfo
+                val activeIsForcedLayout = InputModeResolver.isPasswordField(symbolsEditorInfo) ||
+                    PredefinedLayouts.isNumberLayout(activeLayout.id)
                 when (key.label) {
                     "?123", "?১২৩", "*#", "* #" -> {
                         if (!isSymbolsMode) {
@@ -2763,12 +2835,14 @@ class KiebordService : InputMethodService() {
                                 returnNumberLayout = activeLayout
                             } else {
                                 returnNumberLayout = null
-                                primaryAlphaLayout = activeLayout
+                                if (!activeIsForcedLayout) primaryAlphaLayout = activeLayout
                             }
                             isSymbolsMode = true
                             symbolModeAutoReturn.onEnterSymbolsMode()
                         }
-                        activeLayout = PredefinedLayouts.resolveSymbolsLayout(primaryAlphaLayout)
+                        activeLayout = PredefinedLayouts.resolveSymbolsLayout(
+                            if (activeIsForcedLayout) activeLayout else primaryAlphaLayout
+                        )
                     }
                     "=\\<", "=<" -> {
                         if (!isSymbolsMode) {
@@ -2786,7 +2860,7 @@ class KiebordService : InputMethodService() {
                             activeLayout = targetNumberLayout
                             shiftState = ShiftState.UNSHIFTED
                         } else {
-                            activeLayout = primaryAlphaLayout
+                            activeLayout = alphaLayoutForCurrentEditor()
                             updateAutoCapitalizationState()
                         }
                     }
@@ -2795,14 +2869,16 @@ class KiebordService : InputMethodService() {
                             isSymbolsMode = false
                             returnNumberLayout = null
                             symbolModeAutoReturn.onExitSymbolsMode()
-                            activeLayout = primaryAlphaLayout
+                            activeLayout = alphaLayoutForCurrentEditor()
                             updateAutoCapitalizationState()
                         } else {
                             returnNumberLayout = null
-                            primaryAlphaLayout = activeLayout
+                            if (!activeIsForcedLayout) primaryAlphaLayout = activeLayout
                             isSymbolsMode = true
                             symbolModeAutoReturn.onEnterSymbolsMode()
-                            activeLayout = PredefinedLayouts.resolveSymbolsLayout(primaryAlphaLayout)
+                            activeLayout = PredefinedLayouts.resolveSymbolsLayout(
+                                if (activeIsForcedLayout) activeLayout else primaryAlphaLayout
+                            )
                         }
                     }
                 }
@@ -2858,6 +2934,17 @@ class KiebordService : InputMethodService() {
             else -> ""
         }
         if (charToInsert.isEmpty()) return
+        lastGestureCommittedWord = ""
+        isGestureAlternativeActive = false
+        // A long-press character consumes ONE_SHOT like a tap does
+        // (only when it actually used the shifted form).
+        val consumeLongPressShift = {
+            if (currentShiftState == ShiftState.ONE_SHOT && shiftState == ShiftState.ONE_SHOT &&
+                !rearmCapCharactersShift()) {
+                shiftState = ShiftState.UNSHIFTED
+                manualShiftOneShot = false
+            }
+        }
 
         val editorInfo = currentEditorInfoState ?: currentInputEditorInfo
         val isPass = InputModeResolver.isPasswordField(editorInfo)
@@ -2876,6 +2963,7 @@ class KiebordService : InputMethodService() {
             } catch (_: Exception) {
                 try { for (c in charToInsert) sendKeyChar(c) } catch (_: Exception) {}
             }
+            consumeLongPressShift()
             activeSuggestions = emptyList()
             return
         }
@@ -2902,6 +2990,7 @@ class KiebordService : InputMethodService() {
             finishComposing()
             commitCharacterWithPunctuationHandling(ic, charToInsert)
         }
+        consumeLongPressShift()
         updateSuggestions()
     }
 
@@ -3091,11 +3180,10 @@ class KiebordService : InputMethodService() {
                 return
             }
 
-            // 2. Gesture-committed word
-            if (lastGestureCommittedWord.isNotEmpty()) {
-                ic.deleteSurroundingText(lastGestureCommittedWord.length, 0)
-                lastGestureCommittedWord = ""
-                isGestureAlternativeActive = false
+            // 2. Gesture-committed word (only if still before cursor;
+            // stale state falls through to a normal delete)
+            if (lastGestureCommittedWord.isNotEmpty() &&
+                deleteGestureWordIfStillBeforeCursor(ic)) {
                 return
             }
 
@@ -3334,6 +3422,10 @@ class KiebordService : InputMethodService() {
 
     private fun handleSpacebarTrackpadStart() {
         if (!isSpacebarTrackpadActive) {
+            // Cursor is about to move; onUpdateSelection early-returns
+            // during trackpad moves, so clear gesture state here.
+            lastGestureCommittedWord = ""
+            isGestureAlternativeActive = false
             isSpacebarTrackpadActive = true
             cursorMoveRecomposeJob?.cancel()
             cursorMoveRecomposeJob = null
@@ -4028,18 +4120,17 @@ class KiebordService : InputMethodService() {
                 selectionCursor = null
                 val visual = ActionKeyResolver.resolve(currentInputEditorInfo, shiftState, manualShiftOneShot)
                 if (visual.isAction) {
-                    val actionIdToPerform = if (currentInputEditorInfo?.actionId != 0 && currentInputEditorInfo?.actionId != null) {
-                        currentInputEditorInfo!!.actionId
-                    } else {
-                        visual.actionId
-                    }
-                    val handled = ic.performEditorAction(actionIdToPerform)
-                    if (!handled && actionIdToPerform == EditorInfo.IME_ACTION_UNSPECIFIED) {
+                    val handled = ic.performEditorAction(visual.actionId)
+                    if (!handled && visual.actionId == EditorInfo.IME_ACTION_UNSPECIFIED) {
                         sendKeyChar('\n')
                     }
                 } else {
                     sendKeyChar('\n')
-                    if (shouldAutoCapitalize() && shiftState == ShiftState.UNSHIFTED) {
+                    if (manualShiftOneShot && shiftState == ShiftState.ONE_SHOT) {
+                        shiftState = ShiftState.UNSHIFTED; manualShiftOneShot = false
+                    }
+                    if (!rearmCapCharactersShift() &&
+                        shouldAutoCapitalize() && shiftState == ShiftState.UNSHIFTED) {
                         shiftState = ShiftState.ONE_SHOT; manualShiftOneShot = false
                     }
                 }
@@ -4050,7 +4141,11 @@ class KiebordService : InputMethodService() {
                 selectionCursor = null
                 finishComposing()
                 sendKeyChar('\n')
-                if (shouldAutoCapitalize() && shiftState == ShiftState.UNSHIFTED) {
+                if (manualShiftOneShot && shiftState == ShiftState.ONE_SHOT) {
+                    shiftState = ShiftState.UNSHIFTED; manualShiftOneShot = false
+                }
+                if (!rearmCapCharactersShift() &&
+                    shouldAutoCapitalize() && shiftState == ShiftState.UNSHIFTED) {
                     shiftState = ShiftState.ONE_SHOT; manualShiftOneShot = false
                 }
                 true
@@ -4218,9 +4313,9 @@ class KiebordService : InputMethodService() {
                     userDictionaryRepo.recordWord(candidateText, prevWord, isGesture = true)
                 }
             }
-            ic.deleteSurroundingText(lastGestureCommittedWord.length, 0)
-            lastGestureCommittedWord = ""
-            isGestureAlternativeActive = false
+            // Only replace the gesture word if it is still there;
+            // stale state just commits the alternative at the cursor.
+            deleteGestureWordIfStillBeforeCursor(ic)
             ic.commitText(textToCommit, 1)
             if (shouldInsertSpace) lastSpaceTapTime = SystemClock.uptimeMillis()
             updateSuggestions()

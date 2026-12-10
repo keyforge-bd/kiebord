@@ -120,7 +120,21 @@ object UpdateChecker {
                 try {
                     when (connection.responseCode) {
                         HttpURLConnection.HTTP_OK -> {
-                            val body = connection.inputStream.bufferedReader().use { it.readText() }
+                            // Capped streaming read: readText() on an
+                            // endless/chunked body OOMs before any cap.
+                            val body = connection.inputStream.use { input ->
+                                val out = java.io.ByteArrayOutputStream()
+                                val buffer = ByteArray(8192)
+                                var total = 0
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read < 0) break
+                                    total += read
+                                    if (total > 512 * 1024) throw IllegalStateException("Update feed too large")
+                                    out.write(buffer, 0, read)
+                                }
+                                out.toString(Charsets.UTF_8.name())
+                            }
                             markChecked(context)
                             return parseReleaseAtom(body)
                         }

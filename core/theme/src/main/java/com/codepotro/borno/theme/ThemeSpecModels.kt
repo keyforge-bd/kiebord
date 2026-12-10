@@ -464,26 +464,55 @@ data class ResolvedKeyVisual(
  */
 fun loadThemeBitmap(context: Context, path: String): ImageBitmap? {
     if (path.isBlank()) return null
+    // Sample-decode by max dimension: a full-res imported wallpaper
+    // (e.g. 12000x9000) OOMed the keyboard process on decode.
+    val maxDim = 2048
+    fun sampleSize(width: Int, height: Int): Int {
+        var sample = 1
+        while (width / (sample * 2) >= maxDim || height / (sample * 2) >= maxDim) {
+            sample *= 2
+        }
+        return sample
+    }
+    fun decodeStream(open: () -> java.io.InputStream?): ImageBitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        open()?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight)
+        }
+        return open()?.use { BitmapFactory.decodeStream(it, null, opts)?.asImageBitmap() }
+    }
     return try {
         when {
-            path.startsWith("content://") -> {
-                context.contentResolver.openInputStream(Uri.parse(path))?.use { stream ->
-                    BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                }
+            path.startsWith("content://") -> decodeStream {
+                context.contentResolver.openInputStream(Uri.parse(path))
             }
-            path.startsWith("assets/") -> {
-                val assetName = path.removePrefix("assets/")
-                context.assets.open(assetName).use { stream ->
-                    BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                }
+            path.startsWith("assets/") -> decodeStream {
+                context.assets.open(path.removePrefix("assets/"))
             }
             path.startsWith("/") || File(path).exists() -> {
-                BitmapFactory.decodeFile(path)?.asImageBitmap()
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(path, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) null
+                else BitmapFactory.decodeFile(
+                    path,
+                    BitmapFactory.Options().apply {
+                        inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight)
+                    }
+                )?.asImageBitmap()
             }
             else -> {
                 val resId = context.resources.getIdentifier(path, "drawable", context.packageName)
                 if (resId != 0) {
-                    BitmapFactory.decodeResource(context.resources, resId)?.asImageBitmap()
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeResource(context.resources, resId, bounds)
+                    BitmapFactory.decodeResource(
+                        context.resources, resId,
+                        BitmapFactory.Options().apply {
+                            inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight)
+                        }
+                    )?.asImageBitmap()
                 } else null
             }
         }
