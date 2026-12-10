@@ -152,22 +152,7 @@ class VoiceSessionTracker(
         nowMs: Long = System.currentTimeMillis()
     ): VoiceTextEdit {
         val raw = rawText.trim()
-        val normalized = when (punctuationModeProvider()) {
-            // Google only: recognizer text exactly as supplied; if
-            // Google gave no dari/comma, none is added.
-            VoicePunctuationMode.GOOGLE -> raw
-            VoicePunctuationMode.PAUSE -> {
-                // The extension after a pause may arrive only as the
-                // final result (partials are not guaranteed); the
-                // pause comma must still land at that boundary.
-                maybeInsertCommaForPause(raw, nowMs)
-                punctuateFinal(applyCommaInsertions(raw))
-            }
-            VoicePunctuationMode.YELLOW -> {
-                maybeInsertCommaForPause(raw, nowMs)
-                punctuateFinalHybrid(raw)
-            }
-        }
+        val normalized = normalizeFinal(raw, nowMs)
         if (normalized.isEmpty()) {
             reset()
             return VoiceTextEdit.NO_OP
@@ -191,6 +176,64 @@ class VoiceSessionTracker(
         )
         reset()
         return edit
+    }
+
+    private fun normalizeFinal(raw: String, nowMs: Long): String =
+        when (punctuationModeProvider()) {
+            // Google only: recognizer text exactly as supplied; if
+            // Google gave no dari/comma, none is added.
+            VoicePunctuationMode.GOOGLE -> raw
+            VoicePunctuationMode.PAUSE -> {
+                // The extension after a pause may arrive only as the
+                // final result (partials are not guaranteed); the
+                // pause comma must still land at that boundary.
+                maybeInsertCommaForPause(raw, nowMs)
+                punctuateFinal(applyCommaInsertions(raw))
+            }
+            VoicePunctuationMode.YELLOW -> {
+                maybeInsertCommaForPause(raw, nowMs)
+                punctuateFinalHybrid(raw)
+            }
+        }
+
+    /**
+     * Punctuates one utterance for a caller that replaces the whole
+     * segment itself (translator source): partials get pause commas,
+     * the final gets dari/comma/"?" exactly like normal voice typing
+     * in the selected Google/Pause/Yellow mode. Before this, the
+     * translator sink inserted the raw transcript, so translator
+     * voice never got dari/koma/prosno at all. No trailing space:
+     * the translator segment logic adds its own separator.
+     * Use a dedicated tracker instance for this path.
+     */
+    fun punctuateSegment(
+        rawText: String,
+        isFinal: Boolean,
+        nowMs: Long = System.currentTimeMillis()
+    ): String {
+        val raw = rawText.trim()
+        if (raw.isEmpty()) {
+            if (isFinal) reset()
+            return ""
+        }
+        if (isFinal) {
+            val normalized = normalizeFinal(raw, nowMs)
+            reset()
+            return normalized
+        }
+        val mode = punctuationModeProvider()
+        if (mode == VoicePunctuationMode.GOOGLE) {
+            commaInsertions.clear()
+        } else {
+            maybeInsertCommaForPause(raw, nowMs)
+        }
+        lastRawPartial = raw
+        lastPartialAtMs = nowMs
+        return if (mode == VoicePunctuationMode.GOOGLE) {
+            raw
+        } else {
+            applyCommaInsertions(raw)
+        }
     }
 
     /**
@@ -346,7 +389,17 @@ class VoiceSessionTracker(
             "কে", "কারা", "কার", "কাকে", "কোন", "কোনটা", "কত", "কয়টা", "কয়টা", "কেমন"
         )
         private val BANGLA_QUESTION_ENDINGS = listOf(
-            "কি", "কী", "নাকি", "তাই না", "ঠিক না", "কেমন আছো", "কেমন আছেন", "কেমন আছিস"
+            "কি", "কী", "নাকি", "তাই না", "ঠিক না", "কেমন আছো", "কেমন আছেন", "কেমন আছিস",
+            "হবে তো", "ঠিক আছে তো", "আছো তো", "আছেন তো"
+        )
+        // Strong interrogatives question wherever they sit in the
+        // sentence: "তুমি কেন যাবে না", "তুমি কোথায় যাচ্ছ",
+        // "তুমি কি খেয়েছো" were missed when only the first word
+        // was checked. Ambiguous starters (কোন/কত/কেমন/কে) stay
+        // first-word-only: "কোন একদিন", "কত সুন্দর", "কেমন যেন".
+        private val BANGLA_QUESTION_ANYWHERE = setOf(
+            "কি", "কী", "কেন", "কখন", "কোথায়", "কোথায়", "কিভাবে", "কীভাবে",
+            "কারা", "কাকে", "কোনটা", "কয়টা", "কয়টা", "নাকি"
         )
         private val ENGLISH_QUESTION_STARTERS = setOf(
             "what", "why", "when", "where", "how", "who", "whom", "whose", "which",
@@ -390,9 +443,24 @@ class VoiceSessionTracker(
         internal fun isQuestionText(text: String): Boolean {
             val body = text.trim()
             val words = body.split(' ').filter { it.isNotBlank() }
-            val first = words.firstOrNull()?.trim('“', '‘', '"', '\'')?.lowercase() ?: ""
+                .map { it.trim('“', '‘', '"', '\'', ',', '।', '.', '?', '!', ';', ':') }
+            val first = words.firstOrNull()?.lowercase() ?: ""
+            // Embedded question after "জানি না" is a statement:
+            // "আমি জানি না সে কোথায় গেছে।" — unless it still ends
+            // with a direct question ending ("...নাকি?").
+            val embedded = body.contains("জানি না") || body.contains("জানিনা") ||
+                body.contains("বুঝি না") || body.contains("বুঝিনা")
+            val directEnding = BANGLA_QUESTION_ENDINGS.any {
+                body == it || body.endsWith(" " + it)
+            }
+            if (embedded && !directEnding) return false
+            // "কোন একদিন যাব।" is an idiom, not a question.
+            if ((body.startsWith("কোন এক") || body.startsWith("কোনো ")) &&
+                !directEnding
+            ) return false
             return first in BANGLA_QUESTION_STARTERS ||
-                BANGLA_QUESTION_ENDINGS.any { body == it || body.endsWith(" " + it) } ||
+                words.any { it in BANGLA_QUESTION_ANYWHERE } ||
+                directEnding ||
                 first in ENGLISH_QUESTION_STARTERS
         }
 

@@ -229,6 +229,67 @@ class VoicePunctuationTest {
     }
 
     @Test
+    fun questionWordAnywhereGetsQuestionMark() {
+        // Question word is rarely first in spoken Bangla.
+        assertEquals("তুমি কেন যাবে না?", VoiceSessionTracker.punctuateFinal("তুমি কেন যাবে না"))
+        assertEquals("তুমি কোথায় যাচ্ছ?", VoiceSessionTracker.punctuateFinal("তুমি কোথায় যাচ্ছ"))
+        assertEquals("তুমি কি খেয়েছো?", VoiceSessionTracker.punctuateFinal("তুমি কি খেয়েছো"))
+        assertEquals("সে কখন আসবে?", VoiceSessionTracker.punctuateFinal("সে কখন আসবে"))
+        assertEquals("চা নাকি কফি খাবে?", VoiceSessionTracker.punctuateFinal("চা নাকি কফি খাবে"))
+        assertEquals("কাল হবে তো?", VoiceSessionTracker.punctuateFinal("কাল হবে তো"))
+        // Embedded question after জানি না stays a statement.
+        assertEquals(
+            "আমি জানি না সে কোথায় গেছে।",
+            VoiceSessionTracker.punctuateFinal("আমি জানি না সে কোথায় গেছে")
+        )
+        // Ambiguous words mid-sentence stay statements.
+        assertEquals("কোন একদিন যাব।", VoiceSessionTracker.punctuateFinal("কোন একদিন যাব"))
+        assertEquals("আমি ঢাকায় থাকি।", VoiceSessionTracker.punctuateFinal("আমি ঢাকায় থাকি"))
+    }
+
+    @Test
+    fun translatorSegmentGetsDariKomaProsno() {
+        // Translator voice replaces the whole segment; it must get
+        // the same punctuation as normal voice typing.
+        val tracker = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.PAUSE }
+        )
+        assertEquals(
+            "মা বললেন খেয়ে যাও",
+            tracker.punctuateSegment("মা বললেন খেয়ে যাও", false, nowMs = 1_000L)
+        )
+        assertEquals(
+            "মা বললেন খেয়ে যাও, তারপর বাইরে যেও",
+            tracker.punctuateSegment(
+                "মা বললেন খেয়ে যাও তারপর বাইরে যেও", false, nowMs = 2_200L
+            )
+        )
+        assertEquals(
+            "মা বললেন খেয়ে যাও, তারপর বাইরে যেও।",
+            tracker.punctuateSegment(
+                "মা বললেন খেয়ে যাও তারপর বাইরে যেও", true, nowMs = 2_600L
+            )
+        )
+        // Next utterance starts clean; question gets "?".
+        assertEquals(
+            "তুমি কোথায় যাচ্ছ?",
+            tracker.punctuateSegment("তুমি কোথায় যাচ্ছ", true, nowMs = 4_000L)
+        )
+        assertEquals("", tracker.punctuateSegment("", true, nowMs = 5_000L))
+    }
+
+    @Test
+    fun translatorSegmentGoogleModeAddsNothing() {
+        val tracker = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.GOOGLE }
+        )
+        assertEquals(
+            "তুমি কোথায় যাচ্ছ",
+            tracker.punctuateSegment("তুমি কোথায় যাচ্ছ", true, nowMs = 1_000L)
+        )
+    }
+
+    @Test
     fun modeSelectionAppliesToNextUtterance() {
         var mode = VoicePunctuationMode.GOOGLE
         val tracker = VoiceSessionTracker(punctuationModeProvider = { mode })

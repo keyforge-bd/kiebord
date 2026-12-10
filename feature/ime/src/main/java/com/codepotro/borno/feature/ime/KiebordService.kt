@@ -117,6 +117,9 @@ class KiebordService : InputMethodService() {
     private lateinit var voiceInputManager: VoiceInputManager
     private lateinit var banglaPunctuationModel: BanglaPunctuationModel
     private lateinit var voiceSessionTracker: VoiceSessionTracker
+    // Separate tracker for translator voice segments, so its pause
+    // commas never mix with normal editor dictation.
+    private lateinit var translatorVoiceTracker: VoiceSessionTracker
     private var isApplyingVoiceEdit: Boolean = false
 
     private val lifecycleOwner = KeyboardViewLifecycleOwner()
@@ -686,15 +689,25 @@ class KiebordService : InputMethodService() {
                 )
             }
         )
+        translatorVoiceTracker = VoiceSessionTracker(
+            modelPunctuator = banglaPunctuationModel::punctuateOrNull,
+            punctuationModeProvider = {
+                VoicePunctuationMode.fromPreference(
+                    preferencesState.voicePunctuationMode
+                )
+            }
+        )
         voiceInputManager = VoiceInputManager(this).apply {
             onPartialResult = { text ->
                 val sink = translatorVoiceSink
-                if (sink != null) sink(text, false)
+                // Translator voice gets the same dari/koma/prosno as
+                // normal voice typing; raw transcript bypassed it.
+                if (sink != null) sink(translatorVoiceTracker.punctuateSegment(text, false), false)
                 else applyVoiceEdit(voiceSessionTracker.onPartialResult(text, ::readTextBeforeCursorForVoice))
             }
             onFinalResult = { text ->
                 val sink = translatorVoiceSink
-                if (sink != null) sink(text, true)
+                if (sink != null) sink(translatorVoiceTracker.punctuateSegment(text, true), true)
                 else {
                     applyVoiceEdit(voiceSessionTracker.onFinalResult(text, ::readTextBeforeCursorForVoice))
                     updateSuggestions()
@@ -702,6 +715,7 @@ class KiebordService : InputMethodService() {
             }
             onSpeechDismissed = {
                 voiceSessionTracker.reset()
+                translatorVoiceTracker.reset()
                 // End the translator voice segment too, or the next
                 // utterance replaces the previously dictated text.
                 translatorVoiceSink?.invoke("", true)
