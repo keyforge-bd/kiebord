@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.codepotro.borno.kiebord.R
 import com.codepotro.borno.kiebord.update.UpdateCheckCard
+import com.codepotro.borno.kiebord.update.UpdateChecker
 import com.codepotro.borno.data.DebugLog
 
 private const val GITHUB_REPO_URL = "https://github.com/JayedAhsan/Kiebord"
@@ -199,6 +201,7 @@ fun AboutScreen(
     val colors = LocalSettingsColors.current
 
     var showLicensesDialog by remember { mutableStateOf(false) }
+    var heroVersionTapCount by remember { mutableIntStateOf(0) }
 
     val openSourceLibraries = remember {
         listOf(
@@ -347,6 +350,9 @@ fun AboutScreen(
                 color = colors.textPrimary
             )
 
+            // Same hidden 7-tap test-channel toggle as the App updates
+            // card: this hero line is the version text a user taps
+            // first, and it used to do nothing (user 2026-12-10).
             Text(
                 text = "Version " + remember(context) {
                     try {
@@ -356,7 +362,29 @@ fun AboutScreen(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 color = colors.textSecondary,
-                modifier = Modifier.padding(top = 4.dp)
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .clickable {
+                        heroVersionTapCount++
+                        if (heroVersionTapCount >= 7) {
+                            heroVersionTapCount = 0
+                            val on = UpdateChecker.toggleTestChannel(context)
+                            Toast.makeText(
+                                context,
+                                if (on) "Test channel: On" else "Test channel: Off",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else if (heroVersionTapCount >= 3) {
+                            val on = UpdateChecker.testChannelEnabled(context)
+                            Toast.makeText(
+                                context,
+                                "${7 - heroVersionTapCount} more taps to turn " +
+                                    "test channel ${if (on) "off" else "on"}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                    .padding(horizontal = 24.dp, vertical = 8.dp)
             )
 
             Spacer(modifier = Modifier.height(14.dp))

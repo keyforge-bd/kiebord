@@ -1,6 +1,9 @@
 package com.codepotro.borno.kiebord.update
 
+import android.content.Context
+import android.content.SharedPreferences
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -137,6 +140,23 @@ fun UpdateCheckCard(modifier: Modifier = Modifier) {
         }
     }
 
+    // The hero "Version x" line at the top of About toggles the same
+    // test channel (user tapped that line and nothing happened — it
+    // was not wired). Stay in sync and re-check when it flips.
+    DisposableEffect(context) {
+        val prefs = context.getSharedPreferences(
+            UpdateChecker.PREFS, Context.MODE_PRIVATE
+        )
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == UpdateChecker.KEY_TEST_CHANNEL) {
+                testChannelOn = UpdateChecker.testChannelEnabled(context)
+                check()
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
     LaunchedEffect(Unit) {
         if (UpdateChecker.shouldAutoCheck(
                 System.currentTimeMillis(), UpdateChecker.lastCheckMs(context)
@@ -154,19 +174,37 @@ fun UpdateCheckCard(modifier: Modifier = Modifier) {
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(Modifier.height(4.dp))
+            // Full-width, tall tap target + feedback: the bare text
+            // line was a tiny target with no sign taps were counting,
+            // so 7 taps felt like nothing happened (user 2026-12-10).
             Text(
                 text = "Current version ${UpdateChecker.currentVersionName(context)}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.clickable {
-                    versionTapCount++
-                    if (versionTapCount >= 7) {
-                        versionTapCount = 0
-                        testChannelOn = !testChannelOn
-                        UpdateChecker.setTestChannelEnabled(context, testChannelOn)
-                        check()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        versionTapCount++
+                        if (versionTapCount >= 7) {
+                            versionTapCount = 0
+                            testChannelOn = UpdateChecker.toggleTestChannel(context)
+                            Toast.makeText(
+                                context,
+                                if (testChannelOn) "Test channel: On"
+                                else "Test channel: Off",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            check()
+                        } else if (versionTapCount >= 3) {
+                            Toast.makeText(
+                                context,
+                                "${7 - versionTapCount} more taps to turn " +
+                                    "test channel ${if (testChannelOn) "off" else "on"}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     }
-                }
+                    .padding(vertical = 8.dp)
             )
             if (testChannelOn) {
                 Spacer(Modifier.height(4.dp))

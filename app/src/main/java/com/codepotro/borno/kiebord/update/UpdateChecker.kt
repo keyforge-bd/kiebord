@@ -42,9 +42,9 @@ object UpdateChecker {
         "https://github.com/$RELEASES_REPO/releases/download/$TEST_CHANNEL_TAG/test-channel.json"
     const val AUTO_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000 // once a day
     private const val MAX_APK_BYTES = 150L * 1024 * 1024
-    private const val PREFS = "update_check"
+    const val PREFS = "update_check"
     private const val KEY_LAST_CHECK = "last_check_ms"
-    private const val KEY_TEST_CHANNEL = "test_channel_enabled"
+    const val KEY_TEST_CHANNEL = "test_channel_enabled"
 
     data class ReleaseInfo(
         val versionCode: Int,
@@ -140,6 +140,13 @@ object UpdateChecker {
     fun setTestChannelEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_TEST_CHANNEL, enabled).apply()
+    }
+
+    /** Flips the test channel; returns the new state. */
+    fun toggleTestChannel(context: Context): Boolean {
+        val enabled = !testChannelEnabled(context)
+        setTestChannelEnabled(context, enabled)
+        return enabled
     }
 
     fun currentVersionCode(context: Context): Int {
