@@ -117,8 +117,18 @@ object InlineAutofill {
             Size(dp(InlineAutofillLayout.PINNED_WIDTH_DP), chipHeightPx)
         ).setStyle(style).build()
 
-        return InlineSuggestionsRequest.Builder(listOf(chipSpec, pinnedSpec))
-            .setMaxSuggestionCount(6)
+        // One spec per suggestion, pinned spec LAST. The platform
+        // reuses the LAST spec for every suggestion beyond the list,
+        // so the old 2-spec list with max 6 rendered suggestion #2+
+        // (e.g. the "Open Proton Pass" action chip, not pinned) at
+        // the 44dp pinned spec, then we inflated/hosted it far wider
+        // than its spec - chip cut off, surface size mismatch, and
+        // tap-fill from a mis-sized surface is the prime suspect for
+        // the target app closing on tap (user device 2026-12-11).
+        return InlineSuggestionsRequest.Builder(
+            listOf(chipSpec, chipSpec, pinnedSpec)
+        )
+            .setMaxSuggestionCount(InlineAutofillLayout.MAX_SUGGESTIONS)
             .build()
     }
 
@@ -174,14 +184,42 @@ object InlineAutofill {
             suggestionCount = pinnedFlags.count { !it }
         )
         var regularIndex = 0
-        val widthDpByIndex = pinnedFlags.map { pinned ->
-            if (pinned) {
+        val widthDpByIndex = suggestions.mapIndexed { index, suggestion ->
+            val wanted = if (pinnedFlags[index]) {
                 InlineAutofillLayout.PINNED_WIDTH_DP
             } else {
                 regularWidths.getOrElse(regularIndex++) {
-                    InlineAutofillLayout.SCROLL_CHIP_WIDTH_DP
+                    InlineAutofillLayout.MIN_CHIP_WIDTH_DP
                 }
             }
+            // Inflate size must stay inside this suggestion's own
+            // presentation spec min/max (platform contract); outside
+            // it the surface renders at a different size than hosted.
+            val spec = try {
+                suggestion.info.inlinePresentationSpec
+            } catch (_: Throwable) {
+                null
+            }
+            val minDp = spec?.let { it.minSize.width / density }
+            val maxDp = spec?.let { it.maxSize.width / density }
+            val clamped = if (minDp != null && maxDp != null && maxDp >= minDp) {
+                wanted.coerceIn(minDp, maxDp)
+            } else {
+                wanted
+            }
+            // Content-free diagnosis for the next bug log: spec the
+            // provider actually used vs the width we host at.
+            try {
+                com.codepotro.borno.data.DebugLog.log(
+                    context,
+                    "inline autofill spec pinned=" + pinnedFlags[index] +
+                        " minDp=" + (minDp?.toInt() ?: -1) +
+                        " maxDp=" + (maxDp?.toInt() ?: -1) +
+                        " widthDp=" + clamped.toInt()
+                )
+            } catch (_: Throwable) {
+            }
+            clamped
         }
         val inflated = arrayOfNulls<InlineAutofillItem>(suggestions.size)
         var remaining = suggestions.size

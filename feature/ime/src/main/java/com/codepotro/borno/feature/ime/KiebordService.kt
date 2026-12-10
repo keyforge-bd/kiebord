@@ -388,6 +388,20 @@ class KiebordService : InputMethodService() {
     // field the user already left are dropped instead of appearing
     // in the next app.
     private var inlineAutofillGeneration = 0
+    // Editor (package + field) the system last asked us to build an
+    // inline-suggestions request for. A response is accepted ONLY
+    // while this still matches the current editor: a slow autofill
+    // service can deliver the previous field's response after the
+    // user already switched app, and publishing it put a Rail Sheba
+    // credential chip into the Muse chat message field, where it
+    // then never went away (user device 2026-12-11, critical).
+    // Cleared together with the chips on every field/window exit.
+    private var inlineAutofillArmedEditor: String? = null
+
+    private fun inlineAutofillEditorKey(info: EditorInfo?): String? {
+        if (info == null) return null
+        return (info.packageName ?: "?") + "#" + info.fieldId + "#" + info.inputType
+    }
     private lateinit var clipboardManager: SandboxedClipboardManager
     private lateinit var recentScreenshotManager: RecentScreenshotManager
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
@@ -1564,6 +1578,10 @@ class KiebordService : InputMethodService() {
         uiExtras: Bundle
     ): InlineSuggestionsRequest? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        // Arm for THIS editor only; any response arriving after the
+        // editor changed is stale and dropped in the response handler.
+        inlineAutofillArmedEditor =
+            inlineAutofillEditorKey(currentInputEditorInfo ?: currentEditorInfoState)
         return try {
             // Chip pill matches the toolbar pills: key background
             // composited over the container (translucent key colours
@@ -1601,6 +1619,21 @@ class KiebordService : InputMethodService() {
         response: InlineSuggestionsResponse
     ): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        // Stale-response guard (critical, user device 2026-12-11):
+        // accept only while armed for the CURRENT editor. Switching
+        // app/field or hiding the keyboard disarms (clearInline-
+        // Autofill), so a late response for the previous field can
+        // never publish its credential chip into the next app.
+        val currentKey =
+            inlineAutofillEditorKey(currentInputEditorInfo ?: currentEditorInfoState)
+        if (inlineAutofillArmedEditor == null ||
+            inlineAutofillArmedEditor != currentKey
+        ) {
+            com.codepotro.borno.data.DebugLog.log(
+                this, "inline autofill stale response dropped"
+            )
+            return false
+        }
         // Inflate first, publish only chips that really inflated:
         // publishing un-inflated items left a blank toolbar centre
         // on device (2026-12-11) and suppressed the dropdown too.
@@ -1633,6 +1666,7 @@ class KiebordService : InputMethodService() {
 
     private fun clearInlineAutofill() {
         inlineAutofillGeneration++
+        inlineAutofillArmedEditor = null
         if (inlineAutofillItems.isNotEmpty()) {
             // Tap-fill diagnosis (user 2026-12-11: app closes on
             // autofill tap, but the log had no crash stack): record
@@ -1646,6 +1680,13 @@ class KiebordService : InputMethodService() {
     }
 
     override fun onWindowHidden() {
+        // Chips are NOT cleared here: hide/show in the same field
+        // must keep them (the system may not re-send the response).
+        // The stale-chip protection is the armed-editor guard: the
+        // next onStartInputView for a different editor clears them
+        // before drawing, and a late response for the old field is
+        // dropped. That pair was missing when a Rail Sheba chip
+        // stayed in the Muse chat field (user device 2026-12-11).
         stopVoiceTypingSession()
         resetSwipeDeleteState()
         finishComposing()
@@ -2072,6 +2113,16 @@ class KiebordService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        // Belt and braces against a stale chip surviving an app
+        // switch: if this view session is for a different editor
+        // than the chips were armed for, drop them before the
+        // keyboard draws. Same editor (hide/show in one field)
+        // keeps its chips.
+        if (inlineAutofillArmedEditor != null &&
+            inlineAutofillArmedEditor != inlineAutofillEditorKey(info)
+        ) {
+            clearInlineAutofill()
+        }
         enforceOpaqueNoDimWindow()
         if (!::voiceInputManager.isInitialized || !voiceInputManager.isListening) {
             voiceSessionTracker.reset()

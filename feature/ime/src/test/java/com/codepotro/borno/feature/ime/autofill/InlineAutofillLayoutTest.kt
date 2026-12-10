@@ -25,12 +25,17 @@ class InlineAutofillLayoutTest {
     }
 
     @Test
-    fun manyChipsFallBackToScrollWidth() {
+    fun manyChipsStillFitNoScroll() {
+        // No scroll overflow (surface views do not clip/scroll):
+        // chips share the space and always fit the row.
         val widths = InlineAutofillLayout.chipWidthsDp(320f, 5)
-        assertEquals(
-            List(5) { InlineAutofillLayout.SCROLL_CHIP_WIDTH_DP },
-            widths
-        )
+        assertEquals(5, widths.size)
+        assertTrue(widths.sum() + InlineAutofillLayout.GAP_DP * 4 <= 320f)
+    }
+
+    @Test
+    fun maxSuggestionsIsTwoRegularPlusPinned() {
+        assertEquals(3, InlineAutofillLayout.MAX_SUGGESTIONS)
     }
 
     @Test
@@ -53,14 +58,12 @@ class InlineAutofillLayoutTest {
     }
 
     @Test
-    fun narrowRowStillGivesUsableChip() {
-        // One-handed / floating narrow keyboard: equal share below the
-        // minimum switches to the scroll width instead of squeezing
-        // the credential text into an unreadable sliver.
+    fun narrowRowChipsShareAndFit() {
+        // One-handed / floating narrow keyboard: chips share what
+        // there is (text ellipsizes) instead of overflowing into a
+        // scroll the surface view cannot clip.
         val widths = InlineAutofillLayout.chipWidthsDp(120f, 2)
-        assertEquals(
-            List(2) { InlineAutofillLayout.SCROLL_CHIP_WIDTH_DP },
-            widths
-        )
+        assertEquals(listOf(56f, 56f), widths)
+        assertTrue(widths.sum() + InlineAutofillLayout.GAP_DP <= 120f)
     }
 }

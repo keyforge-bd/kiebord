@@ -12,11 +12,16 @@ object InlineAutofillLayout {
     /** Pinned suggestion (e.g. password-manager icon) is icon-only. */
     const val PINNED_WIDTH_DP = 44f
 
-    const val MIN_CHIP_WIDTH_DP = 96f
+    const val MIN_CHIP_WIDTH_DP = 48f
     const val MAX_CHIP_WIDTH_DP = 240f
 
-    /** Fixed width used when the chips do not all fit and must scroll. */
-    const val SCROLL_CHIP_WIDTH_DP = 180f
+    /**
+     * Most suggestions asked for: 2 regular chips + the pinned
+     * password-manager chip, Gboard style. Asking for more made
+     * chips overflow the row (cut off / invisible scroll overflow
+     * swallowing touches, user device 2026-12-11).
+     */
+    const val MAX_SUGGESTIONS = 3
 
     const val GAP_DP = 8f
 
@@ -44,20 +49,20 @@ object InlineAutofillLayout {
      * (the pinned chip, when present, is laid out separately at the
      * end and its width is already excluded by the caller).
      *
-     * When every chip fits at or above the minimum width they share
-     * the space equally (capped, so one lone credential chip does not
-     * stretch across the whole keyboard). Otherwise each chip gets
-     * the fixed scroll width and the row scrolls horizontally; the
-     * pinned chip stays visible at the end either way.
+     * Chips always share the available space equally and always fit:
+     * no horizontal scroll. A chip surface view does not clip/scroll
+     * like a normal view, so overflow chips were cut off at the row
+     * end and their invisible overflow could swallow touches (user
+     * device 2026-12-11, Rail Sheba vs Gboard). Text ellipsizes
+     * inside its chip instead. One lone chip is capped so it does
+     * not stretch across the whole keyboard.
      */
     fun chipWidthsDp(availableWidthDp: Float, suggestionCount: Int): List<Float> {
         if (suggestionCount <= 0) return emptyList()
         val gaps = GAP_DP * (suggestionCount - 1)
         val equalShare = (availableWidthDp - gaps) / suggestionCount
-        return if (equalShare >= MIN_CHIP_WIDTH_DP) {
-            List(suggestionCount) { equalShare.coerceAtMost(MAX_CHIP_WIDTH_DP) }
-        } else {
-            List(suggestionCount) { SCROLL_CHIP_WIDTH_DP }
+        return List(suggestionCount) {
+            equalShare.coerceIn(MIN_CHIP_WIDTH_DP, MAX_CHIP_WIDTH_DP)
         }
     }
 }

@@ -2,8 +2,6 @@ package com.codepotro.borno.feature.ime.ui.autofill
 
 import android.view.View
 import android.view.ViewGroup
-import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -26,8 +24,8 @@ import com.codepotro.borno.feature.ime.autofill.InlineAutofillLayout
  * InlineAutofill.inflateItems) and the inflated view is attached
  * directly into this already-visible row - inflating inside the
  * Compose factory left a blank strip on device (2026-12-11).
- * Non-pinned chips scroll horizontally when they do not fit; the
- * pinned password-manager chip stays visible at the end. Chip content
+ * At most 2 regular chips plus the pinned password-manager chip
+ * at the end, all sized to fit the row (no scroll). Chip content
  * is rendered by the system autofill service - tapping a chip fills
  * the field through the system, the keyboard never sees the
  * credential.
@@ -49,21 +47,20 @@ fun InlineAutofillStrip(
     if (items.isEmpty()) return
     val pinned = items.filter { it.isPinned }
     val regular = items.filter { !it.isPinned }
-    // Keyed to the item set: an unkeyed scroll state carried the
-    // previous field's scroll offset into the next response, leaving
-    // the first credential chip off-screen.
-    val scrollState = remember(items.firstOrNull()?.id) { ScrollState(0) }
-
     Row(
         modifier = modifier.fillMaxHeight(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(InlineAutofillLayout.GAP_DP.dp)
     ) {
         Row(
+            // No horizontal scroll: chips are sized at inflation to
+            // fit the row exactly (max 2 regular + pinned). A chip
+            // surface view does not clip/scroll like a normal view,
+            // so scroll overflow was cut off and could swallow
+            // touches invisibly (user device 2026-12-11).
             modifier = Modifier
                 .weight(1f, fill = false)
-                .fillMaxHeight()
-                .horizontalScroll(scrollState),
+                .fillMaxHeight(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(InlineAutofillLayout.GAP_DP.dp)
         ) {
