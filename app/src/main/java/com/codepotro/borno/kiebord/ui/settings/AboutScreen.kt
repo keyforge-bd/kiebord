@@ -462,8 +462,8 @@ fun AboutScreen(
                 }
             }
             Text("Off by default. If ON and you tap Send, only the debug log above " +
-                "(events, error codes, timings) is uploaded to a free relay so Muse can check it. " +
-                "Typed text and your API key are NEVER included.",
+                "(events, error codes, timings) is uploaded so Muse receives it automatically — " +
+                "no link to copy. Typed text and your API key are NEVER included.",
                 fontSize = 12.sp, color = colors.textSecondary)
             if (bugUploadOn) {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -511,6 +511,46 @@ fun AboutScreen(
                                     }
                                     fun attempt(block: () -> String?): String? =
                                         try { block() } catch (_: Throwable) { null }
+                                    // Auto watcher inbox (user 2026-12-11:
+                                    // "oi link copy kora zay na, emon system
+                                    // koro ami pathale tumi auto porte
+                                    // parba"). Upload to a daily-rotating
+                                    // filebin inbox whose name is derived
+                                    // from the UTC date; Muse's watcher
+                                    // polls today/yesterday/tomorrow bins
+                                    // and reads new logs automatically -
+                                    // no link for the user to copy. The
+                                    // derivation phrase is in public source,
+                                    // so this is casual-privacy + spam
+                                    // filtering, not secrecy: the log still
+                                    // contains events/crashes only, never
+                                    // typed text or API keys, and bins
+                                    // expire on filebin after ~7 days.
+                                    val inboxSent = attempt {
+                                        val utcDate = java.text.SimpleDateFormat(
+                                            "yyyy-MM-dd", java.util.Locale.US).apply {
+                                            timeZone = java.util.TimeZone.getTimeZone("UTC")
+                                        }.format(java.util.Date())
+                                        val digest = java.security.MessageDigest
+                                            .getInstance("SHA-256")
+                                            .digest("kiebord-log-inbox-v1:$utcDate"
+                                                .toByteArray(Charsets.UTF_8))
+                                        val inboxBin = "kiebord-" + digest.joinToString("") {
+                                            "%02x".format(it)
+                                        }.take(20)
+                                        val fileName = "log-" + System.currentTimeMillis() +
+                                            "-" + (1..6).map {
+                                                "abcdefghijklmnopqrstuvwxyz0123456789".random()
+                                            }.joinToString("") + ".txt"
+                                        val (code, _) = send("PUT",
+                                            "https://filebin.net/$inboxBin/$fileName", body,
+                                            "text/plain; charset=utf-8")
+                                        if (code in 200..299) "sent" else null
+                                    }
+                                    if (inboxSent != null) {
+                                        return@withContext "Log sent ✓ — Muse will get it " +
+                                            "automatically. No link to copy."
+                                    }
                                     val bin = "kiebord-" + (1..12).map {
                                         "abcdefghijklmnopqrstuvwxyz0123456789".random()
                                     }.joinToString("")
