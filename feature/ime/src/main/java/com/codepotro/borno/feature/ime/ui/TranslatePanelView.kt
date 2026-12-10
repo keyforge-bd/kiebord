@@ -732,6 +732,121 @@ fun TranslateHeaderView(
             }
             }
             if (compactBar) {
+                TranslateTypingBar(
+                    compactBar = true, scale = scale, input = input,
+                    cursorIndex = cursorIndex, cloudEngine = cloudEngine,
+                    geminiState = geminiState, activeProvider = activeProvider,
+                    selection = selection,
+                    onSelectionChange = { selection = it },
+                    onShowActionsChange = { showActions = it },
+                    onCursorTap = onCursorTap,
+                    onRegenerate = {
+                        // Tap logo = regenerate with selected mode.
+                        appliedMode = translationMode
+                        geminiAppliedFor = ""
+                        regenCounter++
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            // Compact has no X: the toolbar translator icon toggles it
+            // closed, and typing keeps the extra space. Large keeps X.
+            if (!compactBar) {
+                Box(
+                    modifier = Modifier.size((48 * scale).dp).clip(CircleShape)
+                        .background(colorScheme.keyBackground)
+                        .clickable { composingClosed = true; onCommitComposing(); onInputChange(""); onClose() },
+                    contentAlignment = Alignment.Center
+                ) { Icon(Icons.Filled.Close, "Close translator", tint = colorScheme.keyForeground, modifier = Modifier.size((24 * scale).dp)) }
+            }
+        }
+
+        // Language popup opens BELOW the translator (same chip UI,
+        // scrolls inside, no vertical list). Overlays toolbar/keys,
+        // panel height never changes, outside tap dismisses.
+        if (pickerForSource != null) {
+            TranslateLanguagePopup(
+                panelHeightPx = panelHeightPx,
+                compactBar = compactBar,
+                isAutoSource = isAutoSource,
+                detectedCode = detectedCode,
+                effectiveSource = effectiveSource,
+                source = source,
+                effectiveTarget = effectiveTarget,
+                lastPickerForSource = lastPickerForSource,
+                translationMode = translationMode,
+                onDismiss = { popupDismissedAt = System.currentTimeMillis(); pickerForSource = null },
+                onSelectLanguage = { lang, sectionForSource ->
+                    if (sectionForSource) {
+                        source = lang
+                        onLanguagesChange(lang.code, target.code, targetExplicit)
+                    } else {
+                        target = lang; targetExplicit = true
+                        onLanguagesChange(source.code, lang.code, true)
+                    }
+                    if (!compactBar || !sectionForSource) pickerForSource = null
+                },
+                onTranslationModeChange = onTranslationModeChange
+            )
+        }
+        if (!compactBar) {
+            Spacer(Modifier.height((8 * scale).dp))
+            TranslateTypingBar(
+                compactBar = false, scale = scale, input = input,
+                cursorIndex = cursorIndex, cloudEngine = cloudEngine,
+                geminiState = geminiState, activeProvider = activeProvider,
+                selection = selection,
+                onSelectionChange = { selection = it },
+                onShowActionsChange = { showActions = it },
+                onCursorTap = onCursorTap,
+                onRegenerate = {
+                    appliedMode = translationMode
+                    geminiAppliedFor = ""
+                    regenCounter++
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        if (showActions) {
+            TranslateActionsRow(
+                input = input,
+                selection = selection,
+                onSelectionChange = { selection = it },
+                onShowActionsChange = { showActions = it },
+                onReplaceDisplayRange = onReplaceDisplayRange,
+                onPasteText = onPasteText
+            )
+        }
+    }
+}
+
+
+
+/**
+ * Translator typing bar (Compact + Large share this exact UI).
+ * Extracted from TranslateHeaderView: that single composable exceeded
+ * the 255-register limit of old Android ART verifiers (API <= 28
+ * VerifyError on translator open). Design/behaviour unchanged.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TranslateTypingBar(
+    compactBar: Boolean,
+    scale: Float,
+    input: String,
+    cursorIndex: Int,
+    cloudEngine: Boolean,
+    geminiState: GeminiIndicatorState,
+    activeProvider: String,
+    selection: IntRange?,
+    onSelectionChange: (IntRange?) -> Unit,
+    onShowActionsChange: (Boolean) -> Unit,
+    onCursorTap: (Int) -> Unit,
+    onRegenerate: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = KiebordTheme.colorScheme
+    val accent = colorScheme.effectiveActiveOptionHighlight
         // Long text: bar grows to max 3 lines, then scrolls internally.
         // Keyboard keys keep their size; cursor stays visible via scroll.
         var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -757,7 +872,7 @@ fun TranslateHeaderView(
             }.coerceIn(0, scrollState.maxValue.coerceAtLeast(0))
             if (target != scrollState.value) scrollState.animateScrollTo(target)
         }
-        Box(Modifier.weight(1f)) {
+        Box(modifier) {
         Row(
             modifier = Modifier.fillMaxWidth().height(barHeight.dp).clip(RoundedCornerShape(26.dp))
                 .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.35f), RoundedCornerShape(26.dp))
@@ -781,21 +896,21 @@ fun TranslateHeaderView(
                     .pointerInput(input) {
                         detectTapGestures(
                             onTap = { offset ->
-                                selection = null; showActions = false
+                                onSelectionChange(null); onShowActionsChange(false)
                                 val layout = textLayout
                                 if (layout != null && input.isNotEmpty()) {
                                     onCursorTap(try { layout.getOffsetForPosition(androidx.compose.ui.geometry.Offset(offset.x, offset.y + scrollState.value)).coerceIn(0, input.length) } catch (_: Throwable) { input.length })
                                 } else onCursorTap(0)
                             },
                             onLongPress = { offset ->
-                                showActions = true
+                                onShowActionsChange(true)
                                 val layout = textLayout
                                 if (layout != null && input.isNotEmpty()) {
                                     val idx = try { layout.getOffsetForPosition(androidx.compose.ui.geometry.Offset(offset.x, offset.y + scrollState.value)).coerceIn(0, input.length) } catch (_: Throwable) { input.length }
                                     var a = idx; var b = idx
                                     while (a > 0 && !input[a - 1].isWhitespace()) a--
                                     while (b < input.length && !input[b].isWhitespace()) b++
-                                    if (b > a) { selection = a until b; onCursorTap(b) }
+                                    if (b > a) { onSelectionChange(a until b); onCursorTap(b) }
                                 }
                             }
                         )
@@ -852,12 +967,7 @@ fun TranslateHeaderView(
                 modifier = Modifier.align(Alignment.CenterEnd)
                     .padding(end = (11 * scale).dp)
                     .clip(CircleShape)
-                    .clickable {
-                        // Tap logo = regenerate with selected mode.
-                        appliedMode = translationMode
-                        geminiAppliedFor = ""
-                        regenCounter++
-                    }
+                    .clickable { onRegenerate() }
             )
             if (geminiState == GeminiIndicatorState.Working) {
                 GeminiShimmerLine(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -865,23 +975,35 @@ fun TranslateHeaderView(
             }
         }
         }
-            }
-            // Compact has no X: the toolbar translator icon toggles it
-            // closed, and typing keeps the extra space. Large keeps X.
-            if (!compactBar) {
-                Box(
-                    modifier = Modifier.size((48 * scale).dp).clip(CircleShape)
-                        .background(colorScheme.keyBackground)
-                        .clickable { composingClosed = true; onCommitComposing(); onInputChange(""); onClose() },
-                    contentAlignment = Alignment.Center
-                ) { Icon(Icons.Filled.Close, "Close translator", tint = colorScheme.keyForeground, modifier = Modifier.size((24 * scale).dp)) }
-            }
-        }
+}
 
-        // Language popup opens BELOW the translator (same chip UI,
-        // scrolls inside, no vertical list). Overlays toolbar/keys,
-        // panel height never changes, outside tap dismisses.
-        if (pickerForSource != null) {
+
+/**
+ * Language + translation-mode popup below the translator bar.
+ * Extracted from TranslateHeaderView for the old-Android register
+ * limit (see TranslateTypingBar). Design/behaviour unchanged.
+ */
+@Composable
+private fun TranslateLanguagePopup(
+    panelHeightPx: Int,
+    compactBar: Boolean,
+    isAutoSource: Boolean,
+    detectedCode: String?,
+    effectiveSource: LangOption,
+    source: LangOption,
+    effectiveTarget: LangOption,
+    lastPickerForSource: Boolean,
+    translationMode: String,
+    onDismiss: () -> Unit,
+    onSelectLanguage: (LangOption, Boolean) -> Unit,
+    onTranslationModeChange: (String) -> Unit
+) {
+    val colorScheme = KiebordTheme.colorScheme
+    val accent = colorScheme.effectiveActiveOptionHighlight
+    val onAccent = ThemeColorUtils.ensureContrast(
+        if (colorScheme.accentForeground != Color.Unspecified) colorScheme.accentForeground else colorScheme.actionKeyForeground,
+        accent, minContrast = 3.0f
+    )
             // Cap popup height to space below the translator inside
             // the keyboard so its bottom (Translation Mode) is never
             // cut off; content scrolls inside instead.
@@ -892,7 +1014,7 @@ fun TranslateHeaderView(
             Popup(
                 alignment = Alignment.TopCenter,
                 offset = IntOffset(0, panelHeightPx + with(LocalDensity.current) { 6.dp.roundToPx() }),
-                onDismissRequest = { popupDismissedAt = System.currentTimeMillis(); pickerForSource = null },
+                onDismissRequest = onDismiss,
                 properties = PopupProperties(focusable = false)
             ) {
                 // Smooth popup enter (v27): content slide/fade inside
@@ -954,14 +1076,7 @@ fun TranslateHeaderView(
                                         if (selected) accent else colorScheme.keyBackground,
                                         if (selected) onAccent else colorScheme.keyForeground,
                                         Modifier.weight(1f)) {
-                                        if (sectionForSource) {
-                                            source = lang
-                                            onLanguagesChange(lang.code, target.code, targetExplicit)
-                                        } else {
-                                            target = lang; targetExplicit = true
-                                            onLanguagesChange(source.code, lang.code, true)
-                                        }
-                                        if (!compactBar || !sectionForSource) pickerForSource = null
+                                        onSelectLanguage(lang, sectionForSource)
                                     }
                                 }
                                 repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -1012,152 +1127,29 @@ fun TranslateHeaderView(
                   }
                 }
             }
-        }
+}
 
-        if (!compactBar) {
-            Spacer(Modifier.height((8 * scale).dp))
-        // Long text: bar grows to max 3 lines, then scrolls internally.
-        // Keyboard keys keep their size; cursor stays visible via scroll.
-        var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
-        val lineCount = (textLayout?.lineCount ?: 1).coerceIn(1, if (compactBar) 2 else 3)
-        val barHeight = (52 + (lineCount - 1) * 22) * scale
-        val scrollState = rememberScrollState()
-        val density = LocalDensity.current
-        LaunchedEffect(cursorIndex, input, textLayout) {
-            val layout = textLayout ?: return@LaunchedEffect
-            if (input.isEmpty()) return@LaunchedEffect
-            val line = try { layout.getLineForOffset(cursorIndex.coerceIn(0, input.length)) } catch (_: Throwable) { return@LaunchedEffect }
-            val top = layout.getLineTop(line).toInt()
-            val bottom = layout.getLineBottom(line).toInt()
-            // Viewport is bar height minus vertical padding; always keep
-            // the cursor line fully visible (long text auto-scrolls
-            // internally, max 3 lines shown).
-            val viewport = with(density) { (barHeight - 16 * scale).dp.roundToPx() }
-                .coerceAtLeast(bottom - top)
-            val target = when {
-                top < scrollState.value -> top
-                bottom > scrollState.value + viewport -> bottom - viewport
-                else -> scrollState.value
-            }.coerceIn(0, scrollState.maxValue.coerceAtLeast(0))
-            if (target != scrollState.value) scrollState.animateScrollTo(target)
-        }
-        Box(Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(barHeight.dp).clip(RoundedCornerShape(26.dp))
-                .border(1.dp, colorScheme.keyForeground.copy(alpha = 0.35f), RoundedCornerShape(26.dp))
-                .padding(start = (16 * scale).dp, top = (8 * scale).dp, end = ((if (cloudEngine) 40 else 16) * scale).dp, bottom = (8 * scale).dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val cursorAlpha by rememberInfiniteTransition(label = "cursor").animateFloat(
-                initialValue = 1f, targetValue = 0f,
-                animationSpec = infiniteRepeatable(tween(530), RepeatMode.Reverse), label = "cursorAlpha"
-            )
-            @Composable
-            fun Cursor() {
-                Box(
-                    Modifier.width(2.dp).height((19 * scale).dp)
-                        .background(accent.copy(alpha = cursorAlpha))
-                )
-            }
-            Box(
-                modifier = Modifier.weight(1f).fillMaxWidth()
-                    .verticalScroll(scrollState)
-                    .pointerInput(input) {
-                        detectTapGestures(
-                            onTap = { offset ->
-                                selection = null; showActions = false
-                                val layout = textLayout
-                                if (layout != null && input.isNotEmpty()) {
-                                    onCursorTap(try { layout.getOffsetForPosition(androidx.compose.ui.geometry.Offset(offset.x, offset.y + scrollState.value)).coerceIn(0, input.length) } catch (_: Throwable) { input.length })
-                                } else onCursorTap(0)
-                            },
-                            onLongPress = { offset ->
-                                showActions = true
-                                val layout = textLayout
-                                if (layout != null && input.isNotEmpty()) {
-                                    val idx = try { layout.getOffsetForPosition(androidx.compose.ui.geometry.Offset(offset.x, offset.y + scrollState.value)).coerceIn(0, input.length) } catch (_: Throwable) { input.length }
-                                    var a = idx; var b = idx
-                                    while (a > 0 && !input[a - 1].isWhitespace()) a--
-                                    while (b < input.length && !input[b].isWhitespace()) b++
-                                    if (b > a) { selection = a until b; onCursorTap(b) }
-                                }
-                            }
-                        )
-                    },
-                contentAlignment = Alignment.CenterStart
-            ) {
-                if (input.isEmpty()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Cursor()
-                        Spacer(Modifier.width(2.dp))
-                        Text(
-                            "Type here to translate",
-                            color = colorScheme.keyForeground.copy(alpha = 0.45f),
-                            fontSize = (15 * scale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                } else {
-                    val sel = selection
-                    val annotated = buildAnnotatedString {
-                        append(input)
-                        if (sel != null && sel.first >= 0 && sel.last < input.length) {
-                            addStyle(
-                                SpanStyle(background = accent.copy(alpha = 0.35f)),
-                                sel.first, sel.last + 1
-                            )
-                        }
-                    }
-                    Text(
-                        annotated,
-                        color = colorScheme.keyForeground,
-                        fontSize = (15 * scale).sp,
-                        onTextLayout = { textLayout = it }
-                    )
-                    val layout = textLayout
-                    if (layout != null) {
-                        val cur = cursorIndex.coerceIn(0, input.length)
-                        val cursorX = try { layout.getHorizontalPosition(cur, usePrimaryDirection = true) } catch (_: Throwable) { 0f }
-                        val cursorY = try { layout.getLineTop(layout.getLineForOffset(cur)) } catch (_: Throwable) { 0f }
-                        Box(
-                            Modifier
-                                .offset { IntOffset(cursorX.toInt(), cursorY.toInt()) }
-                                .width(2.dp).height((19 * scale).dp)
-                                .background(accent.copy(alpha = cursorAlpha))
-                        )
-                    }
-                }
-            }
-        }
-        if (cloudEngine) {
-            GeminiIndicator(
-                state = geminiState,
-                provider = activeProvider,
-                fg = colorScheme.keyForeground,
-                modifier = Modifier.align(Alignment.CenterEnd)
-                    .padding(end = (11 * scale).dp)
-                    .clip(CircleShape)
-                    .clickable {
-                        // Tap logo = regenerate with selected mode.
-                        appliedMode = translationMode
-                        geminiAppliedFor = ""
-                        regenCounter++
-                    }
-            )
-            if (geminiState == GeminiIndicatorState.Working) {
-                GeminiShimmerLine(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .padding(horizontal = 26.dp))
-            }
-        }
-        }
-        }
-        if (showActions) {
+
+/** Long-press Copy/Paste/Select all/Delete row. Extracted for the
+ * old-Android register limit; design/behaviour unchanged. */
+@Composable
+private fun TranslateActionsRow(
+    input: String,
+    selection: IntRange?,
+    onSelectionChange: (IntRange?) -> Unit,
+    onShowActionsChange: (Boolean) -> Unit,
+    onReplaceDisplayRange: (Int, Int, String) -> Unit,
+    onPasteText: (String) -> Unit
+) {
+    val colorScheme = KiebordTheme.colorScheme
+    val clipboard = LocalClipboardManager.current
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 val sel = selection
                 LangPill("Copy", colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f)) {
                     val text = if (sel != null && sel.first >= 0 && sel.last < input.length) input.substring(sel.first, sel.last + 1) else input
                     if (text.isNotEmpty()) clipboard.setText(AnnotatedString(text))
-                    showActions = false
+                    onShowActionsChange(false)
                 }
                 LangPill("Paste", colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f)) {
                     val text = clipboard.getText()?.text.orEmpty()
@@ -1166,22 +1158,19 @@ fun TranslateHeaderView(
                             onReplaceDisplayRange(sel.first, sel.last + 1, text)
                         } else onPasteText(text)
                     }
-                    selection = null; showActions = false
+                    onSelectionChange(null); onShowActionsChange(false)
                 }
                 LangPill("Select all", colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f)) {
-                    if (input.isNotEmpty()) selection = 0 until input.length
+                    if (input.isNotEmpty()) onSelectionChange(0 until input.length)
                 }
                 if (sel != null) {
                     LangPill("Delete", colorScheme.keyBackground, colorScheme.keyForeground, Modifier.weight(1f)) {
                         onReplaceDisplayRange(sel.first, sel.last + 1, "")
-                        selection = null; showActions = false
+                        onSelectionChange(null); onShowActionsChange(false)
                     }
                 }
             }
-        }
-    }
 }
-
 
 private enum class GeminiIndicatorState { Idle, Working, Done, Error }
 
