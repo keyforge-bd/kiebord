@@ -132,10 +132,16 @@ jobs:
           path: artifacts/*.apk
           if-no-files-found: error
 
-      # Publish APK to the PUBLIC releases repo (APK only, no source).
-      # The app's in-app updater checks that repo's latest release.
+      # TEST-FIRST release flow (user decision 2026-12-10): every build
+      # lands in the releases repo as a DRAFT release. Drafts are not
+      # public, not in releases.atom, and never "Latest", so the in-app
+      # updater/notification cannot offer a test build to anyone. The
+      # APK is delivered to the user first (chat / draft asset download);
+      # only after he tests and approves is the SAME draft promoted to
+      # public Latest with scripts/promote-release.sh <tag>. Never add
+      # --latest or drop --draft here.
       # Tag format v<versionCode>-<versionName> is parsed by the app.
-      - name: Publish APK to kiebord-releases (public)
+      - name: Upload APK as DRAFT test release (not public)
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           VERSION: ${{ steps.apk.outputs.version }}
@@ -147,9 +153,16 @@ jobs:
           APK="artifacts/Kiebord-${VERSION//./-}.apk"
           NOTES="Kiebord ${VERSION} (versionCode ${CODE}) — signed universal ARM APK (arm64-v8a + armeabi-v7a, works on 32-bit Android Go phones). Install over the previous version; settings and clipboard stay."
           if gh release view "$TAG" --repo keyforge-bd/kiebord-releases > /dev/null 2>&1; then
+            IS_DRAFT=$(gh release view "$TAG" --repo keyforge-bd/kiebord-releases --json isDraft --jq .isDraft)
+            if [ "$IS_DRAFT" != "true" ]; then
+              echo "::error::$TAG is already PUBLIC (promoted). Refusing to overwrite a public release asset with a test build. Bump the version instead."
+              exit 1
+            fi
             gh release upload "$TAG" "$APK" --repo keyforge-bd/kiebord-releases --clobber
+            gh release edit "$TAG" --repo keyforge-bd/kiebord-releases \
+              --title "Kiebord ${VERSION} (test — awaiting approval)" --notes "$NOTES"
           else
             gh release create "$TAG" "$APK" --repo keyforge-bd/kiebord-releases \
-              --title "Kiebord ${VERSION}" --notes "$NOTES" --latest
+              --title "Kiebord ${VERSION} (test — awaiting approval)" --notes "$NOTES" --draft
           fi
-          echo "Published $TAG to keyforge-bd/kiebord-releases"
+          echo "Draft test release $TAG uploaded (NOT public, NOT latest). Promote after user approval: scripts/promote-release.sh $TAG"
