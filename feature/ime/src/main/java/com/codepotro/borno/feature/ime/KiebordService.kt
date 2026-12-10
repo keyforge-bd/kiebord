@@ -801,6 +801,10 @@ class KiebordService : InputMethodService() {
 
                 val targetPrimary = layoutRepo.getLayout(targetPrimaryId)
                 if (primaryAlphaLayout.id != targetPrimary.id || !enabledIds.contains(primaryAlphaLayout.id)) {
+                    // Same rule as switchToLayout: never carry a
+                    // composing word from the old layout into the new
+                    // one (Settings change / late prefs emission).
+                    finishComposing()
                     shiftState = ShiftState.UNSHIFTED
                     lastShiftTapTime = 0L
                     primaryAlphaLayout = targetPrimary

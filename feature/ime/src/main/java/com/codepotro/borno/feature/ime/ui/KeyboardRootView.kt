@@ -1432,6 +1432,13 @@ fun KeyboardRootView(
     LaunchedEffect(layout.id) {
         cellCoordinatesMap.clear()
         gestureTrail = emptyList()
+        // Popup/sliding state captured from the old layout must not
+        // commit its characters into the new layout.
+        moreKeysState = null
+        quickDragState = null
+        slidingHoveredKey = null
+        slidingHoveredBounds = null
+        slidingInitiatorKey = null
     }
 
     LaunchedEffect(isSlidingSymbolMode, isSlidingShiftMode) {
@@ -3065,6 +3072,7 @@ fun KeyboardRootView(
                     if (displayLayout.id == "num_extended" && keyboardRows.size >= 4) {
                         NumberPadExtendedLayout(
                             keyboardRows = keyboardRows,
+                            layoutId = layout.id,
                             numberUpperRowHeight = numberUpperRowHeight,
                             bottomRowHeight = bottomRowHeight,
                             scaleFactor = scaleFactor,
@@ -3139,6 +3147,7 @@ fun KeyboardRootView(
                                 KeycapView(
                                 key = effectiveKey,
                                 shiftState = cellShiftState,
+                                layoutId = layout.id,
                                 actionKeyVisual = actionKeyVisual,
                                 rowIndex = rowIndex,
                                 keyIndex = keyIndex,
@@ -4637,6 +4646,7 @@ private fun VoiceTypingCenterBar(
 @Composable
 private fun NumberPadExtendedLayout(
     keyboardRows: List<KeyRow>,
+    layoutId: String = "",
     numberUpperRowHeight: Dp,
     bottomRowHeight: Dp,
     scaleFactor: Float,
@@ -4853,6 +4863,7 @@ private fun NumberPadExtendedLayout(
                             KeycapView(
                                 key = key,
                                 shiftState = ShiftState.UNSHIFTED,
+                                layoutId = layoutId,
                                 actionKeyVisual = actionKeyVisual,
                                 rowIndex = rIdx,
                                 keyIndex = keyIndex + 1,
@@ -4912,6 +4923,7 @@ private fun NumberPadExtendedLayout(
                 KeycapView(
                     key = effectiveKey,
                     shiftState = ShiftState.UNSHIFTED,
+                    layoutId = layoutId,
                     actionKeyVisual = actionKeyVisual,
                     rowIndex = 3,
                     keyIndex = keyIndex,

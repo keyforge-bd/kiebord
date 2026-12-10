@@ -89,10 +89,21 @@ fun isBanglaText(str: String?): Boolean {
     return false
 }
 
+/**
+ * A key captured at touch-down must never commit after the layout
+ * changed under the finger (user screenshot 2026-12-11: English UI,
+ * text "hh yl" + Bengali ৃ — the Jatiyo home-row key captured before
+ * a globe/spacebar-swipe switch to English committed on release).
+ * Empty captured id = caller did not supply one, keep old behaviour.
+ */
+internal fun shouldCommitCapturedKey(capturedLayoutId: String, currentLayoutId: String): Boolean =
+    capturedLayoutId.isEmpty() || capturedLayoutId == currentLayoutId
+
 @Composable
 fun KeycapView(
     key: KeyDef,
     shiftState: ShiftState,
+    layoutId: String = "",
     actionKeyVisual: ActionKeyVisual = ActionKeyVisual.DefaultEnter,
     modifier: Modifier = Modifier,
     rowIndex: Int = 0,
@@ -197,6 +208,7 @@ fun KeycapView(
 
     // Capture latest parameters in updated states to allow pointerInput without gesture cancellation
     val currentKey = rememberUpdatedState(key)
+    val currentLayoutId = rememberUpdatedState(layoutId)
     val currentOnKeyPress = rememberUpdatedState(onKeyPress)
     val currentOnTap = rememberUpdatedState(onKeyTap)
     val currentOnLongPress = rememberUpdatedState(onKeyLongPress)
@@ -249,6 +261,7 @@ fun KeycapView(
                             val down = awaitFirstDown(requireUnconsumed = false)
                             down.consume()
                             val initialKey = currentKey.value
+                            val initialLayoutId = currentLayoutId.value
                             val initialDownPos = down.position
                             isPressed = true
                             isMoreKeysActive = false
@@ -299,6 +312,13 @@ fun KeycapView(
                                     currentLongPressDelay.value
                                 }
                                 delay(delayDuration)
+                                // Layout changed under the finger: the
+                                // captured key belongs to the old layout,
+                                // never fire its long-press/more-keys.
+                                if (!shouldCommitCapturedKey(initialLayoutId, currentLayoutId.value)) {
+                                    isLongPressTriggered = true
+                                    return@launch
+                                }
                                 val coords = keyCoordinates
                                 isLongPressTriggered = true
                                 val activeShift = currentShiftState.value
@@ -311,6 +331,7 @@ fun KeycapView(
                                     isDeleteLongPressActive = true
                                     var repeatCount = 0
                                     while (isActive) {
+                                        if (!shouldCommitCapturedKey(initialLayoutId, currentLayoutId.value)) break
                                         currentOnLongPress.value(initialKey)
                                         repeatCount++
                                         val interval = when {
@@ -343,7 +364,26 @@ fun KeycapView(
                                     val wasMoreKeysActive = isMoreKeysActive
                                     isMoreKeysActive = false
                                 val delta = change.position - initialDownPos
-                                if (isFastDeleteArmed) {
+                                if (!shouldCommitCapturedKey(initialLayoutId, currentLayoutId.value)) {
+                                    // Layout switched while this finger
+                                    // was down (other thumb globe/spacebar
+                                    // swipe): captured key is from the old
+                                    // layout — drop the whole gesture,
+                                    // commit nothing.
+                                    change.consume()
+                                    if (isDeleteSwipeActive) {
+                                        isDeleteSwipeActive = false
+                                        currentOnDeleteSwipeCancel.value()
+                                    }
+                                    if (wasMoreKeysActive || isGestureTyping || isSlidingDrag) {
+                                        currentOnPointerCancel.value()
+                                    }
+                                    isGestureTyping = false
+                                    gestureEnded = true
+                                    isSlidingDrag = false
+                                    isFastDeleteArmed = false
+                                    spacebarSwipeEnded = true
+                                } else if (isFastDeleteArmed) {
                                     change.consume()
                                     currentOnFastDelete.value()
                                 } else if (isDeleteSwipeActive) {
@@ -380,6 +420,13 @@ fun KeycapView(
                                     currentOnTap.value(initialKey)
                                 }
                                 break
+                            }
+
+                            // Layout changed mid-touch: ignore moves
+                            // (gesture trail, hover, swipe) until release,
+                            // which the release guard drops entirely.
+                            if (!shouldCommitCapturedKey(initialLayoutId, currentLayoutId.value)) {
+                                continue
                             }
 
                             val currentPos = change.position

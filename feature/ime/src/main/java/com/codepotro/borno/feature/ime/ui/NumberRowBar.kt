@@ -18,6 +18,7 @@ import com.codepotro.borno.data.layout.PredefinedLayouts
 @Composable
 fun NumberRowBar(
     language: String,
+    layoutId: String = "",
     modifier: Modifier = Modifier,
     height: Dp = 50.dp,
     rowHeight: Dp = height,
@@ -44,6 +45,7 @@ fun NumberRowBar(
             KeycapView(
                 key = key,
                 shiftState = ShiftState.UNSHIFTED,
+                layoutId = layoutId,
                 rowIndex = -1,
                 keyIndex = keyIndex,
                 showKeyBorders = showKeyBorders,
