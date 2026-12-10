@@ -291,7 +291,9 @@ class VoiceSessionTracker(
         // Whole-sentence clause commas the model and the pause
         // both missed (no pause was given): আমি ঢাকায় থাকি |
         // তুমি কোথায় থাকো. Existing model commas are respected.
-        val withSentenceCommas = VoiceSentenceAnalysis.addInternalCommas(withAll)
+        val withSentenceCommas = cleanPunctuation(
+            VoiceSentenceAnalysis.addInternalCommas(withAll)
+        )
         val core = withSentenceCommas.trimEnd('"', '\'', '”', '’', ')', ']', '}', '»')
         if (core.isNotEmpty() && core.last() in TERMINAL_PUNCTUATION_CHARS) {
             // Question-word rule overrides a model dari at the end
@@ -425,8 +427,15 @@ class VoiceSessionTracker(
          * otherwise period. Text that already ends with terminal
          * punctuation (recognizer supplied it) is left untouched.
          */
+        /** Grammar cleanup: ?।/!।/।। doubles and space before a mark. */
+        internal fun cleanPunctuation(text: String): String = text
+            .replace(Regex("\\s+([।,?!;:])"), "$1")
+            .replace("?।", "?").replace("!।", "!")
+            .replace("।।", "।").replace("??", "?").replace("!!", "!")
+            .replace(Regex("([।?!])\\s+([।?!])"), "$1")
+
         internal fun punctuateFinal(text: String): String {
-            val trimmed = text.trim()
+            val trimmed = cleanPunctuation(text.trim())
             if (trimmed.isEmpty()) return trimmed
             // Already punctuated, possibly inside a closing quote or
             // bracket: সে বলল "আমি যাব।" must not gain another dari.
@@ -505,11 +514,17 @@ class VoiceSessionTracker(
             val words = body.split(' ').filter { it.isNotBlank() }
                 .map { it.trim('“', '‘', '"', '\'', ',', '।', '.', '?', '!', ';', ':') }
             val first = words.firstOrNull()?.lowercase() ?: ""
-            // Embedded question after "জানি না" is a statement:
-            // "আমি জানি না সে কোথায় গেছে।" — unless it still ends
-            // with a direct question ending ("...নাকি?").
-            val embedded = body.contains("জানি না") || body.contains("জানিনা") ||
-                body.contains("বুঝি না") || body.contains("বুঝিনা")
+            // Indirect/reported question is a statement:
+            // "আমি জানি সে কোথায় গেছে।", "সে বলল কেন যাবে না।"
+            // — unless it still ends with a direct question
+            // ending ("...নাকি?") or a final listener clause
+            // after a comma/dari boundary.
+            val finalClause = body.substringAfterLast(',').substringAfterLast('।')
+            val embedded = (body.contains("জানি") || body.contains("জানতাম") ||
+                body.contains("বুঝি") || body.contains("বলল") ||
+                body.contains("বলেছে") || body.contains("শুনলাম") ||
+                body.contains("শুনেছি")) &&
+                !VoiceSentenceAnalysis.isListenerQuestion(finalClause)
             val directEnding = BANGLA_QUESTION_ENDINGS.any {
                 body == it || body.endsWith(" " + it)
             }

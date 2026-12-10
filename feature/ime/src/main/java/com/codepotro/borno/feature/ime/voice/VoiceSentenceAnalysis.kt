@@ -77,7 +77,8 @@ internal object VoiceSentenceAnalysis {
         "এলাম", "এলে", "এলো",
         "বললাম", "বললে", "বললো", "বললেন",
         "করলাম", "করলে", "করলো", "করলেন",
-        "হলো", "হলাম", "হলে", "হলেন"
+        "হলো", "হলাম", "হলে", "হলেন",
+        "যেও", "এসো", "বসো", "দিও", "নিও", "খেও", "শুনুন", "বলুন"
     ).map { fold(it) }.toSet()
 
     private fun isFiniteVerb(word: String): Boolean {
@@ -107,8 +108,30 @@ internal object VoiceSentenceAnalysis {
     // Comma goes BEFORE these when the previous clause is finished:
     // "আমি যাব না, কারণ বৃষ্টি হচ্ছে", "যদি আসো, তাহলে যাব".
     private val COMMA_BEFORE = setOf(
-        "কিন্তু", "তবে", "অথচ", "কারণ", "তাই", "সুতরাং",
-        "নাহলে", "নইলে", "তাহলে", "তারপর", "এরপর"
+        "কিন্তু", "তবে", "অথচ", "বরং", "কারণ", "তাই", "সুতরাং",
+        "নাহলে", "নইলে", "অন্যথায়", "তাহলে", "তখন", "তবুও",
+        "তারপর", "এরপর"
+    ).map { fold(it) }.toSet()
+
+    // Vocative address: করিম ভাই, একটু শুনুন। Comma after the
+    // address word when an imperative/request follows.
+    private val VOCATIVE = setOf(
+        "ভাই", "আপু", "স্যার", "ম্যাডাম", "চাচা", "খালা", "মামা", "ফুপু"
+    ).map { fold(it) }.toSet()
+
+    // List nouns (grammar: আম, জাম, কাঁঠাল ও লিচু — comma between
+    // same-kind items, none before the final ও/আর/এবং). A closed
+    // everyday set keeps this from comma-ing every noun pair.
+    private val LIST_NOUNS = setOf(
+        "চাল", "ডাল", "তেল", "লবণ", "চিনি", "আটা", "পেঁয়াজ", "রসুন",
+        "আলু", "মরিচ", "আম", "জাম", "কাঁঠাল", "লিচু", "কলা", "পেয়ারা",
+        "আনারস", "তরমুজ", "কমলা", "আপেল", "বই", "খাতা", "কলম"
+    ).map { fold(it) }.toSet()
+    private val LIST_JOINERS = setOf("ও", "আর", "এবং").map { fold(it) }.toSet()
+
+    private val QUESTION_WORDS = setOf(
+        "কি", "কী", "কেন", "কখন", "কোথায়", "কিভাবে", "কীভাবে",
+        "কে", "কারা", "কার", "কাকে", "কোনটা", "কত", "কয়টা", "নাকি"
     ).map { fold(it) }.toSet()
 
     private val SPEECH_VERBS = setOf(
@@ -128,46 +151,91 @@ internal object VoiceSentenceAnalysis {
         // Quoted speech keeps the recognizer's own punctuation.
         if (trimmed.any { it in "\"“”" }) return trimmed
         val rawWords = trimmed.split(' ').filter { it.isNotBlank() }
-        if (rawWords.size < 4) return trimmed
+        if (rawWords.size < 3) return trimmed
         val folded = rawWords.map { fold(it) }
-        val commaBefore = mutableSetOf<Int>()
-        for (i in 2 until rawWords.size) {
-            // Need a real clause after the boundary too.
-            if (rawWords.size - i < 2) break
+        // markAfter[wordIndex] = ',' / '।' / ':' appended there.
+        val markAfter = mutableMapOf<Int, Char>()
+        for (i in 1 until rawWords.size) {
             val prevRaw = rawWords[i - 1]
             if (prevRaw.endsWith(',') || prevRaw.endsWith('।') ||
-                prevRaw.endsWith('?') || prevRaw.endsWith('!')
+                prevRaw.endsWith('?') || prevRaw.endsWith('!') ||
+                prevRaw.endsWith(':')
             ) continue
             val prev = folded[i - 1]
             val word = folded[i]
+            val rest = folded.subList(i, folded.size)
+            // Strong colon trigger only (grammar report: rare
+            // marks stay off unless the trigger is unambiguous):
+            // উপকরণ: চাল, ডাল, লবণ। / যথা: স্বরবর্ণ ও ব্যঞ্জনবর্ণ।
+            if (prev == fold("উপকরণ") || prev == fold("যথা")) {
+                markAfter[i - 1] = ':'
+                continue
+            }
+            // List comma: চাল, ডাল আর তেল / আম, জাম, কাঁঠাল ও লিচু
+            // (no comma before the final ও/আর/এবং itself).
+            if (prev in LIST_NOUNS && word in LIST_NOUNS &&
+                (i + 1 >= folded.size || folded[i + 1] in LIST_NOUNS ||
+                    folded[i + 1] in LIST_JOINERS ||
+                    isFiniteVerb(folded[i + 1]) ||
+                    folded[i + 1].endsWith(fold("তে")) ||
+                    folded[i + 1].endsWith(fold("য়ে")))
+            ) {
+                markAfter[i - 1] = ','
+                continue
+            }
+            // Vocative: করিম ভাই, একটু শুনুন। (request follows;
+            // আমার ভাই কাল আসবে is a subject, no comma.)
+            if (prev in VOCATIVE && i >= 2 && rest.size >= 2 &&
+                rest.any {
+                    it in setOf(
+                        fold("শুনুন"), fold("শোনো"), fold("দেখুন"), fold("আসুন"),
+                        fold("বসো"), fold("একটু"), fold("দাঁড়ান"), fold("বলুন")
+                    )
+                }
+            ) {
+                markAfter[i - 1] = ','
+                continue
+            }
+            if (i < 2 || rawWords.size - i < 2) continue
             // A negated clause ends in না/নি with the verb before
             // it: আমি যাব না | কারণ বৃষ্টি হচ্ছে.
             val prevClauseFinished = isFiniteVerb(prev) ||
                 ((prev == fold("না") || prev == fold("নি")) && i >= 2 &&
                     isFiniteVerb(folded[i - 2]))
-            val prevClauseWords = i
             when {
-                // Conjunction boundary after a finished clause.
-                word in COMMA_BEFORE && prevClauseFinished &&
-                    prevClauseWords >= 2 -> commaBefore += i
+                // Conjunction / correlative boundary after a
+                // finished clause: কিন্তু, তাহলে, তখন, তবুও, নইলে.
+                word in COMMA_BEFORE && (prevClauseFinished ||
+                    folded.first() in setOf(
+                        fold("যদি"), fold("যখন"), fold("যদিও"), fold("যেহেতু")
+                    )) ->
+                    markAfter[i - 1] = ','
                 // New clause with its own subject right after a
-                // finished clause: থাকি | তুমি, এসেছিল | সে.
+                // finished clause. Grammar segmentation: two
+                // independent statements take a dari between them
+                // (আমি ঢাকায় থাকি। সে চট্টগ্রামে থাকে।); a following
+                // question clause keeps the user's comma
+                // (আমি ঢাকায় থাকি, তুমি কোথায় থাকো?).
                 word in CLAUSE_SUBJECTS && prevClauseFinished &&
-                    prevClauseWords >= 2 &&
-                    !isEmbeddedClause(folded, i) -> commaBefore += i
+                    !isEmbeddedClause(folded, i) ->
+                    markAfter[i - 1] =
+                        if (rest.any { it in QUESTION_WORDS } ||
+                            isListenerQuestion(rest.joinToString(" "))
+                        ) ',' else '।'
                 // Reported speech: সে বলল | মা আসবে.
                 prev in SPEECH_VERBS && word != fold("যে") &&
+                    word !in QUESTION_WORDS &&
                     word !in OBJECT_PRONOUNS && !isFiniteVerb(word) &&
                     !word.endsWith(fold("য়ে")) && !word.endsWith(fold("তে")) ->
-                    commaBefore += i
+                    markAfter[i - 1] = ','
             }
         }
-        if (commaBefore.isEmpty()) return trimmed
+        if (markAfter.isEmpty()) return trimmed
         return buildString {
             rawWords.forEachIndexed { index, w ->
                 if (index > 0) append(' ')
                 append(w)
-                if (index + 1 in commaBefore && !w.endsWith(',')) append(',')
+                markAfter[index]?.let { append(it) }
             }
         }
     }
@@ -176,12 +244,16 @@ internal object VoiceSentenceAnalysis {
         "আমাকে", "তোমাকে", "তাকে", "আপনাকে", "তাদেরকে", "আমাদেরকে"
     ).map { fold(it) }.toSet()
 
-    // "আমি জানি না সে কোথায় গেছে" — the সে-clause is embedded
-    // under জানি না / বুঝি না, not a new independent clause.
+    // "আমি জানি সে কোথায় গেছে" / "সে বলল কেন যাবে না" — the
+    // following clause is embedded/reported, not independent.
     private fun isEmbeddedClause(folded: List<String>, boundary: Int): Boolean {
-        val before = folded.subList(0, boundary).joinToString(" ")
-        return before.contains(fold("জানি না")) || before.contains(fold("জানিনা")) ||
-            before.contains(fold("বুঝি না")) || before.contains(fold("বুঝিনা"))
+        val before = folded.subList(0, boundary)
+        return before.any {
+            it in setOf(
+                fold("জানি"), fold("জানিনা"), fold("জানতাম"), fold("বুঝি"),
+                fold("বুঝিনা"), fold("শুনলাম"), fold("শুনেছি"), fold("ভাবছি")
+            )
+        }
     }
 
     // ---- question without a question word -----------------------

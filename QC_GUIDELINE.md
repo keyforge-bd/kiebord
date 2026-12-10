@@ -24,3 +24,4 @@
 - [ ] Animation smooth, panel/key popup
 - [ ] Keyboard off/on, onno app, crash nai
 - [ ] Duplicate lekha nai, conflict nai
+- [ ] Voice punctuation: dari/koma/?/! grammar (list, correlative, vocative, segmentation, indirect guard), Google/Pause/Yellow mode, translator voice parity

@@ -330,7 +330,7 @@ class VoicePunctuationTest {
         // Negation and conditionals suppress the emotion reading.
         assertEquals("আমি অনেক খুশি না।", VoiceSessionTracker.punctuateFinal("আমি অনেক খুশি না"))
         assertEquals(
-            "যদি তুমি খুশি হও তাহলে যাব।",
+            "যদি তুমি খুশি হও, তাহলে যাব।",
             VoiceSessionTracker.punctuateFinal("যদি তুমি খুশি হও তাহলে যাব")
         )
         // A real question wins "?" over emotion.
@@ -478,6 +478,99 @@ class VoicePunctuationTest {
         assertEquals(
             "বুঝতে পারছো",
             google.punctuateSegment("বুঝতে পারছো", true, nowMs = 1_000L)
+        )
+    }
+
+    @Test
+    fun grammarRulesSegmentationListVocativeIndirectCleanup() {
+        // User regression (2026-12-11): listener question + clause comma.
+        assertEquals("তুমি বুঝতে পারছ?", VoiceSessionTracker.punctuateFinal("তুমি বুঝতে পারছ"))
+        assertEquals(
+            "আমি ঢাকায় থাকি, তুমি কোথায় থাকো?",
+            VoiceSessionTracker.punctuateFinal("আমি ঢাকায় থাকি তুমি কোথায় থাকো")
+        )
+        // Two independent statements: dari segmentation, not comma splice.
+        assertEquals(
+            "আমি ঢাকায় থাকি। সে চট্টগ্রামে থাকে।",
+            VoiceSessionTracker.punctuateFinal("আমি ঢাকায় থাকি সে চট্টগ্রামে থাকে")
+        )
+        // Correlative / contrast commas (Bangla grammar report).
+        assertEquals(
+            "যদি বৃষ্টি হয়, তাহলে খেলা হবে না।",
+            VoiceSessionTracker.punctuateFinal("যদি বৃষ্টি হয় তাহলে খেলা হবে না")
+        )
+        assertEquals(
+            "যখন তুমি আসবে, তখন আমি যাব।",
+            VoiceSessionTracker.punctuateFinal("যখন তুমি আসবে তখন আমি যাব")
+        )
+        assertEquals(
+            "যদিও সে অসুস্থ, তবুও অফিসে এসেছে।",
+            VoiceSessionTracker.punctuateFinal("যদিও সে অসুস্থ তবুও অফিসে এসেছে")
+        )
+        assertEquals(
+            "সে চেষ্টা করেছিল, কিন্তু পারেনি।",
+            VoiceSessionTracker.punctuateFinal("সে চেষ্টা করেছিল কিন্তু পারেনি")
+        )
+        assertEquals(
+            "কাল অফিসে যেও, নইলে চাকরি থাকবে না।",
+            VoiceSessionTracker.punctuateFinal("কাল অফিসে যেও নইলে চাকরি থাকবে না")
+        )
+        // List + vocative + strong colon trigger.
+        assertEquals(
+            "বাজার থেকে চাল, ডাল আর তেল নিয়ে এসো।",
+            VoiceSessionTracker.punctuateFinal("বাজার থেকে চাল ডাল আর তেল নিয়ে এসো")
+        )
+        assertEquals(
+            "আম, জাম, কাঁঠাল ও লিচু।",
+            VoiceSessionTracker.punctuateFinal("আম জাম কাঁঠাল ও লিচু")
+        )
+        assertEquals(
+            "করিম ভাই, একটু শুনুন।",
+            VoiceSessionTracker.punctuateFinal("করিম ভাই একটু শুনুন")
+        )
+        assertEquals(
+            "উপকরণ: চাল, ডাল, লবণ।",
+            VoiceSessionTracker.punctuateFinal("উপকরণ চাল ডাল লবণ")
+        )
+        // Indirect/reported question guard: dari, never "?".
+        assertEquals(
+            "আমি জানি সে কোথায় গেছে।",
+            VoiceSessionTracker.punctuateFinal("আমি জানি সে কোথায় গেছে")
+        )
+        assertEquals(
+            "সে বলল কেন যাবে না।",
+            VoiceSessionTracker.punctuateFinal("সে বলল কেন যাবে না")
+        )
+        // Emotion guards stay.
+        assertEquals("ও মাই গড!", VoiceSessionTracker.punctuateFinal("ও মাই গড"))
+        assertEquals(
+            "আমি অনেক খুশি হয়েছি!",
+            VoiceSessionTracker.punctuateFinal("আমি অনেক খুশি হয়েছি")
+        )
+        assertEquals("আমি খুশি।", VoiceSessionTracker.punctuateFinal("আমি খুশি"))
+        // Cleanup doubles / space before mark.
+        assertEquals(
+            "তুমি কোথায় যাচ্ছ?",
+            VoiceSessionTracker.punctuateFinal("তুমি কোথায় যাচ্ছ?।")
+        )
+        assertEquals(
+            "আমি যাব, তুমি থাকো।",
+            VoiceSessionTracker.punctuateFinal("আমি যাব , তুমি থাকো")
+        )
+        // Translator parity + Google untouched for the new rules.
+        val pause = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.PAUSE }
+        )
+        assertEquals(
+            "আমি ঢাকায় থাকি। সে চট্টগ্রামে থাকে।",
+            pause.punctuateSegment("আমি ঢাকায় থাকি সে চট্টগ্রামে থাকে", true, nowMs = 1_000L)
+        )
+        val google = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.GOOGLE }
+        )
+        assertEquals(
+            "আমি ঢাকায় থাকি সে চট্টগ্রামে থাকে",
+            google.punctuateSegment("আমি ঢাকায় থাকি সে চট্টগ্রামে থাকে", true, nowMs = 1_000L)
         )
     }
 }
