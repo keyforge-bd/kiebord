@@ -118,14 +118,9 @@ class MainActivity : ComponentActivity() {
             LayoutRepository.getInstance(applicationContext).preload()
         }
         handleIncomingIntent(intent)
-        // Daily background update check + notification (tap -> About).
+        // Daily background update check. Do not ask for notification
+        // permission on launch: updates are shown in Settings instead.
         com.codepotro.borno.kiebord.update.UpdateNotification.scheduleDailyCheck(this)
-        if (android.os.Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2401)
-        }
         preferencesRepo = KiebordPreferencesRepository.getInstance(this)
         updateImeStatus()
         // NOTE: do not auto-mark setup complete just because the IME is
@@ -249,14 +244,9 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent)
-        // Daily background update check + notification (tap -> About).
+        // Daily background update check. Do not ask for notification
+        // permission on launch: updates are shown in Settings instead.
         com.codepotro.borno.kiebord.update.UpdateNotification.scheduleDailyCheck(this)
-        if (android.os.Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2401)
-        }
     }
 
     private fun extractFileName(uri: android.net.Uri): String? {
