@@ -200,6 +200,18 @@ fun resolveEffectiveKey(
     }
 }
 
+/**
+ * Bottom space below the keys. The default chin padding (22dp portrait) is
+ * sized for gesture navigation, where the nav inset is small. On phones with
+ * a 3-button navigation bar (inset ~48dp, e.g. Infinix SMART 8 Pro) adding
+ * both left a big empty gap below the keys, so there the chin only adds a
+ * small 4dp clearance above the nav buttons. Gesture-nav phones are unchanged.
+ */
+internal fun keyboardBottomPadding(navBarBottom: Dp, chinPadding: Dp): Dp {
+    val extra = if (navBarBottom >= 40.dp) chinPadding.coerceIn(0.dp, 4.dp) else chinPadding
+    return (navBarBottom + extra).coerceAtLeast(0.dp)
+}
+
 @Composable
 fun KeyboardRootView(
     layout: KeyboardLayoutDef,
@@ -1033,9 +1045,7 @@ fun KeyboardRootView(
         0.dp
     }
     val effectiveNavBarBottom = if (applySystemInsets) maxOf(navBarBottomInset, composeNavBottom) else 0.dp
-    // Total bottom padding combines navigation bar clearance with user chin preference,
-    // allowing chinPadding to reduce down to -effectiveNavBarBottom so users can reach 0.dp total padding.
-    val totalBottomPadding = if (isFloating) 2.dp else (effectiveNavBarBottom + chinPadding).coerceAtLeast(0.dp)
+    val totalBottomPadding = if (isFloating) 2.dp else keyboardBottomPadding(effectiveNavBarBottom, chinPadding)
 
     LaunchedEffect(isFloating, floatingKeyboardBoundsInRoot, isDraggingFloating, landingHintBoundsInRoot) {
         if (isFloating) {
@@ -1315,7 +1325,7 @@ fun KeyboardRootView(
     val committedKeyboardHeight = toolbarHeight + keyboardContentHeight + effectiveEmojiRowHeight
     val committedTotalHeight = popupHeadroomDp + committedKeyboardHeight + totalBottomPadding
     val dragKeyboardHeight = calculateTotalKeyboardHeight(dragRowHeight)
-    val dragBottomPadding = (effectiveNavBarBottom + dragChinPadding).coerceAtLeast(0.dp)
+    val dragBottomPadding = keyboardBottomPadding(effectiveNavBarBottom, dragChinPadding)
     val dragTotalHeight = popupHeadroomDp + dragKeyboardHeight + dragBottomPadding
 
     // Stable envelope height for the resizer window to eliminate GPU buffer recreation & relayout flicker on lower Android versions
