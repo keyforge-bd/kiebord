@@ -120,10 +120,8 @@ jobs:
             *) echo "APK name must end in .apk: $APK_NAME"; exit 1 ;;
           esac
           cp "$APK" "artifacts/$APK_NAME"
-          # Legacy dotted copy: already-installed older updaters construct
-          # Kiebord-<version>.apk from the tag, so keep that asset too or
-          # their update download 404s.
-          cp "$APK" "artifacts/Kiebord-$VERSION.apk"
+          # Exactly ONE APK asset per release (dash name). The updater
+          # (UpdateChecker.apkFileName) constructs this same dash name.
           echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
           ls -lh artifacts/
 
@@ -144,16 +142,14 @@ jobs:
           CODE: ${{ steps.apk.outputs.code }}
         run: |
           TAG="v${CODE}-${VERSION}"
-          # Primary asset: single-dot name (Kiebord-0-3-6-35.apk) so file
-          # managers see an installable .apk. Legacy dotted asset kept for
-          # older in-app updaters that construct that name from the tag.
+          # Single asset: dash name (Kiebord-0-3-11.apk), the only dot is
+          # before .apk. Updater constructs this exact name.
           APK="artifacts/Kiebord-${VERSION//./-}.apk"
-          LEGACY_APK="artifacts/Kiebord-${VERSION}.apk"
           NOTES="Kiebord ${VERSION} (versionCode ${CODE}) — signed universal ARM APK (arm64-v8a + armeabi-v7a, works on 32-bit Android Go phones). Install over the previous version; settings and clipboard stay."
           if gh release view "$TAG" --repo keyforge-bd/kiebord-releases > /dev/null 2>&1; then
-            gh release upload "$TAG" "$APK" "$LEGACY_APK" --repo keyforge-bd/kiebord-releases --clobber
+            gh release upload "$TAG" "$APK" --repo keyforge-bd/kiebord-releases --clobber
           else
-            gh release create "$TAG" "$APK" "$LEGACY_APK" --repo keyforge-bd/kiebord-releases \
+            gh release create "$TAG" "$APK" --repo keyforge-bd/kiebord-releases \
               --title "Kiebord ${VERSION}" --notes "$NOTES" --latest
           fi
           echo "Published $TAG to keyforge-bd/kiebord-releases"
