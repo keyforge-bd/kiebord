@@ -208,6 +208,16 @@ internal fun keyboardBottomPadding(navBarBottom: Dp, chinPadding: Dp): Dp {
 }
 
 /**
+ * Back (toolbar arrow while tools are expanded, or system back while the
+ * keyboard is shown) returns from the number pad to the previous alpha
+ * layout. Anywhere else back keeps its normal meaning (0.3.20).
+ */
+internal fun shouldReturnToAlphaOnBack(
+    isNumberPadActive: Boolean,
+    backContextActive: Boolean
+): Boolean = isNumberPadActive && backContextActive
+
+/**
  * Single temporary Undo OR Redo pill in the toolbar row (Gboard-style):
  * shown for 1 second after an edit / Undo / Redo, never pinned, never
  * permanent, never both at once. Sits beside the screenshot / copy pill
@@ -1970,7 +1980,9 @@ fun KeyboardRootView(
                                         // Back from the number pad returns to the
                                         // previous alpha layout, not just closes
                                         // the drawer (user expectation, 0.3.20).
-                                        if (isNumberPadActive) onToggleNumberPad()
+                                        if (shouldReturnToAlphaOnBack(isNumberPadActive, backContextActive = true)) {
+                                            onToggleNumberPad()
+                                        }
                                     }
                                     else -> {
                                         isToolsDrawerOpen = true

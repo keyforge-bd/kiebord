@@ -83,6 +83,7 @@ import com.codepotro.borno.feature.ime.action.DirectDeleteHelper
 import com.codepotro.borno.feature.ime.action.InputModeResolver
 import com.codepotro.borno.feature.ime.action.SymbolModeAutoReturnState
 import com.codepotro.borno.feature.ime.ui.KeyboardRootView
+import com.codepotro.borno.feature.ime.ui.shouldReturnToAlphaOnBack
 import com.codepotro.borno.feature.ime.ui.suggestion.SuggestionCandidate
 import com.codepotro.borno.feature.ime.ui.textedit.TextAction
 import com.codepotro.borno.feature.ime.ui.toolbar.ToolbarAction
@@ -2059,8 +2060,11 @@ class KiebordService : InputMethodService() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         // System back from the number pad returns to the previous alpha
         // layout instead of hiding the keyboard (0.3.20).
-        if (keyCode == KeyEvent.KEYCODE_BACK && isInputViewShown &&
-            activeLayout.id == PredefinedLayouts.NumberPadExtended.id
+        if (keyCode == KeyEvent.KEYCODE_BACK &&
+            shouldReturnToAlphaOnBack(
+                isNumberPadActive = activeLayout.id == PredefinedLayouts.NumberPadExtended.id,
+                backContextActive = isInputViewShown
+            )
         ) {
             finishComposing()
             isSymbolsMode = false

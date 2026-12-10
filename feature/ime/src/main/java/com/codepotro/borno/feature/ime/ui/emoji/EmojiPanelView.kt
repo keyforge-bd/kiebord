@@ -66,6 +66,14 @@ import com.codepotro.borno.theme.ThemeColorUtils
  * Sharpens emoji glyph rendering without changing any size: anti-aliased,
  * subpixel, linear-text paint on every TextView inside the picker.
  */
+/**
+ * Emoji grid columns for a panel width: ~44dp cells so glyphs render big
+ * and sharp (10 columns of small glyphs looked blurry, 0.3.20).
+ * Portrait 360-412dp -> 8-9 columns; landscape clamps at 22.
+ */
+internal fun emojiGridColumnCount(totalWidthDp: Float): Int =
+    (totalWidthDp / 44f).toInt().coerceIn(8, 22)
+
 private fun sharpenEmojiTextViews(view: View) {
     if (view is android.widget.TextView) {
         view.paint.flags = view.paint.flags or
@@ -298,7 +306,7 @@ fun EmojiPanelView(
             // In portrait (~360-412dp), this yields 8-9 columns.
             // In landscape (~700-1000dp), this yields 15-22 columns.
             val calculatedColumns = remember(totalWidthDp) {
-                (totalWidthDp / 44.dp).toInt().coerceIn(8, 22)
+                emojiGridColumnCount(totalWidthDp.value)
             }
 
             AndroidView(
