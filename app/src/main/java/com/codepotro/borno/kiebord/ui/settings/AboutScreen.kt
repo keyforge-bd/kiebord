@@ -269,7 +269,7 @@ fun AboutScreen(
                 name = "YellowMIST-Punct (Bangla voice punctuation model)",
                 author = "Olaverse / YellowMIST contributors",
                 license = "Apache 2.0",
-                description = "On-device Bangla punctuation model for voice typing dari/comma (int8 ONNX, runs fully offline).",
+                description = "Optional downloadable Bangla punctuation model for voice typing dari/comma (Settings > Voice Typing; int8 ONNX, runs fully offline).",
                 url = "https://huggingface.co/olaverse/YellowMIST-Punct-1.0-INN"
             ),
             OpenSourceLib(

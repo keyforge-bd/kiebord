@@ -5,6 +5,7 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import com.codepotro.borno.data.DebugLog
+import com.codepotro.borno.data.voice.PunctuationPack
 import org.json.JSONObject
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
@@ -13,7 +14,10 @@ import java.util.Locale
 
 /**
  * On-device Bangla punctuation model (YellowMIST-Punct-1.0-INN, int8
- * ONNX, Apache-2.0, ~15.2 MiB in assets/punct). Runs once per final
+ * ONNX, Apache-2.0). The model is an optional download pack
+ * (Settings > Voice Typing, see PunctuationPack), not bundled in
+ * the APK; without it every call returns null and the pause rule
+ * punctuates. Runs once per final
  * voice utterance; the pause-segmented utterance is where the model
  * measured well (F1 0.811 on our voice-style test set, vs 0.657 on
  * joined multi-sentence text). Everything stays on the phone: no
@@ -42,19 +46,26 @@ class BanglaPunctuationModel(context: Context) {
     /** Loads the model on a background thread; safe to call repeatedly. */
     fun preload() {
         if (session != null || loadFailed || loading) return
+        // Pack not downloaded yet: stay on the pause rule. This is
+        // not a load failure - after the user downloads the pack in
+        // Settings, the next voice start must load it.
+        if (!PunctuationPack.isInstalled(appContext)) {
+            // Allow a fresh load after delete + re-download.
+            loadFailed = false
+            return
+        }
         loading = true
         Thread {
             val started = System.currentTimeMillis()
             try {
-                val vocabJson = appContext.assets.open(VOCAB_ASSET)
+                val vocabJson = PunctuationPack.vocabFile(appContext)
                     .bufferedReader(Charsets.UTF_8).use { it.readText() }
                 val vocabArray = JSONObject(vocabJson).getJSONArray("vocab")
                 val map = HashMap<String, Int>(vocabArray.length() * 2)
                 for (i in 0 until vocabArray.length()) {
                     map[vocabArray.getString(i)] = i
                 }
-                val modelBytes = appContext.assets.open(MODEL_ASSET)
-                    .use { it.readBytes() }
+                val modelBytes = PunctuationPack.modelFile(appContext).readBytes()
                 val options = OrtSession.SessionOptions().apply {
                     setIntraOpNumThreads(2)
                     setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
@@ -87,6 +98,9 @@ class BanglaPunctuationModel(context: Context) {
      * marks back onto the original transcript.
      */
     fun punctuateOrNull(text: String): String? {
+        // Pack deleted in Settings after the session loaded: stop
+        // using the in-memory model immediately.
+        if (!PunctuationPack.isInstalled(appContext)) return null
         val activeSession = session ?: run {
             preload()
             return null
@@ -139,8 +153,6 @@ class BanglaPunctuationModel(context: Context) {
     }
 
     companion object {
-        private const val MODEL_ASSET = "punct/model.int8.onnx"
-        private const val VOCAB_ASSET = "punct/vocab.json"
         private const val LANG_TOKEN = "<|lang:ben_Beng|>"
         private const val UNK_ID = 1
         private const val SEQ_LENGTH = 256
