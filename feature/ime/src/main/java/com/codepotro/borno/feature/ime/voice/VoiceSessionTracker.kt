@@ -568,8 +568,10 @@ class VoiceSessionTracker(
          * adds no terminal mark, so marks stay revisable.
          */
         internal fun analyzeSession(text: String, isFinal: Boolean): String {
-            val repaired = VoiceSentenceAnalysis.repairListDari(
-                cleanPunctuation(text.trim())
+            val repaired = repairSentenceTerminals(
+                VoiceSentenceAnalysis.repairListDari(
+                    cleanPunctuation(text.trim())
+                )
             )
             val withCommas = VoiceSentenceAnalysis.addInternalCommas(repaired)
             if (!isFinal) return withCommas
@@ -580,6 +582,39 @@ class VoiceSessionTracker(
                 return withCommas
             }
             return punctuateFinal(withCommas)
+        }
+
+        /**
+         * Rolling repair of earlier sentence terminals: a dari
+         * that closed a question/emotion sentence mid-session
+         * becomes "?" / "!" once the whole session is re-read
+         * (user device 2026-12-11: "ও মাই গড! কি বললা এটা।" —
+         * the question sentence kept its dari because only the
+         * final terminal of the session was ever settled).
+         * Correct dari, "?" and "!" are untouched; quoted
+         * segments are never rewritten.
+         */
+        internal fun repairSentenceTerminals(text: String): String {
+            if (text.none { it in "।." }) return text
+            val out = StringBuilder()
+            var start = 0
+            for (i in text.indices) {
+                val c = text[i]
+                if (c !in "।.?!") continue
+                val segment = text.substring(start, i)
+                val trimmed = segment.trim()
+                val replacement = when {
+                    c !in "।." || trimmed.isEmpty() ||
+                        trimmed.any { it in "\"“”" } -> c
+                    isQuestionText(trimmed) -> '?'
+                    VoiceTextEmotion.analyze(trimmed).exclamatory -> '!'
+                    else -> c
+                }
+                out.append(segment).append(replacement)
+                start = i + 1
+            }
+            out.append(text.substring(start))
+            return out.toString()
         }
 
         internal fun punctuateFinal(text: String): String {
@@ -684,11 +719,24 @@ class VoiceSessionTracker(
             // — unless it still ends with a direct question
             // ending ("...নাকি?") or a final listener clause
             // after a comma/dari boundary.
+            // Word-boundary + position aware (user device
+            // 2026-12-11: "কি বললা এটা।" stayed dari because the
+            // substring check body.contains("বলল") matched inside
+            // বললা, the second-person verb of a direct question).
+            // A reporting marker only embeds what follows it:
+            // marker before the question word = reported, question
+            // word first = direct ("কি বললে এটা?").
             val finalClause = body.substringAfterLast(',').substringAfterLast('।')
-            val embedded = (body.contains("জানি") || body.contains("জানতাম") ||
-                body.contains("বুঝি") || body.contains("বলল") ||
-                body.contains("বলেছে") || body.contains("শুনলাম") ||
-                body.contains("শুনেছি")) &&
+            val reportingMarkers = setOf(
+                "জানি", "জানতাম", "বুঝি", "বলল", "বললো", "বললেন",
+                "বলেছে", "বলেছেন", "বললাম", "শুনলাম", "শুনেছি"
+            )
+            val markerIndex = words.indexOfFirst { it in reportingMarkers }
+            val questionIndex = words.indexOfFirst {
+                it in BANGLA_QUESTION_ANYWHERE || it in BANGLA_QUESTION_STARTERS
+            }
+            val embedded = markerIndex >= 0 &&
+                (questionIndex < 0 || markerIndex < questionIndex) &&
                 !VoiceSentenceAnalysis.isListenerQuestion(finalClause)
             val directEnding = BANGLA_QUESTION_ENDINGS.any {
                 body == it || body.endsWith(" " + it)

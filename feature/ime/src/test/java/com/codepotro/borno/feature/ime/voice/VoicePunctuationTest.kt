@@ -1,6 +1,8 @@
 package com.codepotro.borno.feature.ime.voice
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoicePunctuationTest {
@@ -745,5 +747,119 @@ class VoicePunctuationTest {
             )
         )
         assertEquals("আমি ঢাকায় থাকি, তুমি কেমন আছো? ", editor)
+    }
+
+    @Test
+    fun kiBollaEtaQuestionAndRollingScreenshotSession() {
+        // User device screenshot 2026-12-11 05:47 on 0.3.59:
+        // "কি বললা এটা।" kept its dari — the substring guard
+        // body.contains("বলল") matched inside বললা (second-person
+        // verb of a direct question), and rolling analysis only
+        // settled the session-final terminal, never earlier ones.
+        assertEquals("কি বললা এটা?", VoiceSessionTracker.punctuateFinal("কি বললা এটা"))
+        assertEquals("কি বললা এটা?", VoiceSessionTracker.punctuateFinal("কি বললা এটা।"))
+        assertEquals("কী বললে এটা?", VoiceSessionTracker.punctuateFinal("কী বললে এটা"))
+        assertEquals("কি করলা এটা?", VoiceSessionTracker.punctuateFinal("কি করলা এটা"))
+        // Reported/indirect guards still dari (marker before question word).
+        assertEquals(
+            "সে বলল কেন যাবে না।",
+            VoiceSessionTracker.punctuateFinal("সে বলল কেন যাবে না")
+        )
+        assertEquals(
+            "আমি জানি সে কোথায় গেছে।",
+            VoiceSessionTracker.punctuateFinal("আমি জানি সে কোথায় গেছে")
+        )
+        // Exact screenshot session, rolling re-analysis revises
+        // the earlier question dari and leaves correct marks.
+        val screenshot = "এখন ভয়েস রিকগনিশনের ট্রাই করতেছি, যে ভাল হয় কিনা। " +
+            "আমি এখন ভয়েস রিঅ্যাকশন চেষ্টা করতেছি। ও মাই গড! কি বললা এটা। " +
+            "এখানে প্রশ্নবোধক চিহ্ন হবার কথা। কিন্তু প্রশ্নবোধক চিহ্ন দিতে " +
+            "পারেনি এনালাইসিস। কন্টেনিউওয়াস চলতেছে না।"
+        val expected = screenshot.replace("কি বললা এটা।", "কি বললা এটা?")
+        assertEquals(
+            expected,
+            VoiceSessionTracker.analyzeSession(screenshot, isFinal = true)
+        )
+        // Same through the live tracker in chunks (continuous
+        // session, repeats preserved, no duplication).
+        val tracker = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.PAUSE }
+        )
+        var editor = ""
+        fun apply(edit: VoiceTextEdit) {
+            editor = editor.dropLast(edit.deleteBeforeCursor) + edit.textToInsert
+        }
+        val before: (Int) -> String? = { n -> editor.takeLast(n) }
+        var t = 1_000L
+        // First chunk with the pause that produced its comma.
+        apply(
+            tracker.onPartialResult(
+                "এখন ভয়েস রিকগনিশনের ট্রাই করতেছি", before, nowMs = t
+            )
+        ); t += 2_000
+        for (chunk in listOf(
+            "এখন ভয়েস রিকগনিশনের ট্রাই করতেছি যে ভাল হয় কিনা",
+            "আমি এখন ভয়েস রিঅ্যাকশন চেষ্টা করতেছি",
+            "ও মাই গড",
+            "কি বললা এটা",
+            "এখানে প্রশ্নবোধক চিহ্ন হবার কথা",
+            "কিন্তু প্রশ্নবোধক চিহ্ন দিতে পারেনি এনালাইসিস",
+            "কন্টেনিউওয়াস চলতেছে না"
+        )) {
+            apply(tracker.onFinalResult(chunk, before, nowMs = t)); t += 2_000
+        }
+        assertEquals("$expected ", editor)
+        // Translator parity + Google untouched.
+        val pause = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.PAUSE }
+        )
+        assertEquals(
+            "কি বললা এটা?",
+            pause.punctuateSegment("কি বললা এটা", true, nowMs = 1_000L)
+        )
+        val google = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.GOOGLE }
+        )
+        assertEquals(
+            "কি বললা এটা।",
+            google.punctuateSegment("কি বললা এটা।", true, nowMs = 1_000L)
+        )
+        // Earlier list / listener regressions still hold.
+        assertEquals(
+            "বাজার থেকে আনতে হবে চাল, ডাল, নুন, এলাচ, তেজপাতা, ধনিয়া, আর হচ্ছে জিরা।",
+            VoiceSessionTracker.analyzeSession(
+                "বাজার থেকে আনতে হবে চাল, ডাল, নুন। এলাচ, তেজপাতা, ধনিয়া। আর হচ্ছে। জিরা।",
+                isFinal = true
+            )
+        )
+        assertEquals("বুঝতে পারছো?", VoiceSessionTracker.punctuateFinal("বুঝতে পারছো"))
+        assertEquals(
+            "আমি ঢাকায় থাকি, তুমি কোথায় থাকো?",
+            VoiceSessionTracker.punctuateFinal("আমি ঢাকায় থাকি তুমি কোথায় থাকো")
+        )
+    }
+
+    @Test
+    fun continuousRestartPolicyNeverStopsOnSilenceOrBusy() {
+        // User 2026-12-11: continuous cholteshe na. Silence and
+        // restart-race busy/client must restart without counting
+        // toward the cap and without dismissing the session.
+        assertTrue(VoiceRestartPolicy.isSilence(VoiceRestartPolicy.ERROR_NO_MATCH))
+        assertTrue(VoiceRestartPolicy.isSilence(VoiceRestartPolicy.ERROR_SPEECH_TIMEOUT))
+        assertTrue(VoiceRestartPolicy.isTransient(VoiceRestartPolicy.ERROR_RECOGNIZER_BUSY))
+        assertTrue(VoiceRestartPolicy.isTransient(VoiceRestartPolicy.ERROR_CLIENT))
+        assertFalse(VoiceRestartPolicy.countsTowardCap(VoiceRestartPolicy.ERROR_NO_MATCH))
+        assertFalse(VoiceRestartPolicy.countsTowardCap(VoiceRestartPolicy.ERROR_RECOGNIZER_BUSY))
+        assertFalse(VoiceRestartPolicy.countsTowardCap(VoiceRestartPolicy.ERROR_CLIENT))
+        assertTrue(VoiceRestartPolicy.countsTowardCap(VoiceRestartPolicy.ERROR_NETWORK))
+        assertTrue(VoiceRestartPolicy.isTerminal(VoiceRestartPolicy.ERROR_TOO_MANY_REQUESTS))
+        assertFalse(VoiceRestartPolicy.dismissOnEmptyUtterance(restarting = true))
+        assertTrue(VoiceRestartPolicy.dismissOnEmptyUtterance(restarting = false))
+        assertTrue(VoiceRestartPolicy.restartDelayMs(null, 0) >= 250L)
+        assertTrue(
+            VoiceRestartPolicy.restartDelayMs(
+                VoiceRestartPolicy.ERROR_RECOGNIZER_BUSY, 0
+            ) >= 500L
+        )
     }
 }
