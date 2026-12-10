@@ -125,7 +125,9 @@ internal object VoiceSentenceAnalysis {
     private val LIST_NOUNS = setOf(
         "চাল", "ডাল", "তেল", "লবণ", "চিনি", "আটা", "পেঁয়াজ", "রসুন",
         "আলু", "মরিচ", "আম", "জাম", "কাঁঠাল", "লিচু", "কলা", "পেয়ারা",
-        "আনারস", "তরমুজ", "কমলা", "আপেল", "বই", "খাতা", "কলম"
+        "আনারস", "তরমুজ", "কমলা", "আপেল", "বই", "খাতা", "কলম",
+        "নুন", "এলাচ", "তেজপাতা", "ধনিয়া", "জিরা", "হলুদ", "মসলা",
+        "চা", "কফি", "দুধ", "ডিম", "মাছ", "মাংস", "সবজি", "ভাত", "রুটি"
     ).map { fold(it) }.toSet()
     private val LIST_JOINERS = setOf("ও", "আর", "এবং").map { fold(it) }.toSet()
 
@@ -278,6 +280,41 @@ internal object VoiceSentenceAnalysis {
 
     private val SECOND_PERSON_SUBJECTS = setOf("তুমি", "আপনি", "তুই", "তোমরা")
         .map { fold(it) }.toSet()
+
+
+    /**
+     * List / incomplete-phrase continuation across pause-final
+     * chunks (user device fail 2026-12-11: "বাজার থেকে আনতে হবে
+     * চাল, ডাল, নুন। এলাচ, তেজপাতা, ধনিয়া। আর হচ্ছে। জিরা।").
+     * A chunk that ends inside a list must not be closed with a
+     * dari: return ',' to keep the list open for the next chunk,
+     * ' ' for an incomplete connector phrase ("আর হচ্ছে" + noun
+     * in the next chunk), or null for a normal terminal mark.
+     * A list closed by ও/আর before the last item, or presented
+     * after a colon, is finished and keeps its dari.
+     */
+    fun listContinuationTerminal(text: String): Char? {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || trimmed.contains(':')) return null
+        val folded = words(trimmed)
+        if (folded.isEmpty()) return null
+        val last = folded.last()
+        if (last in LIST_JOINERS) return ' '
+        if (folded.size >= 2 && folded[folded.size - 2] == fold("আর") &&
+            last == fold("হচ্ছে")
+        ) return ' '
+        if (folded.size == 1 && last == fold("হচ্ছে")) return ' '
+        if (last !in LIST_NOUNS) return null
+        // Closed list: ... ও লিচু। / ... আর তেল (joiner before last)
+        if (folded.size >= 2 && folded[folded.size - 2] in LIST_JOINERS) {
+            return null
+        }
+        val commaCount = trimmed.count { it == ',' }
+        val listCount = folded.count { it in LIST_NOUNS }
+        val listContext = commaCount >= 1 || listCount >= 2 ||
+            trimmed.contains("আনতে হবে") || trimmed.contains("লাগবে")
+        return if (listContext) ',' else null
+    }
 
     fun isListenerQuestion(text: String): Boolean {
         val folded = words(text)

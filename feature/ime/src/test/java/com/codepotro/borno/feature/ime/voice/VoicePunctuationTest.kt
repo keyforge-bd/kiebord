@@ -573,4 +573,51 @@ class VoicePunctuationTest {
             google.punctuateSegment("আমি ঢাকায় থাকি সে চট্টগ্রামে থাকে", true, nowMs = 1_000L)
         )
     }
+
+    @Test
+    fun listChunksAreNotClosedWithDari() {
+        // User device fail 2026-12-11: pause-final chunks inside a
+        // shopping list were each closed with a dari:
+        // "বাজার থেকে আনতে হবে চাল, ডাল, নুন। এলাচ, তেজপাতা,
+        // ধনিয়া। আর হচ্ছে। জিরা।" — the list must stay open.
+        val pause = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.PAUSE }
+        )
+        val chunks = listOf(
+            "বাজার থেকে আনতে হবে চাল ডাল নুন",
+            "এলাচ তেজপাতা ধনিয়া",
+            "আর হচ্ছে",
+            "জিরা"
+        )
+        val joined = chunks.joinToString(" ") {
+            pause.punctuateSegment(it, true, nowMs = 1_000L)
+        }
+        assertEquals(
+            "বাজার থেকে আনতে হবে চাল, ডাল, নুন, এলাচ, তেজপাতা, ধনিয়া, আর হচ্ছে জিরা।",
+            joined
+        )
+        // Recognizer-supplied dari inside a list chunk is revised
+        // to a comma; a closed list (ও before last item) and a
+        // colon presentation keep their dari.
+        assertEquals(
+            "এলাচ, তেজপাতা, ধনিয়া,",
+            VoiceSessionTracker.punctuateFinal("এলাচ, তেজপাতা, ধনিয়া।")
+        )
+        assertEquals(
+            "আম, জাম, কাঁঠাল ও লিচু।",
+            VoiceSessionTracker.punctuateFinal("আম জাম কাঁঠাল ও লিচু")
+        )
+        assertEquals(
+            "উপকরণ: চাল, ডাল, লবণ।",
+            VoiceSessionTracker.punctuateFinal("উপকরণ চাল ডাল লবণ")
+        )
+        // Google mode untouched even inside a list.
+        val google = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.GOOGLE }
+        )
+        assertEquals(
+            "এলাচ তেজপাতা ধনিয়া",
+            google.punctuateSegment("এলাচ তেজপাতা ধনিয়া", true, nowMs = 1_000L)
+        )
+    }
 }

@@ -302,6 +302,15 @@ class VoiceSessionTracker(
             // period (ও মাই গড। -> !, আমি অনেক খুশি হয়েছি। -> !);
             // a real question still wins "?" over "!".
             val emotion = VoiceTextEmotion.analyze(raw)
+            val listTerminal = VoiceSentenceAnalysis
+                .listContinuationTerminal(withSentenceCommas)
+            if (listTerminal != null && core.last() in "।.") {
+                return if (listTerminal == ',') {
+                    withSentenceCommas.replaceRange(core.length - 1, core.length, ",")
+                } else {
+                    withSentenceCommas.removeRange(core.length - 1, core.length)
+                }
+            }
             return when {
                 core.last() in "।." && emotion.exclamatory &&
                     (emotion.exclamatoryConstruction || !isQuestionText(raw)) ->
@@ -459,6 +468,18 @@ class VoiceSessionTracker(
                 // Quoted speech (closing quote after the mark) and
                 // "?" / "!" / "…" are never rewritten.
                 val emotion = VoiceTextEmotion.analyze(commaCore)
+                val listTerminal = VoiceSentenceAnalysis
+                    .listContinuationTerminal(withCommas)
+                if (listTerminal != null &&
+                    commaCore.length == withCommas.length &&
+                    commaCore.last() in "।."
+                ) {
+                    return if (listTerminal == ',') {
+                        withCommas.replaceRange(commaCore.length - 1, commaCore.length, ",")
+                    } else {
+                        withCommas.removeRange(commaCore.length - 1, commaCore.length)
+                    }
+                }
                 return when {
                     commaCore.length == withCommas.length &&
                         commaCore.last() in "।." && emotion.exclamatory &&
@@ -494,6 +515,11 @@ class VoiceSessionTracker(
             // Mixed Bangla/English is common: check question markers
             // in both languages, and pick dari vs period by which
             // script dominates ("I live in ঢাকা" gets a period).
+            val listTerminal = VoiceSentenceAnalysis
+                .listContinuationTerminal(body)
+            if (listTerminal != null) {
+                return if (listTerminal == ',') "$body," else body
+            }
             return body + when {
                 emotion.exclamatory &&
                     (emotion.exclamatoryConstruction || !isQuestionText(body)) -> "!"
