@@ -1724,12 +1724,19 @@ fun KeyboardRootView(
         // panels are never visible at once.
         var displayedPanel by remember { mutableStateOf(activePanel) }
         var panelExiting by remember { mutableStateOf(false) }
+        // Dhakka fix (2026-12-10): one motion per transition.
+        // Panel close = panel sinks, keyboard appears stationary
+        // (no second rise). Panel-to-panel = stationary swap
+        // (no rise). Keyboard -> panel keeps the v35 rise.
+        var keyboardRiseOnReturn by remember { mutableStateOf(true) }
+        var panelEnterSlide by remember { mutableStateOf(true) }
         LaunchedEffect(activePanel) {
             when {
                 activePanel == displayedPanel -> panelExiting = false
                 activePanel == "keyboard" -> panelExiting = true
                 else -> {
                     panelExiting = false
+                    panelEnterSlide = displayedPanel == "keyboard"
                     displayedPanel = activePanel
                 }
             }
@@ -1748,7 +1755,8 @@ fun KeyboardRootView(
         if (panel == "textedit") {
           PanelAnimatedVisibility(
             visible = !panelExiting,
-            onExitFinished = { displayedPanel = "keyboard"; panelExiting = false }
+            onExitFinished = { keyboardRiseOnReturn = false; displayedPanel = "keyboard"; panelExiting = false },
+            enterSlide = panelEnterSlide
           ) {
             TextEditPanelView(
                 onTextAction = { action, isSelecting -> onTextAction(action, isSelecting) },
@@ -1760,7 +1768,8 @@ fun KeyboardRootView(
         } else if (panel == "clipboard") {
           PanelAnimatedVisibility(
             visible = !panelExiting,
-            onExitFinished = { displayedPanel = "keyboard"; panelExiting = false }
+            onExitFinished = { keyboardRiseOnReturn = false; displayedPanel = "keyboard"; panelExiting = false },
+            enterSlide = panelEnterSlide
           ) {
             ClipboardPanelView(
                 clips = clipboardManager?.clips ?: emptyList(),
@@ -1786,7 +1795,8 @@ fun KeyboardRootView(
         } else if (panel == "emoji") {
           PanelAnimatedVisibility(
             visible = !panelExiting,
-            onExitFinished = { displayedPanel = "keyboard"; panelExiting = false }
+            onExitFinished = { keyboardRiseOnReturn = false; displayedPanel = "keyboard"; panelExiting = false },
+            enterSlide = panelEnterSlide
           ) {
             EmojiPanelView(
                 onEmojiSelected = { emoji ->
@@ -1827,7 +1837,7 @@ fun KeyboardRootView(
           // (v34) after a panel exit finishes. Column keeps the
           // translator/toolbar/keyboard rows in vertical flow (without
           // it they stack and the toolbar hides behind the number row).
-          PanelSlideIn(modifier = Modifier.fillMaxWidth()) {
+          PanelSlideIn(modifier = Modifier.fillMaxWidth(), animate = keyboardRiseOnReturn) {
           Column(modifier = Modifier.fillMaxWidth()) {
             // Translator slot: height changes ONCE to its final value;
             // the card rises/sinks inside its clipped slot (v34 slide,
@@ -1930,33 +1940,22 @@ fun KeyboardRootView(
                 )
               }
 
-            if (voiceInputState is VoiceInputState.Listening) {
-              PanelSlideIn {
-                SpeakNowBar(
-                    statusText = voiceInputState.statusText,
-                    colorScheme = colorScheme,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(toolbarHeight)
-                        .padding(start = topBarStartInset, end = topBarEndInset),
-                    languageLabel = primaryAlphaLayout.language.uppercase().take(2).ifBlank { "EN" },
-                    onBack = { voiceLanguageRestartPending = false; onDismissVoiceTyping() },
-                    onLanguageTap = {
-                        // Cycle voice language BN <-> EN. Primary alpha
-                        // layout, not the symbols layout ("sym").
-                        val toBn = primaryAlphaLayout.language != "bn"
-                        voiceLanguageRestartPending = true
-                        onSwitchToLayout(
-                            if (toBn) enabledLayoutIds.firstOrNull { it == "bn_borno" }
-                                ?: enabledLayoutIds.firstOrNull { it.startsWith("bn_") && !it.contains("symbols") }
-                                ?: "bn_borno"
-                            else enabledLayoutIds.firstOrNull { it == "en_qwerty" } ?: "en_qwerty"
-                        )
-                    },
-                    onMic = { voiceLanguageRestartPending = false; onDismissVoiceTyping() }
-                )
-              }
-            } else Row(
+            // Voice bar overlays the toolbar row (same height) so it
+            // can sink out on close revealing the stationary toolbar,
+            // instead of vanishing instantly (exit pop dhakka).
+            val voiceListening = voiceInputState is VoiceInputState.Listening
+            var lastVoiceStatus by remember { mutableStateOf("") }
+            LaunchedEffect(voiceInputState) {
+                if (voiceInputState is VoiceInputState.Listening) {
+                    lastVoiceStatus = voiceInputState.statusText
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(toolbarHeight)
+            ) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(toolbarHeight)
@@ -2442,6 +2441,42 @@ fun KeyboardRootView(
                         }
                     }
                 }
+            PanelAnimatedVisibility(visible = voiceListening) {
+                SpeakNowBar(
+                    statusText = lastVoiceStatus,
+                    colorScheme = colorScheme,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(toolbarHeight)
+                        .padding(start = topBarStartInset, end = topBarEndInset)
+                        // Voice bar overlays the toolbar; consume taps
+                        // in its gaps so toolbar buttons underneath
+                        // cannot fire through it.
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent().changes.forEach { it.consume() }
+                                }
+                            }
+                        },
+                    languageLabel = primaryAlphaLayout.language.uppercase().take(2).ifBlank { "EN" },
+                    onBack = { voiceLanguageRestartPending = false; onDismissVoiceTyping() },
+                    onLanguageTap = {
+                        // Cycle voice language BN <-> EN. Primary alpha
+                        // layout, not the symbols layout ("sym").
+                        val toBn = primaryAlphaLayout.language != "bn"
+                        voiceLanguageRestartPending = true
+                        onSwitchToLayout(
+                            if (toBn) enabledLayoutIds.firstOrNull { it == "bn_borno" }
+                                ?: enabledLayoutIds.firstOrNull { it.startsWith("bn_") && !it.contains("symbols") }
+                                ?: "bn_borno"
+                            else enabledLayoutIds.firstOrNull { it == "en_qwerty" } ?: "en_qwerty"
+                        )
+                    },
+                    onMic = { voiceLanguageRestartPending = false; onDismissVoiceTyping() }
+                )
+            }
+            } // voice overlay Box
 
                 // Main content area below the top bar (height = keyboardContentHeight)
                 Box(

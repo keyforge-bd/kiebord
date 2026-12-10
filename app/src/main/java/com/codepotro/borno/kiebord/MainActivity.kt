@@ -339,10 +339,15 @@ class MainActivity : ComponentActivity() {
  * Progress is read only in the graphicsLayer lambda (draw phase).
  */
 @Composable
-private fun SmoothScreenEnter(content: @Composable () -> Unit) {
-    val progress = remember { Animatable(0f) }
+private fun SmoothScreenEnter(animate: Boolean = true, content: @Composable () -> Unit) {
+    // Back navigation: previous screen appears stationary. Rising
+    // again after the predictive-back shrink/slide was two motions
+    // back to back (dhakka). Forward navigation keeps the rise.
+    val progress = remember { Animatable(if (animate) 0f else 1f) }
     LaunchedEffect(Unit) {
-        progress.animateTo(1f, tween(220, easing = androidx.compose.animation.core.CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)))
+        if (animate) {
+            progress.animateTo(1f, tween(220, easing = androidx.compose.animation.core.CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)))
+        }
     }
     val slidePx = with(LocalDensity.current) { 12.dp.toPx() }
     Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
@@ -484,12 +489,15 @@ fun KiebordSettingsApp(
     var isPredictiveBackActive by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
+    var lastNavWasBack by remember { mutableStateOf(false) }
     val navigateTo: (SettingsScreen) -> Unit = { screen ->
+        lastNavWasBack = false
         backStack = backStack + currentScreen
         currentScreen = screen
     }
 
     val navigateBack: () -> Unit = {
+        lastNavWasBack = true
         if (backStack.isNotEmpty()) {
             currentScreen = backStack.last()
             backStack = backStack.dropLast(1)
@@ -561,7 +569,7 @@ fun KiebordSettingsApp(
                     .background(LocalSettingsColors.current.background)
               ) {
                key(screen) {
-                SmoothScreenEnter {
+                SmoothScreenEnter(animate = !lastNavWasBack) {
                 when (screen) {
                     is SettingsScreen.Main -> {
                         SettingsMainScreen(

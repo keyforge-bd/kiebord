@@ -59,11 +59,19 @@ fun PanelSlideIn(
     modifier: Modifier = Modifier,
     slideDistance: Dp = 12.dp,
     durationMillis: Int = PANEL_ENTER_MS,
+    // Returning from a panel that just sank out: the keyboard must
+    // appear stationary. Rising again right after the panel's sink
+    // was two opposite motions back to back = the visible dhakka
+    // (jerk) on emoji/clipboard/text-edit close (device video
+    // 2026-12-10). Same slide type, just not replayed on return.
+    animate: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val progress = remember { Animatable(0f) }
+    val progress = remember { Animatable(if (animate) 0f else 1f) }
     LaunchedEffect(Unit) {
-        progress.animateTo(1f, tween(durationMillis, easing = PanelEnterEasing))
+        if (animate) {
+            progress.animateTo(1f, tween(durationMillis, easing = PanelEnterEasing))
+        }
     }
     val slidePx = with(LocalDensity.current) { slideDistance.toPx() }
     Box(modifier = modifier.clipToBounds()) {
@@ -83,10 +91,14 @@ fun PanelAnimatedVisibility(
     slideDistance: Dp = 12.dp,
     onShownChange: (Boolean) -> Unit = {},
     onExitFinished: () -> Unit = {},
+    // Panel-to-panel swap: incoming panel appears stationary instead
+    // of rising while the old one vanished instantly (abrupt swap
+    // dhakka). Rise is only for keyboard -> panel.
+    enterSlide: Boolean = true,
     content: @Composable () -> Unit
 ) {
     var composed by remember { mutableStateOf(visible) }
-    val progress = remember { Animatable(0f) }
+    val progress = remember { Animatable(if (visible && !enterSlide) 1f else 0f) }
     // If this panel leaves composition before its exit finishes (e.g.
     // tools drawer open -> clipboard panel swaps the whole branch out),
     // the exit coroutine is cancelled and onShownChange(false) would
