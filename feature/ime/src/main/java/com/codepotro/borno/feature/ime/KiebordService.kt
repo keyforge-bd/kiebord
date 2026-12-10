@@ -2057,6 +2057,17 @@ class KiebordService : InputMethodService() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        // System back from the number pad returns to the previous alpha
+        // layout instead of hiding the keyboard (0.3.20).
+        if (keyCode == KeyEvent.KEYCODE_BACK && isInputViewShown &&
+            activeLayout.id == PredefinedLayouts.NumberPadExtended.id
+        ) {
+            finishComposing()
+            isSymbolsMode = false
+            symbolModeAutoReturn.reset()
+            activeLayout = alphaLayoutForCurrentEditor()
+            return true
+        }
         if (isInputViewShown && preferencesState.volumeKeyGesturesEnabled) {
             when (keyCode) {
                 KeyEvent.KEYCODE_VOLUME_DOWN -> {

@@ -282,7 +282,7 @@ fun EmojiPanelView(
                             .clickable { onEmojiSelected(emoji) },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(emoji, fontSize = 24.sp, fontFamily = customFont)
+                        Text(emoji, fontSize = 28.sp, fontFamily = customFont)
                     }
                 }
             }
@@ -293,11 +293,12 @@ fun EmojiPanelView(
         ) {
             val totalWidthDp = maxWidth
             // Dynamic column calculation:
-            // Standard emoji cell is ~38-42dp wide.
-            // In portrait (~360-412dp), this yields 9-10 columns.
-            // In landscape (~700-1000dp), this yields 17-25 columns, keeping emojis at normal size!
+            // Cell ~44dp wide so glyphs render bigger and sharper
+            // (10 columns of small glyphs looked blurry, 0.3.20).
+            // In portrait (~360-412dp), this yields 8-9 columns.
+            // In landscape (~700-1000dp), this yields 15-22 columns.
             val calculatedColumns = remember(totalWidthDp) {
-                (totalWidthDp / 40.dp).toInt().coerceIn(9, 25)
+                (totalWidthDp / 44.dp).toInt().coerceIn(8, 22)
             }
 
             AndroidView(

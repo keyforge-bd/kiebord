@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Override EmojiPickerView emoji cell padding so emojis are comfortably sized and not oversized -->
-    <dimen name="emoji_picker_emoji_view_padding">6dp</dimen>
+    <!-- Library-default cell padding: the old 6dp override shrank every glyph
+         ~8dp and made emojis look blurry (0.3.20). -->
+    <dimen name="emoji_picker_emoji_view_padding">2dp</dimen>
 </resources>

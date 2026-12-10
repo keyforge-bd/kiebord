@@ -1967,6 +1967,10 @@ fun KeyboardRootView(
                                     isToolsDrawerOpen || isToolbarOptionsVisible -> {
                                         isToolsDrawerOpen = false
                                         isToolbarOptionsVisible = false
+                                        // Back from the number pad returns to the
+                                        // previous alpha layout, not just closes
+                                        // the drawer (user expectation, 0.3.20).
+                                        if (isNumberPadActive) onToggleNumberPad()
                                     }
                                     else -> {
                                         isToolsDrawerOpen = true
