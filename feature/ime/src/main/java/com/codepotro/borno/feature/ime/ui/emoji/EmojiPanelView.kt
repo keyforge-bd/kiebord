@@ -62,12 +62,31 @@ import com.codepotro.borno.theme.ThemeColorUtils
  * Attaches Back-to-Keyboard and Emoji Search buttons to the category tab row
  * right before the AndroidX EmojiPicker categories.
  */
+/**
+ * Sharpens emoji glyph rendering without changing any size: anti-aliased,
+ * subpixel, linear-text paint on every TextView inside the picker.
+ */
+private fun sharpenEmojiTextViews(view: View) {
+    if (view is android.widget.TextView) {
+        view.paint.flags = view.paint.flags or
+            android.graphics.Paint.ANTI_ALIAS_FLAG or
+            android.graphics.Paint.SUBPIXEL_TEXT_FLAG or
+            android.graphics.Paint.LINEAR_TEXT_FLAG
+    }
+    if (view is ViewGroup) {
+        for (i in 0 until view.childCount) {
+            sharpenEmojiTextViews(view.getChildAt(i))
+        }
+    }
+}
+
 private fun attachHeaderControls(
     picker: EmojiPickerView,
     onClose: () -> Unit,
     onOpenSearch: () -> Unit,
     colorScheme: KeyboardColorScheme
 ) {
+    sharpenEmojiTextViews(picker)
     try {
         val header = picker.findViewById<View>(androidx.emoji2.emojipicker.R.id.emoji_picker_header) ?: return
         val parent = header.parent as? ViewGroup ?: return

@@ -63,7 +63,11 @@ object EmojiFontManager {
         try {
             val config = DefaultEmojiCompatConfig.create(context)
             if (config != null) {
-                EmojiCompat.init(config.setReplaceAll(true))
+                // replaceAll=false: the system emoji font (sharp, native
+                // resolution) renders every emoji it knows; EmojiCompat
+                // only fills gaps. replaceAll=true forced the downloadable
+                // EmojiCompat font over everything and looked blurry.
+                EmojiCompat.init(config.setReplaceAll(false))
             }
         } catch (_: Exception) {}
     }
