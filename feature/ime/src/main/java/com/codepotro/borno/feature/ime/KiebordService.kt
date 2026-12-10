@@ -1074,6 +1074,22 @@ class KiebordService : InputMethodService() {
                         ic?.commitText(clipText, 1)
                         updateSuggestions()
                     },
+                    onDeleteExactTextBeforeCursor = { text ->
+                        val ic = currentInputConnection
+                        if (ic == null || text.isEmpty()) {
+                            false
+                        } else {
+                            finishComposing()
+                            val before = ic.getTextBeforeCursor(text.length, 0)?.toString()
+                            if (before == text) {
+                                ic.deleteSurroundingText(text.length, 0)
+                                updateSuggestions()
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    },
                     onOpenClipboardSettings = ::openClipboardSettings,
                     lastDeletedBatch = lastDeletedBatchState,
                     onGestureCommit = ::handleGestureCommit,

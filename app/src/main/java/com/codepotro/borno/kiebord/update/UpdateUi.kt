@@ -1,6 +1,10 @@
 package com.codepotro.borno.kiebord.update
 
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,8 +24,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +64,27 @@ fun UpdateCheckCard(modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<UpdateState>(UpdateState.Idle) }
     var downloadPercent by remember { mutableIntStateOf(0) }
+    var notificationsOn by remember {
+        mutableStateOf(UpdateNotification.notificationsEnabled(context))
+    }
+    // Permission is requested ONLY from this Settings button tap,
+    // never on first open (user removed the first-open prompt).
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notificationsOn = UpdateNotification.notificationsEnabled(context)
+        if (granted) UpdateNotification.checkNow(context)
+    }
+    DisposableEffect(context) {
+        val owner = context as? LifecycleOwner
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notificationsOn = UpdateNotification.notificationsEnabled(context)
+            }
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose { owner?.lifecycle?.removeObserver(observer) }
+    }
 
     fun check() {
         if (state is UpdateState.Checking || state is UpdateState.Downloading) return
@@ -68,6 +98,7 @@ fun UpdateCheckCard(modifier: Modifier = Modifier) {
                 state = if (release != null &&
                     UpdateChecker.isUpdateAvailable(current, release.versionCode)
                 ) {
+                    UpdateNotification.notifyIfUpdate(context, release)
                     UpdateState.Available(release)
                 } else {
                     UpdateState.UpToDate
@@ -120,6 +151,39 @@ fun UpdateCheckCard(modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (notificationsOn) {
+                        "Update notifications: On"
+                    } else {
+                        "Update notifications: Off"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!notificationsOn) {
+                    OutlinedButton(onClick = {
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            notificationPermissionLauncher.launch(
+                                android.Manifest.permission.POST_NOTIFICATIONS
+                            )
+                        } else {
+                            UpdateNotification.openNotificationSettings(context)
+                        }
+                    }) { Text("Turn on") }
+                }
+            }
+            if (!notificationsOn) {
+                Text(
+                    text = "Turn on to get a notification when a new version is ready.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Spacer(Modifier.height(12.dp))
 
             when (val s = state) {
@@ -235,6 +299,7 @@ fun UpdateAutoCheckDialog() {
                     UpdateChecker.currentVersionCode(context), release.versionCode
                 )
             ) {
+                UpdateNotification.notifyIfUpdate(context, release)
                 available = release
             }
         } catch (_: Exception) {

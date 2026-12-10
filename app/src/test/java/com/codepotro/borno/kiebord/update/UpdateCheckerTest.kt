@@ -52,4 +52,12 @@ class UpdateCheckerTest {
         assertTrue(UpdateChecker.shouldAutoCheck(nowMs = 1_000_000L + day, lastCheckMs = 1_000_000L))
         assertTrue(UpdateChecker.shouldAutoCheck(nowMs = 1_000_000L + day * 7, lastCheckMs = 1_000_000L))
     }
+
+    @Test
+    fun notifyOncePerNewVersion() {
+        assertTrue(UpdateNotification.shouldNotify(73, 74, 0))
+        assertFalse(UpdateNotification.shouldNotify(73, 74, 74))
+        assertTrue(UpdateNotification.shouldNotify(73, 75, 74))
+        assertFalse(UpdateNotification.shouldNotify(74, 74, 0))
+    }
 }

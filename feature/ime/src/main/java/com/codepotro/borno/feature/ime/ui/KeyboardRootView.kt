@@ -239,6 +239,7 @@ fun KeyboardRootView(
     onSetMapping: (String) -> Unit = {},
     clipboardManager: SandboxedClipboardManager? = null,
     onPasteClip: (String) -> Unit = {},
+    onDeleteExactTextBeforeCursor: (String) -> Boolean = { false },
     recentScreenshotManager: RecentScreenshotManager? = null,
     onScreenshotTap: () -> Unit = {},
     onScreenshotItemTap: (com.codepotro.borno.feature.ime.screenshot.RecentScreenshot) -> Unit = {},
@@ -2130,7 +2131,11 @@ fun KeyboardRootView(
                                                 .clickable {
                                                     if (state.isBatchDelete) {
                                                         onPasteClip(state.text)
-                                                    } else {
+                                                    } else if (!onDeleteExactTextBeforeCursor(state.text)) {
+                                                        // Editor undo is app-dependent
+                                                        // (many chat apps ignore it);
+                                                        // deleting the pasted text
+                                                        // ourselves always works.
                                                         onTextAction(TextAction.UNDO, false)
                                                     }
                                                     undoActionPillState = UndoRedoPillState.CanRedo(
@@ -2170,9 +2175,13 @@ fun KeyboardRootView(
                                                 .background(colorScheme.actionKeyBackground)
                                                 .clickable {
                                                     if (state.isBatchDelete) {
-                                                        onTextAction(TextAction.UNDO, false)
+                                                        if (!onDeleteExactTextBeforeCursor(state.text)) {
+                                                            onTextAction(TextAction.UNDO, false)
+                                                        }
                                                     } else {
-                                                        onTextAction(TextAction.REDO, false)
+                                                        // Re-paste instead of editor
+                                                        // redo, which many apps ignore.
+                                                        onPasteClip(state.text)
                                                     }
                                                     undoActionPillState = UndoRedoPillState.CanUndo(
                                                         text = state.text,

@@ -8,7 +8,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.codepotro.borno.kiebord.MainActivity
@@ -26,26 +28,49 @@ object UpdateNotification {
     private const val CHANNEL_ID = "kiebord_updates"
     private const val NOTIFICATION_ID = 2401
     private const val REQUEST_CODE = 2401
+    private const val PREFS = "update_notification"
+    private const val KEY_NEXT_ALARM_MS = "next_alarm_ms"
+    private const val KEY_LAST_BG_CHECK_MS = "last_bg_check_ms"
+    private const val KEY_NOTIFIED_VERSION = "notified_version_code"
+    // Slightly under a day so the daily alarm is never blocked by
+    // its own previous check drifting a few minutes late.
+    private const val BG_CHECK_INTERVAL_MS = 20L * 60 * 60 * 1000
+
+    /** Pure logic (unit-tested): notify once per new version. */
+    fun shouldNotify(currentVersionCode: Int, releaseVersionCode: Int, lastNotifiedVersionCode: Int): Boolean =
+        UpdateChecker.isUpdateAvailable(currentVersionCode, releaseVersionCode) &&
+            releaseVersionCode != lastNotifiedVersionCode
 
     fun scheduleDailyCheck(context: Context, onCheckDone: (() -> Unit)? = null) {
-        try {
-            val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val pending = PendingIntent.getBroadcast(
-                context, REQUEST_CODE,
-                Intent(context, UpdateCheckReceiver::class.java),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            alarm.setInexactRepeating(
-                AlarmManager.RTC_WAKEUP,
-                System.currentTimeMillis() + UpdateChecker.AUTO_CHECK_INTERVAL_MS,
-                UpdateChecker.AUTO_CHECK_INTERVAL_MS,
-                pending
-            )
-        } catch (_: Throwable) {
+        val now = System.currentTimeMillis()
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        // Do NOT push the alarm 24h ahead on every app open (that was
+        // why the notification never came: opening Settings daily kept
+        // deferring the alarm forever). Only (re)arm when no future
+        // alarm is recorded.
+        val recordedTrigger = prefs.getLong(KEY_NEXT_ALARM_MS, 0L)
+        if (recordedTrigger <= now || recordedTrigger > now + UpdateChecker.AUTO_CHECK_INTERVAL_MS) {
+            val trigger = now + UpdateChecker.AUTO_CHECK_INTERVAL_MS
+            try {
+                val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                val pending = PendingIntent.getBroadcast(
+                    context, REQUEST_CODE,
+                    Intent(context, UpdateCheckReceiver::class.java),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                alarm.setInexactRepeating(
+                    AlarmManager.RTC_WAKEUP, trigger,
+                    UpdateChecker.AUTO_CHECK_INTERVAL_MS, pending
+                )
+                prefs.edit().putLong(KEY_NEXT_ALARM_MS, trigger).apply()
+            } catch (_: Throwable) {
+            }
         }
-        // Also check now if the daily throttle allows (first run / stale).
+        // Also check now if the background throttle allows. This uses
+        // its own timestamp, separate from the in-app dialog check, so
+        // an in-app fetch can no longer starve the notification.
         if (UpdateChecker.shouldAutoCheck(
-                System.currentTimeMillis(), UpdateChecker.lastCheckMs(context)
+                now, prefs.getLong(KEY_LAST_BG_CHECK_MS, 0L), BG_CHECK_INTERVAL_MS
             )
         ) {
             checkAndNotify(context.applicationContext, onCheckDone)
@@ -54,7 +79,7 @@ object UpdateNotification {
         }
     }
 
-    private fun canPostNotification(context: Context): Boolean {
+    fun notificationsEnabled(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -70,13 +95,11 @@ object UpdateNotification {
                 // Notification can't post: do NOT fetch, or fetch's
                 // markChecked consumes the shared 24h throttle and
                 // the in-app update dialog never shows either.
-                if (!canPostNotification(context)) return@thread
+                if (!notificationsEnabled(context)) return@thread
                 val release = UpdateChecker.fetchLatestRelease(context) ?: return@thread
-                if (!UpdateChecker.isUpdateAvailable(
-                        UpdateChecker.currentVersionCode(context), release.versionCode
-                    )
-                ) return@thread
-                notifyUpdate(context, release.versionName)
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putLong(KEY_LAST_BG_CHECK_MS, System.currentTimeMillis()).apply()
+                notifyIfUpdate(context, release)
             } catch (_: Throwable) {
                 // Silent: next daily alarm retries.
             } finally {
@@ -85,8 +108,52 @@ object UpdateNotification {
         }
     }
 
+    /**
+     * Posts the update notification for [release] if it is newer and
+     * this version has not been notified yet. Called from the
+     * background check and from in-app checks, so finding an update
+     * in Settings also leaves a notification. No-op without the
+     * notification permission (never requested here — the user turns
+     * it on from Settings > About > App updates).
+     */
+    fun notifyIfUpdate(context: Context, release: UpdateChecker.ReleaseInfo) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!shouldNotify(
+                UpdateChecker.currentVersionCode(context), release.versionCode,
+                prefs.getInt(KEY_NOTIFIED_VERSION, 0)
+            )
+        ) return
+        if (!notificationsEnabled(context)) return
+        notifyUpdate(context, release.versionName)
+        prefs.edit().putInt(KEY_NOTIFIED_VERSION, release.versionCode).apply()
+    }
+
+    /** Force a check now (e.g. right after the user grants permission). */
+    fun checkNow(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(KEY_LAST_BG_CHECK_MS, 0L).apply()
+        checkAndNotify(context.applicationContext)
+    }
+
+    fun openNotificationSettings(context: Context) {
+        try {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            } else {
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + context.packageName)
+                )
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        } catch (_: Throwable) {
+        }
+    }
+
     private fun notifyUpdate(context: Context, versionName: String) {
-        if (!canPostNotification(context)) return
+        if (!notificationsEnabled(context)) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
