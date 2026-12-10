@@ -12,6 +12,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.core.content.ContextCompat
+import com.codepotro.borno.data.DebugLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,6 +50,20 @@ class VoiceInputManager(private val context: Context) {
     private var lastEmittedPartial: String = ""
     private var consecutiveErrorCount = 0
     private var pendingRestartRunnable: Runnable? = null
+    // Tone diagnostic only (2026-12-11): does the recognizer send
+    // audio buffers we could measure final pitch rise from?
+    // Numbers-only log at utterance end; no behaviour change.
+    private val toneDiagnostic = ToneBufferDiagnostic()
+
+    private fun flushToneDiagnostic(reason: String, onlyIfActivity: Boolean = false) {
+        // stop() after a final/error flush would log a duplicate
+        // buffers=0 line that looks like a fresh zero-buffer
+        // utterance; only report stop when buffers actually came.
+        if (onlyIfActivity && !toneDiagnostic.hasActivitySinceReset) return
+        try {
+            DebugLog.log(context, toneDiagnostic.summaryAndReset(reason))
+        } catch (_: Throwable) {}
+    }
     private var pendingErrorResetRunnable: Runnable? = null
 
     init {
@@ -238,7 +253,10 @@ class VoiceInputManager(private val context: Context) {
                 }
             }
 
-            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onBufferReceived(buffer: ByteArray?) {
+                if (sessionId != activeSessionId || !isListeningActive) return
+                toneDiagnostic.onBuffer(buffer, System.currentTimeMillis())
+            }
 
             override fun onEndOfSpeech() {
                 if (sessionId != activeSessionId || !isListeningActive) return
@@ -247,6 +265,7 @@ class VoiceInputManager(private val context: Context) {
 
             override fun onError(error: Int) {
                 if (sessionId != activeSessionId) return
+                flushToneDiagnostic("error$error")
                 activeSessionId++
                 // A partial already committed to the editor is a real
                 // utterance even when the recognizer then errors
@@ -320,6 +339,7 @@ class VoiceInputManager(private val context: Context) {
 
             override fun onResults(results: Bundle?) {
                 if (sessionId != activeSessionId) return
+                flushToneDiagnostic("final")
                 consecutiveErrorCount = 0
                 activeSessionId++
                 val pendingPartial = lastEmittedPartial
@@ -372,6 +392,7 @@ class VoiceInputManager(private val context: Context) {
         isListeningActive = false
         activeSessionId++
         lastEmittedPartial = ""
+        flushToneDiagnostic("stop", onlyIfActivity = true)
         cancelPendingCallbacks()
         val cleanup: () -> Unit = {
             try {
