@@ -149,6 +149,9 @@ class KiebordService : InputMethodService() {
     private lateinit var geminiVoicePunctuator: GeminiVoicePunctuator
     private var voicePunctuationStatus by mutableStateOf("")
     private var voicePunctuationProvider by mutableStateOf("")
+    // Translator-style icon state: idle/working/done/error.
+    private var voicePunctuationState by mutableStateOf("idle")
+    private var voicePunctuationStateSeq = 0
     private var pendingGeminiRevisions = 0
     private var lastTranslatorComposingText: String = ""
     private var composingCursorOffset: Int = 0
@@ -742,6 +745,16 @@ class KiebordService : InputMethodService() {
                 } else applyVoiceEdit(voiceSessionTracker.onPartialResult(text, ::readTextBeforeCursorForVoice))
             }
             onFinalResult = { text ->
+                // On-device modes punctuate synchronously here:
+                // flash the device icon green (done), like the
+                // translator. Gemini mode goes working instead
+                // inside maybeGeminiPunctuate.
+                if (preferencesState.voicePunctuationMode !=
+                    KiebordPreferences.VOICE_PUNCTUATION_GEMINI
+                ) {
+                    voicePunctuationProvider = "ondevice"
+                    setVoicePunctuationState("done", resetAfterMs = 1200)
+                }
                 val sink = translatorVoiceSink
                 if (sink != null) {
                     sink(translatorVoiceTracker.punctuateSegment(text, true), true, false)
@@ -1247,6 +1260,7 @@ class KiebordService : InputMethodService() {
                     voiceInputState = voiceInputState,
                     voicePunctuationStatus = voicePunctuationStatus,
                     voicePunctuationProvider = voicePunctuationProvider,
+                    voicePunctuationState = voicePunctuationState,
                     onStartVoiceTyping = {
                         // Password/incognito: dictation would send audio to
                         // the recognizer and commit into a sensitive field.
@@ -1260,6 +1274,7 @@ class KiebordService : InputMethodService() {
                                 KiebordPreferences.VOICE_PUNCTUATION_GEMINI
                             ) "gemini" else "ondevice"
                         voicePunctuationStatus = ""
+                        setVoicePunctuationState("idle")
                         // Yellow mode only: load the Bangla
                         // punctuation model in the background while
                         // the user speaks; if it is not ready by the
@@ -1624,6 +1639,21 @@ class KiebordService : InputMethodService() {
         }
     }
 
+    /** Icon state with optional timed return to idle; a newer
+     *  transition cancels the pending reset via the seq guard. */
+    private fun setVoicePunctuationState(state: String, resetAfterMs: Long = 0) {
+        val seq = ++voicePunctuationStateSeq
+        voicePunctuationState = state
+        if (resetAfterMs > 0) {
+            serviceScope.launch {
+                delay(resetAfterMs)
+                if (voicePunctuationStateSeq == seq) {
+                    voicePunctuationState = "idle"
+                }
+            }
+        }
+    }
+
     /**
      * Gemini voice punctuation: only in Gemini mode, only the
      * dictated final utterance, one request (quota guard inside
@@ -1643,14 +1673,26 @@ class KiebordService : InputMethodService() {
             InputModeResolver.isIncognitoMode(currentEditorInfoState)
         ) return
         pendingGeminiRevisions++
+        setVoicePunctuationState("working")
         serviceScope.launch {
             try {
                 val result = geminiVoicePunctuator.punctuate(
                     raw,
                     preferencesState.translatorGeminiModel,
-                    preferencesState.translatorGroqModel
+                    preferencesState.translatorGroqModel,
+                    onProvider = { voicePunctuationProvider = it }
                 )
                 voicePunctuationProvider = result.provider
+                if (result.candidate != null) {
+                    // Done: icon itself flashes green, then idle.
+                    setVoicePunctuationState("done", resetAfterMs = 1200)
+                } else if (result.status.isNotEmpty()) {
+                    // Error: amber icon + "!" while the status
+                    // line below shows (5s), then idle.
+                    setVoicePunctuationState("error", resetAfterMs = 5000)
+                } else {
+                    setVoicePunctuationState("idle")
+                }
                 if (result.status.isNotEmpty()) {
                     voicePunctuationStatus = result.status
                     launch {
@@ -1663,6 +1705,7 @@ class KiebordService : InputMethodService() {
                 result.candidate?.let(applyCandidate)
             } catch (_: Throwable) {
                 // Fallback punctuation already stands.
+                setVoicePunctuationState("error", resetAfterMs = 5000)
             } finally {
                 pendingGeminiRevisions--
             }

@@ -81,7 +81,11 @@ class GeminiVoicePunctuator(private val context: Context) {
     suspend fun punctuate(
         raw: String,
         geminiModel: String,
-        groqModel: String
+        groqModel: String,
+        // Fired on the IO thread just before each provider call
+        // (and on cache hit) so the voice-bar icon can animate
+        // the provider actually working, translator-style.
+        onProvider: (String) -> Unit = {}
     ): Result = mutex.withLock {
         withContext(Dispatchers.IO) {
         val text = raw.trim()
@@ -91,6 +95,7 @@ class GeminiVoicePunctuator(private val context: Context) {
         val now = System.currentTimeMillis()
         val (hit, cachedCandidate, cachedProvider) = guard.cached(text, now)
         if (hit) {
+            onProvider(cachedProvider)
             DebugLog.log(context, "voice punct cache hit, no request")
             return@withContext Result(
                 cachedCandidate,
@@ -105,6 +110,7 @@ class GeminiVoicePunctuator(private val context: Context) {
 
         val geminiKey = try { GeminiKeyStore.load(context) } catch (_: Throwable) { null }
         if (!geminiKey.isNullOrBlank() && guard.geminiAllowed(now)) {
+            onProvider("gemini")
             val t0 = System.currentTimeMillis()
             val (out, error) = callGemini(geminiKey, geminiModel, text)
             candidate = out?.let { validated(text, it) }
@@ -132,6 +138,7 @@ class GeminiVoicePunctuator(private val context: Context) {
             if (!groqKey.isNullOrBlank() &&
                 guard.groqAllowed(System.currentTimeMillis())
             ) {
+                onProvider("groq")
                 val t0 = System.currentTimeMillis()
                 val (out, error) = callGroq(groqKey, groqModel, text)
                 candidate = out?.let { validated(text, it) }
