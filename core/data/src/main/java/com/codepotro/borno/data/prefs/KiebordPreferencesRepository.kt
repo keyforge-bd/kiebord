@@ -329,7 +329,7 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                 copyPreviewDurationSec = (prefs[PreferencesKeys.COPY_PREVIEW_DURATION_SEC] ?: 5).coerceIn(2, 60),
                 clipboardScreenshotCount = prefs[PreferencesKeys.CLIPBOARD_SCREENSHOT_COUNT] ?: 5,
                 translatorBarSizePercent = (prefs[PreferencesKeys.TRANSLATOR_BAR_SIZE_PERCENT] ?: 70).coerceIn(60, 110),
-                translatorEngine = prefs[PreferencesKeys.TRANSLATOR_ENGINE] ?: "mlkit",
+                translatorEngine = prefs[PreferencesKeys.TRANSLATOR_ENGINE]?.takeIf { it in setOf("mlkit", "auto", "gemini", "groq") } ?: "mlkit",
                 translatorMode = if (prefs[PreferencesKeys.TRANSLATOR_MODE] == "literal") "literal" else "idiomatic",
                 translatorSourceLang = prefs[PreferencesKeys.TRANSLATOR_SOURCE_LANG]
                     ?.takeIf { it in TRANSLATOR_LANG_CODES } ?: "auto",
@@ -868,14 +868,9 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
     }
 
     suspend fun updateTranslatorEngine(engine: String) {
-        // Explicitly choosing Cloudflare-only is the user enabling
-        // Cloudflare; the fallback itself stays off by default.
-        if (engine == "cloudflare") {
-            com.codepotro.borno.data.CloudflareKeyStore.setEnabled(context, true)
-        }
         context.kiebordDataStore.edit {
             it[PreferencesKeys.TRANSLATOR_ENGINE] =
-                if (engine in setOf("mlkit", "auto", "gemini", "groq", "cloudflare")) engine else "mlkit"
+                if (engine in setOf("mlkit", "auto", "gemini", "groq")) engine else "mlkit"
         }
     }
 

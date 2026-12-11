@@ -361,7 +361,7 @@ fun TranslateHeaderView(
     // Gemini/Groq request in Literal; Idiomatic keeps the cloud path.
     // cloudEngine (logo/padding) stays true in Literal so the logo tap
     // can still apply Idiomatic and regenerate — design unchanged.
-    val cloudEngine = (engine == "gemini" || engine == "groq" || engine == "auto" || engine == "cloudflare") && !isPasswordField && !isIncognitoMode
+    val cloudEngine = (engine == "gemini" || engine == "groq" || engine == "auto") && !isPasswordField && !isIncognitoMode
     val useGemini = cloudTranslationAllowed(engine, appliedMode, isPasswordField, isIncognitoMode)
     LaunchedEffect(input) { selection = null }
 
@@ -550,19 +550,12 @@ fun TranslateHeaderView(
             com.codepotro.borno.data.GroqKeyStore.load(context) } } catch (_: Throwable) { null }
         val geminiOnlyKey = try { withContext(Dispatchers.IO) {
             GeminiKeyStore.load(context) } } catch (_: Throwable) { null }
-        // Cloudflare backup OFF by default (slow; on-device better):
-        // credentials are only loaded when the user enabled it in
-        // Settings (or chose Cloudflare-only, which enables it).
-        val cloudflareCreds = if (com.codepotro.borno.data.CloudflareKeyStore.isEnabled(context) || engine == "cloudflare") {
-            try { withContext(Dispatchers.IO) {
-                com.codepotro.borno.data.CloudflareKeyStore.load(context) } } catch (_: Throwable) { null }
-        } else null
         val effectiveEngine = when {
             engine == "auto" && !groqKey.isNullOrBlank() -> "groq"
             engine == "auto" -> "gemini"
             else -> engine
         }
-        val geminiKey = when (effectiveEngine) { "groq" -> groqKey; "cloudflare" -> cloudflareCreds?.second; else -> geminiOnlyKey }
+        val geminiKey = if (effectiveEngine == "groq") groqKey else geminiOnlyKey
         // Each provider uses ONLY its own saved model (shared field made
         // Groq/Gemini overwrite each other).
         val providerModel = resolveProviderModel(effectiveEngine, geminiModel, groqModel)
@@ -593,7 +586,6 @@ fun TranslateHeaderView(
         var (result, geminiError) = try {
             when (effectiveEngine) {
                 "groq" -> groqTranslate(geminiKey, providerModel, text, effectiveSource.label, effectiveTarget.label, appliedMode)
-                "cloudflare" -> cloudflareTranslate(cloudflareCreds!!.first, geminiKey, text, effectiveSource.label, effectiveTarget.label, appliedMode)
                 else -> geminiTranslate(geminiKey, providerModel, text, effectiveSource.label, effectiveTarget.label, appliedMode)
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -628,13 +620,6 @@ fun TranslateHeaderView(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Throwable) {}
-        }
-        if (result == null && effectiveEngine != "cloudflare" && cloudflareCreds != null && currentInput.trim() == text) {
-            try {
-                activeProvider = "cloudflare"; geminiState = GeminiIndicatorState.Working
-                val fb = cloudflareTranslate(cloudflareCreds.first, cloudflareCreds.second, text, effectiveSource.label, effectiveTarget.label, appliedMode)
-                if (fb.first != null) { result = fb.first; geminiError = ""; resultCacheKey = providerCacheKey("cloudflare", resolveProviderModel("cloudflare", geminiModel, groqModel), geminiAppliedKey) }
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Throwable) {}
         }
         if (currentInput.trim() != text) return@LaunchedEffect
         busy = false
@@ -1255,7 +1240,6 @@ private fun GeminiIndicator(
                         }
                     ) {
                         if (provider == "groq") drawGroqSwirl(Color(0xFFF55036))
-                        else if (provider == "cloudflare") drawCloudflareCloud(Color(0xFFF48120))
                         else drawPath(
                             sparklePath(size.minDimension),
                             brush = Brush.linearGradient(
@@ -1272,7 +1256,6 @@ private fun GeminiIndicator(
                         // Done: provider logo itself flashes green
                         // (user preference over a separate tick mark).
                         if (provider == "groq") drawGroqSwirl(color)
-                        else if (provider == "cloudflare") drawCloudflareCloud(color)
                         else drawPath(sparklePath(size.minDimension), color)
                     }
                     if (state == GeminiIndicatorState.Error) {
@@ -1284,7 +1267,6 @@ private fun GeminiIndicator(
                 GeminiIndicatorState.Idle -> {
                     Canvas(Modifier.size(20.dp).clip(CircleShape).graphicsLayer { alpha = 0.35f }) {
                         if (provider == "groq") drawGroqSwirl(fg)
-                        else if (provider == "cloudflare") drawCloudflareCloud(fg)
                         else drawPath(sparklePath(size.minDimension), fg)
                     }
                 }
@@ -1294,8 +1276,7 @@ private fun GeminiIndicator(
 
 /** Provider's own model only; stored cross-provider/llama values migrate. */
 internal fun resolveProviderModel(engine: String, geminiModel: String, groqModel: String): String =
-    if (engine == "cloudflare") "@cf/google/gemma-4-26b-a4b-it"
-    else if (engine == "groq") {
+    if (engine == "groq") {
         groqModel.trim().takeIf { it.isNotBlank() && !it.startsWith("gemini") && !it.startsWith("llama") }
             ?: "openai/gpt-oss-20b"
     } else {
@@ -1306,16 +1287,6 @@ internal fun resolveProviderModel(engine: String, geminiModel: String, groqModel
 /** Cache never serves one provider/model's result for another. */
 internal fun providerCacheKey(engine: String, model: String, baseKey: String): String =
     "$engine|$model|$baseKey"
-
-/** Cloudflare-style orange cloud, drawn as overlapping circles + base. */
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCloudflareCloud(color: Color) {
-    val w = size.minDimension
-    drawCircle(color, radius = w * 0.20f, center = center.copy(x = center.x - w * 0.18f, y = center.y + w * 0.06f))
-    drawCircle(color, radius = w * 0.27f, center = center.copy(x = center.x + w * 0.05f, y = center.y - w * 0.08f))
-    drawCircle(color, radius = w * 0.18f, center = center.copy(x = center.x + w * 0.26f, y = center.y + w * 0.08f))
-    drawRect(color, topLeft = androidx.compose.ui.geometry.Offset(center.x - w * 0.38f, center.y + w * 0.02f),
-        size = androidx.compose.ui.geometry.Size(w * 0.76f, w * 0.24f))
-}
 
 /** Groq-style orange circular swirl drawn as vector arcs. */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawGroqSwirl(color: Color) {
@@ -1394,7 +1365,7 @@ internal fun cloudTranslationAllowed(
     isPasswordField: Boolean,
     isIncognitoMode: Boolean
 ): Boolean =
-    (engine == "gemini" || engine == "groq" || engine == "auto" || engine == "cloudflare") &&
+    (engine == "gemini" || engine == "groq" || engine == "auto") &&
         appliedMode != "literal" && !isPasswordField && !isIncognitoMode
 
 /**
@@ -1597,38 +1568,6 @@ private suspend fun groqTranslate(
             ?.takeIf { it.isNotEmpty() }
         if (out != null) out to "" else null to "empty"
         } finally { cancelHandle?.dispose() }
-    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-    catch (e: Throwable) { null to e.javaClass.simpleName }
-}
-/** Cloudflare Workers AI (Gemma), user's own Account ID + token. Backup after Gemini/Groq, before offline ML Kit. Only translator text sent. */
-private suspend fun cloudflareTranslate(
-    accountId: String, token: String, text: String,
-    sourceLabel: String, targetLabel: String, translationMode: String = "idiomatic"
-): Pair<String?, String> = withContext(Dispatchers.IO) {
-    val acct = accountId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
-    val safe = token.filter { !it.isWhitespace() }
-    if (acct.isEmpty() || safe.isEmpty()) return@withContext (null to "empty key")
-    val body = org.json.JSONObject().put("model", "@cf/google/gemma-4-26b-a4b-it")
-        .put("messages", org.json.JSONArray().put(org.json.JSONObject().put("role", "user").put("content", geminiPrompt(text, sourceLabel, targetLabel, translationMode))))
-        .put("temperature", if (translationMode == "literal") 0.1 else 0.7)
-        .put("max_tokens", (text.length * 2).coerceIn(1024, 8192)).toString()
-    try {
-        val conn = (java.net.URL("https://api.cloudflare.com/client/v4/accounts/$acct/ai/v1/chat/completions").openConnection() as java.net.HttpURLConnection).apply {
-            requestMethod = "POST"; connectTimeout = 8000; readTimeout = 15000; doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("Authorization", "Bearer $safe")
-        }
-        val cancelHandle = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion { cause ->
-            if (cause is kotlinx.coroutines.CancellationException) { try { conn.disconnect() } catch (_: Throwable) {} }
-        }
-        try {
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            if (code !in 200..299) return@withContext (null to "HTTP $code")
-            val resp = conn.inputStream.use { readTextCapped(it) }
-            val out = org.json.JSONObject(resp).optJSONArray("choices")?.takeIf { it.length() > 0 }?.getJSONObject(0)?.optJSONObject("message")?.optString("content")?.trim()?.takeIf { it.isNotEmpty() }
-            if (out != null) out to "" else null to "empty"
-        } finally { cancelHandle?.dispose(); try { conn.disconnect() } catch (_: Throwable) {} }
     } catch (e: kotlinx.coroutines.CancellationException) { throw e }
     catch (e: Throwable) { null to e.javaClass.simpleName }
 }
