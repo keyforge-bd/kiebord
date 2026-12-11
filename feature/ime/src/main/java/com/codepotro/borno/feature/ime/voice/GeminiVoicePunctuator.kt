@@ -229,12 +229,12 @@ class GeminiVoicePunctuator(private val context: Context) {
             DebugLog.log(context, "voice punct cache hit, no request")
             return@withContext Result(
                 cachedCandidate,
-                if (cachedCandidate != null) "" else STATUS_FALLBACK,
+                if (cachedCandidate != null) "" else fallbackStatus(preferredProvider),
                 cachedProvider
             )
         }
 
-        var status = STATUS_FALLBACK
+        var status = fallbackStatus(preferredProvider)
         var candidate: String? = null
         var provider = "ondevice"
         // Chosen provider first, always (long-press popup choice
@@ -247,6 +247,7 @@ class GeminiVoicePunctuator(private val context: Context) {
             listOf("gemini", "groq")
         }
         var primaryQuotaOrNoKey = false
+        var primaryNoKey = false
         for ((index, name) in order.withIndex()) {
             if (candidate != null) break
             val key = try {
@@ -261,6 +262,7 @@ class GeminiVoicePunctuator(private val context: Context) {
             if (key.isNullOrBlank() || !allowed) {
                 if (index == 0) {
                     primaryQuotaOrNoKey = true
+                    primaryNoKey = key.isNullOrBlank()
                     status = if (key.isNullOrBlank()) {
                         if (name == "gemini") STATUS_NO_GEMINI_KEY_GROQ
                         else STATUS_NO_GROQ_KEY_GEMINI
@@ -310,12 +312,19 @@ class GeminiVoicePunctuator(private val context: Context) {
                         STATUS_GROQ_QUOTA_GEMINI
                     }
                 } else if (candidate == null) {
-                    status = STATUS_BOTH_QUOTA
+                    // Both-quota only when the chosen provider
+                    // really hit quota; chosen-with-no-key plus
+                    // fallback 429 is not "both quota".
+                    status = if (primaryNoKey) {
+                        fallbackStatus(preferredProvider)
+                    } else {
+                        STATUS_BOTH_QUOTA
+                    }
                 }
             } else if (candidate == null && index == order.lastIndex &&
                 !primaryQuotaOrNoKey
             ) {
-                status = STATUS_FALLBACK
+                status = fallbackStatus(preferredProvider)
             }
         }
         if (candidate == null && primaryQuotaOrNoKey &&
@@ -323,7 +332,7 @@ class GeminiVoicePunctuator(private val context: Context) {
         ) {
             // Fallback could not run either (no key/cooldown):
             // on-device rules already in the editor stay.
-            status = STATUS_FALLBACK
+            status = fallbackStatus(preferredProvider)
         }
 
         // Never cache a failure: a no-key/network/429 miss cached
@@ -335,6 +344,13 @@ class GeminiVoicePunctuator(private val context: Context) {
         Result(candidate, status, provider)
         }
     }
+
+    /** On-device fallback status naming the CHOSEN provider:
+     *  Groq-first mode must not report "Gemini quota sesh" when
+     *  Groq was the one that could not run (bug hunt 2026-12-12). */
+    private fun fallbackStatus(preferredProvider: String): String =
+        if (preferredProvider == "groq") STATUS_GROQ_FALLBACK
+        else STATUS_FALLBACK
 
     private fun validated(raw: String, out: String): String? {
         var clean = out.trim()
@@ -497,6 +513,8 @@ class GeminiVoicePunctuator(private val context: Context) {
             "Groq key নেই — Gemini চলছে"
         const val STATUS_FALLBACK =
             "Gemini quota শেষ — Pause/Yellow চলছে"
+        const val STATUS_GROQ_FALLBACK =
+            "Groq quota শেষ — Pause/Yellow চলছে"
         const val STATUS_BOTH_QUOTA =
             "Gemini/Groq quota শেষ — on-device চলছে"
         private const val PREFS = "voice_punctuation_quota"

@@ -41,7 +41,11 @@ sealed class VoiceInputState {
  * clamp instead of overflowing the bars.
  */
 fun voiceWaveformLevel(rmsDb: Float): Float =
-    ((rmsDb + 2f) / 12f).coerceIn(0f, 1f)
+    // NaN slips through coerceIn (every comparison is false) and
+    // then poisons the waveform's eased bar heights for good:
+    // NaN targets shift through the whole history and no bar
+    // ever recovers. A recognizer reporting NaN means no level.
+    if (rmsDb.isNaN()) 0f else ((rmsDb + 2f) / 12f).coerceIn(0f, 1f)
 
 /**
  * Manages Google Speech Recognizer lifecycle, continuous listening, locale mapping,

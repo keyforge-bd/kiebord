@@ -1795,6 +1795,13 @@ class KiebordService : InputMethodService() {
     }
 
     private fun chooseVoiceProvider(choice: String) {
+        // Invalidate any in-flight cloud/on-device revision from
+        // the OLD provider: without this its result landed after
+        // the switch, flipped the logo back to the old provider
+        // and overwrote the "select kora hoyeche" status (bug
+        // hunt 2026-12-12). Pending counts still settle in their
+        // finally blocks; dictated text itself is untouched.
+        voicePunctuationGeneration++
         val mode = when (choice) {
             "gemini" -> KiebordPreferences.VOICE_PUNCTUATION_GEMINI
             "groq" -> KiebordPreferences.VOICE_PUNCTUATION_GROQ
@@ -1825,7 +1832,15 @@ class KiebordService : InputMethodService() {
             when (choice) {
                 "gemini" -> "Gemini select করা হয়েছে"
                 "groq" -> "Groq select করা হয়েছে"
-                else -> "On-device model select করা হয়েছে"
+                // No pack downloaded: Google punctuation runs,
+                // not the on-device model — say so honestly.
+                else -> if (mode ==
+                    KiebordPreferences.VOICE_PUNCTUATION_GOOGLE
+                ) {
+                    "Model নেই — Google punctuation চলছে"
+                } else {
+                    "On-device model select করা হয়েছে"
+                }
             }
         )
         if (mode != KiebordPreferences.VOICE_PUNCTUATION_PAUSE &&

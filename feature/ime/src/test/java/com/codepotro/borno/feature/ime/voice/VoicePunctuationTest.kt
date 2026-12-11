@@ -1287,6 +1287,16 @@ class VoicePunctuationTest {
             VoicePunctuationMode.GROQ,
             VoicePunctuationMode.fromPreference("groq")
         )
+        // Groq-first fallback status must name Groq, not Gemini
+        // (bug hunt 2026-12-12: STATUS_FALLBACK was hardcoded).
+        assertTrue(
+            GeminiVoicePunctuator.STATUS_GROQ_FALLBACK
+                .startsWith("Groq")
+        )
+        assertTrue(
+            GeminiVoicePunctuator.STATUS_FALLBACK
+                .startsWith("Gemini")
+        )
     }
 
     @Test

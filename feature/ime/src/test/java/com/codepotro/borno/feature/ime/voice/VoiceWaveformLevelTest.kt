@@ -34,6 +34,15 @@ class VoiceWaveformLevelTest {
     }
 
     @Test
+    fun nanAndInfinityDoNotPoisonBars() {
+        // NaN through coerceIn stays NaN and would kill every
+        // eased bar height permanently; it must read as silence.
+        assertEquals(0f, voiceWaveformLevel(Float.NaN), 0.001f)
+        assertEquals(1f, voiceWaveformLevel(Float.POSITIVE_INFINITY), 0.001f)
+        assertEquals(0f, voiceWaveformLevel(Float.NEGATIVE_INFINITY), 0.001f)
+    }
+
+    @Test
     fun midSpeechIsMid() {
         assertEquals(0.5f, voiceWaveformLevel(4f), 0.001f)
     }
