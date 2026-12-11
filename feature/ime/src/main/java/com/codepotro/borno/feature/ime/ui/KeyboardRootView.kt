@@ -2756,7 +2756,8 @@ fun KeyboardRootView(
                 }
             PanelAnimatedVisibility(visible = voiceListening) {
                 SpeakNowBar(
-                    statusText = voicePunctuationStatus.ifEmpty { lastVoiceStatus },
+                    statusText = lastVoiceStatus,
+                    errorStatus = voicePunctuationStatus,
                     provider = voicePunctuationProvider,
                     colorScheme = colorScheme,
                     modifier = Modifier
@@ -4549,6 +4550,7 @@ fun GestureTrailOverlay(
 @Composable
 private fun SpeakNowBar(
     statusText: String,
+    errorStatus: String = "",
     provider: String = "",
     colorScheme: KeyboardColorScheme,
     modifier: Modifier = Modifier,
@@ -4613,12 +4615,27 @@ private fun SpeakNowBar(
                 }
             }
         }
-        Text(
-            statusText,
-            color = colorScheme.effectiveToolbarForeground,
-            fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-            modifier = Modifier.weight(1f), textAlign = TextAlign.Center
-        )
+        Column(
+            modifier = Modifier.weight(1f),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                statusText,
+                color = colorScheme.effectiveToolbarForeground,
+                fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                textAlign = TextAlign.Center
+            )
+            // Error/quota status: small line below "Speak now" (user-approved design),
+            // same bar height, no layout/animation change.
+            if (errorStatus.isNotEmpty()) {
+                Text(
+                    errorStatus,
+                    color = colorScheme.effectiveToolbarForeground.copy(alpha = 0.75f),
+                    fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
         Box(
             Modifier.padding(end = 4.dp).size(34.dp).clip(CircleShape)
                 .background(colorScheme.accentColor)
