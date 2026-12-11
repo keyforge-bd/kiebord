@@ -4544,7 +4544,7 @@ fun GestureTrailOverlay(
 
 /**
  * "Speak now" bar above the keyboard.
- * Back (stop voice) | language label (tap: BN/EN) | status | mic.
+ * Back (stop voice) | language label (tap: BN/EN) | provider icon | status | mic.
  */
 @Composable
 private fun SpeakNowBar(
@@ -4583,13 +4583,7 @@ private fun SpeakNowBar(
         ) {
             Text(languageLabel, color = colorScheme.effectiveToolbarForeground, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
-        Text(
-            statusText,
-            color = colorScheme.effectiveToolbarForeground,
-            fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-            modifier = Modifier.weight(1f), textAlign = TextAlign.Center
-        )
-        // Provider icon like translator: Gemini sparkle / Groq swirl;
+        // Provider icon next to language button (user screenshot direction), like translator: Gemini sparkle / Groq swirl;
         // on-device shows none. Updates on quota fallback via state.
         if (provider == "gemini" || provider == "groq") {
             androidx.compose.foundation.Canvas(Modifier.size(20.dp)) {
@@ -4619,6 +4613,12 @@ private fun SpeakNowBar(
                 }
             }
         }
+        Text(
+            statusText,
+            color = colorScheme.effectiveToolbarForeground,
+            fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+            modifier = Modifier.weight(1f), textAlign = TextAlign.Center
+        )
         Box(
             Modifier.padding(end = 4.dp).size(34.dp).clip(CircleShape)
                 .background(colorScheme.accentColor)
