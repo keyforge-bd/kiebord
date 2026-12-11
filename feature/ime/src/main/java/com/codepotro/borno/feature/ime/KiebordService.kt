@@ -3271,7 +3271,7 @@ class KiebordService : InputMethodService() {
                             if (composingBuffer.isEmpty() || composingCursorOffset == composingBuffer.length) {
                                 composingBuffer.append(text)
                                 val isTraditional = preferencesState.traditionalModeFor(activeLayout.id)
-                                val transformed = if (text == "র্" && isTraditional) {
+                                val transformed = if (text == "র্") { // explicit reph macro: both modes
                                     BengaliBstiEngine.applyRephReordering(composingBuffer.toString())
                                 } else {
                                     var res = composingBuffer.toString()

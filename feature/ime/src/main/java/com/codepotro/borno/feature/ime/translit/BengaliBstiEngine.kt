@@ -184,16 +184,13 @@ object BengaliBstiEngine {
             }
         }
 
-        // If not in Traditional Mode, skip pre-kar, dual-kar, reph, phala reordering
-        if (!isTraditionalMode) {
-            return text
-        }
-
         var result = text
         var m: Matcher
 
-        // 4b. Manual reph (cluster + র + ্ as separate keys) in Traditional
-        // mode reorders like the dedicated র্ key. Pack layouts (অক্ষর /
+        // 4b. Manual reph (cluster + র + ্ as separate keys) reorders like
+        // the dedicated র্ key in BOTH modes (Facebook report 2026-12-11:
+        // Unijoy defaults to modern mode, so gating this on Traditional
+        // made Bijoy-order reph impossible there). Pack layouts (অক্ষর /
         // InScript / Unijoy) have no র্ macro key, so Bijoy-order reph was
         // impossible there: কর্ম typed ক+ম+র+্ came out কমর্. Guards keep
         // logical-order typing intact where it is distinguishable:
@@ -231,6 +228,11 @@ object BengaliBstiEngine {
                     result = applyRephReordering(result)
                 }
             }
+        }
+
+        // If not in Traditional Mode, skip pre-kar, dual-kar, phala reordering
+        if (!isTraditionalMode) {
+            return result
         }
 
         if (isBengaliPreKar(primaryCode)) {

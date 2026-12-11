@@ -67,7 +67,7 @@
         { "label": "্র", "shiftedLabel": "্য", "flickUp": "্য", "moreKeys": ["্য", "ACTION_SELECT_ALL"], "shiftedMoreKeys": ["ACTION_SELECT_ALL"] },
         { "label": "ো", "shiftedLabel": "ৌ", "flickUp": "ও", "shiftedFlickUp": "ঔ", "moreKeys": ["ও", "ACTION_CUT"], "shiftedMoreKeys": ["ঔ", "ACTION_CUT"] },
         { "label": "ে", "shiftedLabel": "ৈ", "flickUp": "এ", "shiftedFlickUp": "ঐ", "moreKeys": ["এ", "ACTION_COPY"], "shiftedMoreKeys": ["ঐ", "ACTION_COPY"] },
-        { "label": "র", "shiftedLabel": "ল", "flickUp": "ল", "moreKeys": ["ল", "র‍্য", "ACTION_PASTE"], "shiftedMoreKeys": ["ACTION_PASTE"] },
+        { "label": "র", "shiftedLabel": "ল", "flickUp": "ল", "moreKeys": ["র্", "ল", "র‍্য", "ACTION_PASTE"], "shiftedMoreKeys": ["ACTION_PASTE"] },
         { "label": "ন", "shiftedLabel": "ণ", "flickUp": "ণ", "moreKeys": ["ণ"], "shiftedMoreKeys": [] },
         { "label": "স", "shiftedLabel": "ষ", "flickUp": "ষ", "moreKeys": ["ষ"], "shiftedMoreKeys": [] },
         { "label": "ম", "shiftedLabel": "শ", "flickUp": "শ", "moreKeys": ["শ"], "shiftedMoreKeys": [] },

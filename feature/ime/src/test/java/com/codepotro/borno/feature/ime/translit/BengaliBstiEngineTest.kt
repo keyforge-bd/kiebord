@@ -183,9 +183,14 @@ class BengaliBstiEngineTest {
         assertEquals("বর্ণমালা", simulateTyping(listOf("ব", "র", "্", "ণ", "ম", "া", "ল", "া"), isTraditional = true))
         assertEquals("সূর্য", simulateTyping(listOf("স", "ূ", "র", "্", "য"), isTraditional = true))
         assertEquals("কার্য", simulateTyping(listOf("ক", "া", "র", "্", "য"), isTraditional = true))
-        // Modern mode never reorders manual reph.
-        assertEquals("কমর্", simulateTyping(listOf("ক", "ম", "র", "্"), isTraditional = false))
+        // Modern mode (Unijoy default) also reorders manual Bijoy-order
+        // reph; logical order stays intact via the guards above.
+        assertEquals("কর্ম", simulateTyping(listOf("ক", "ম", "র", "্"), isTraditional = false))
+        assertEquals("বর্ণ", simulateTyping(listOf("ব", "ণ", "র", "্"), isTraditional = false))
+        assertEquals("শর্মা", simulateTyping(listOf("শ", "ম", "া", "র", "্"), isTraditional = false))
         assertEquals("কর্ম", simulateTyping(listOf("ক", "র", "্", "ম"), isTraditional = false))
+        assertEquals("সূর্য", simulateTyping(listOf("স", "ূ", "র", "্", "য"), isTraditional = false))
+        assertEquals("কার্য", simulateTyping(listOf("ক", "া", "র", "্", "য"), isTraditional = false))
     }
 
     @Test
