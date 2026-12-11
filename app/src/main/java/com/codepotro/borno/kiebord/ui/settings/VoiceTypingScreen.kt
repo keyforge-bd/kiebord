@@ -47,6 +47,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.codepotro.borno.data.prefs.KiebordPreferences
+import com.codepotro.borno.data.voice.EnglishPunctuationPack
 import com.codepotro.borno.data.voice.PunctuationPack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -96,8 +97,46 @@ fun VoiceTypingScreen(
     var punctDownloading by remember { mutableStateOf(false) }
     var punctProgress by remember { mutableStateOf(0) }
     var punctError by remember { mutableStateOf(false) }
+    var punctEnInstalled by remember {
+        mutableStateOf(EnglishPunctuationPack.isInstalled(context))
+    }
+    var punctEnDownloading by remember { mutableStateOf(false) }
+    var punctEnProgress by remember { mutableStateOf(0) }
+    var punctEnError by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         punctInstalled = PunctuationPack.isInstalled(context)
+        punctEnInstalled = EnglishPunctuationPack.isInstalled(context)
+    }
+
+    fun downloadEnglishModel() {
+        if (punctEnInstalled || punctEnDownloading) return
+        punctEnDownloading = true
+        punctEnError = false
+        punctEnProgress = 0
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    EnglishPunctuationPack.downloadAndInstall(context) { pct ->
+                        punctEnProgress = pct
+                    }
+                }
+                punctEnInstalled = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                punctEnError = true
+            } finally {
+                punctEnDownloading = false
+            }
+        }
+    }
+
+    fun deleteEnglishModel() {
+        scope.launch {
+            withContext(Dispatchers.IO) { EnglishPunctuationPack.delete(context) }
+            punctEnInstalled = false
+            punctEnError = false
+        }
     }
 
     // Latest mode, readable from the download coroutine: the
@@ -233,7 +272,7 @@ fun VoiceTypingScreen(
                     punctDownloading ->
                         "Downloading the offline model… $punctProgress%"
                     punctInstalled ->
-                        "Downloaded offline model for Bangla dari/comma"
+                        "Downloaded offline model (Bangla dari/comma, English if its pack is installed)"
                     else ->
                         "Tap to download the offline model (about 16 MB), " +
                             "then YellowMIST is selected"
@@ -363,6 +402,100 @@ fun VoiceTypingScreen(
                             punctDownloading -> "$punctProgress%"
                             punctInstalled -> "Delete"
                             punctError -> "Retry"
+                            else -> "Download"
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // 4b. English Punctuation Model (download pack)
+        SettingsCategoryHeader(title = "English Punctuation Model")
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = if (punctEnInstalled) colors.activeCardBg else colors.cardBackground
+            ),
+            border = BorderStroke(
+                1.dp,
+                if (punctEnInstalled) colors.activeCardBorder else colors.cardBorder
+            )
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (punctEnInstalled) {
+                        Icons.Outlined.CheckCircle
+                    } else {
+                        Icons.Outlined.Download
+                    },
+                    contentDescription = null,
+                    tint = if (punctEnInstalled) colors.activeCardIcon else colors.textSecondary,
+                    modifier = Modifier.size(32.dp)
+                )
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (punctEnInstalled) {
+                            "English Model Installed"
+                        } else {
+                            "Download English Model"
+                        },
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (punctEnInstalled) colors.activeCardText else colors.textPrimary
+                    )
+                    Text(
+                        text = when {
+                            punctEnDownloading -> "Downloading… $punctEnProgress%"
+                            punctEnError -> "Download failed. Check your internet and try again."
+                            punctEnInstalled ->
+                                "English voice punctuation runs offline in " +
+                                    "YellowMIST/Gemini mode. Delete returns English to the Pause rule."
+                            else -> "Better English comma/period/question in voice " +
+                                "typing, fully offline after download " +
+                                "(Edge-Punct model, about 8 MB)."
+                        },
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = if (punctEnInstalled) {
+                            colors.activeCardSubtext
+                        } else {
+                            colors.textSecondary
+                        },
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        if (punctEnInstalled) deleteEnglishModel()
+                        else downloadEnglishModel()
+                    },
+                    enabled = !punctEnDownloading,
+                    shape = CircleShape,
+                    modifier = Modifier.height(36.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accent,
+                        contentColor = androidx.compose.ui.graphics.Color.White
+                    )
+                ) {
+                    Text(
+                        text = when {
+                            punctEnDownloading -> "$punctEnProgress%"
+                            punctEnInstalled -> "Delete"
+                            punctEnError -> "Retry"
                             else -> "Download"
                         },
                         fontSize = 12.sp,

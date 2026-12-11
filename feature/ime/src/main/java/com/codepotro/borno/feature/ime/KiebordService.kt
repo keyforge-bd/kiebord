@@ -93,6 +93,7 @@ import com.codepotro.borno.feature.ime.ui.suggestion.SuggestionCandidate
 import com.codepotro.borno.feature.ime.ui.textedit.TextAction
 import com.codepotro.borno.feature.ime.ui.toolbar.ToolbarAction
 import com.codepotro.borno.feature.ime.voice.BanglaPunctuationModel
+import com.codepotro.borno.feature.ime.voice.EnglishPunctuationModel
 import com.codepotro.borno.feature.ime.voice.GeminiVoicePunctuator
 import com.codepotro.borno.feature.ime.voice.VoiceInputManager
 import com.codepotro.borno.feature.ime.voice.VoicePunctuationMode
@@ -117,6 +118,7 @@ class KiebordService : InputMethodService() {
     private var currentEditorInfoState by mutableStateOf<EditorInfo?>(null)
     private lateinit var voiceInputManager: VoiceInputManager
     private lateinit var banglaPunctuationModel: BanglaPunctuationModel
+    private lateinit var englishPunctuationModel: EnglishPunctuationModel
     private lateinit var voiceSessionTracker: VoiceSessionTracker
     // Separate tracker for translator voice segments, so its pause
     // commas never mix with normal editor dictation.
@@ -690,9 +692,11 @@ class KiebordService : InputMethodService() {
         bornoSuggestionChoiceRepo = BornoSuggestionChoiceRepository.getInstance(this)
         personalDictionaryRepo = PersonalDictionaryRepository.getInstance(this)
         banglaPunctuationModel = BanglaPunctuationModel(this)
+        englishPunctuationModel = EnglishPunctuationModel(this)
         geminiVoicePunctuator = GeminiVoicePunctuator(this)
         voiceSessionTracker = VoiceSessionTracker(
             modelPunctuator = banglaPunctuationModel::punctuateOrNull,
+            englishModelPunctuator = englishPunctuationModel::punctuateOrNull,
             // Google / Pause / Yellow, selected in Settings > Voice
             // Typing; read per result so the choice applies live.
             punctuationModeProvider = {
@@ -703,6 +707,7 @@ class KiebordService : InputMethodService() {
         )
         translatorVoiceTracker = VoiceSessionTracker(
             modelPunctuator = banglaPunctuationModel::punctuateOrNull,
+            englishModelPunctuator = englishPunctuationModel::punctuateOrNull,
             punctuationModeProvider = {
                 VoicePunctuationMode.fromPreference(
                     preferencesState.voicePunctuationMode
@@ -1242,9 +1247,12 @@ class KiebordService : InputMethodService() {
                         // punctuates that utterance. Google/Pause
                         // modes never load the model.
                         if (preferencesState.voicePunctuationMode ==
-                            KiebordPreferences.VOICE_PUNCTUATION_YELLOW
+                            KiebordPreferences.VOICE_PUNCTUATION_YELLOW ||
+                            preferencesState.voicePunctuationMode ==
+                            KiebordPreferences.VOICE_PUNCTUATION_GEMINI
                         ) {
                             banglaPunctuationModel.preload()
+                            englishPunctuationModel.preload()
                         }
                         voiceInputManager.start(primaryAlphaLayout.language)
                     },

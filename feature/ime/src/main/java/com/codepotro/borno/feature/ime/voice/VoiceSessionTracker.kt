@@ -69,6 +69,13 @@ class VoiceSessionTracker(
      */
     private val modelPunctuator: ((String) -> String?)? = null,
     /**
+     * Optional on-device English punctuation model (Edge-Punct
+     * download pack). Consulted for Latin-dominant utterances in
+     * YELLOW/GEMINI-fallback mode; null/failure = pause rule.
+     * Bangla utterances never reach it.
+     */
+    private val englishModelPunctuator: ((String) -> String?)? = null,
+    /**
      * Current selected mode, read per result so a Settings change
      * applies to the next utterance without recreating the tracker.
      * Default YELLOW preserves the pre-selection behaviour for
@@ -419,10 +426,10 @@ class VoiceSessionTracker(
      */
     private fun punctuateFinalHybrid(raw: String): String {
         val withPauseCommas = applyCommaInsertions(raw)
-        val punctuator = modelPunctuator
+        val bangla = isBanglaDominant(raw)
+        val punctuator = if (bangla) modelPunctuator else englishModelPunctuator
         if (punctuator == null || raw.isEmpty() ||
             raw.length > BanglaPunctuationModel.MAX_CHARS ||
-            !isBanglaDominant(raw) ||
             raw.trimEnd('"', '\'', '”', '’', ')', ']', '}', '»')
                 .lastOrNull() in TERMINAL_PUNCTUATION_CHARS
         ) {

@@ -273,6 +273,13 @@ fun AboutScreen(
                 url = "https://huggingface.co/olaverse/YellowMIST-Punct-1.0-INN"
             ),
             OpenSourceLib(
+                name = "Edge-Punct-Casing (English voice punctuation model)",
+                author = "Jian You (Cisco) / sherpa-onnx contributors",
+                license = "Apache 2.0",
+                description = "Optional downloadable English punctuation model for voice typing (Settings > Voice Typing; int8 ONNX, runs fully offline).",
+                url = "https://huggingface.co/frankyoujian/Edge-Punct-Casing"
+            ),
+            OpenSourceLib(
                 name = "ONNX Runtime",
                 author = "Microsoft Corporation",
                 license = "MIT",

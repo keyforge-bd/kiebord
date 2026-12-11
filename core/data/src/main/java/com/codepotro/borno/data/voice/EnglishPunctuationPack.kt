@@ -1,0 +1,232 @@
+package com.codepotro.borno.data.voice
+
+import android.content.Context
+import com.codepotro.borno.data.DebugLog
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.zip.ZipInputStream
+
+/**
+ * Optional downloadable English punctuation model pack
+ * (Edge-Punct-Casing CNN-BiLSTM int8 ONNX, Apache-2.0).
+ *
+ * The ~7.6 MB model is NOT bundled in the APK (user 2026-12-11: the
+ * 111 MB build was too big; model as a download pack with the option
+ * in Settings > Voice Typing). Without the pack, voice typing uses
+ * the pause rule exactly as before. The pack zip is hosted as a
+ * prerelease asset in keyforge-bd/kiebord-releases and is verified
+ * against the SHA-256 below before anything is extracted; entry
+ * names are whitelisted so a tampered zip cannot write outside the
+ * pack directory. Dictated text never leaves the phone: the only
+ * network use is this one user-tapped download.
+ *
+ * Rebuild with scripts/build-punct-en-pack.sh; if the model files ever
+ * change, bump PACK_VERSION (new release tag) and update the hash
+ * and size constants in the same commit.
+ */
+object EnglishPunctuationPack {
+
+    const val PACK_VERSION = 1
+
+    /** Zip size in bytes, shown in Settings before download. */
+    const val DOWNLOAD_SIZE_BYTES = 7_640_635L
+
+    private const val PACK_URL =
+        "https://github.com/keyforge-bd/kiebord-releases/releases/download/" +
+            "punct-en-pack-v1/kiebord-punct-en-pack-v1.zip"
+    private const val PACK_SHA256 =
+        "64412eaefd9bcc21d0ceea164d9c9bae8fb0dd542120a90e5e25de7892d0eb2f"
+
+    private const val MODEL_NAME = "model.int8.onnx"
+    private const val VOCAB_NAME = "bpe.vocab"
+    private const val NOTICE_NAME = "NOTICE.txt"
+    private const val MARKER_NAME = "pack-version.txt"
+
+    private val EXPECTED_SIZES = mapOf(
+        MODEL_NAME to 7_490_500L,
+        VOCAB_NAME to 149_430L,
+        NOTICE_NAME to 387L
+    )
+    private val EXPECTED_SHA256 = mapOf(
+        MODEL_NAME to "9d611f445fe4a46186080fe161be6059d87d72eb88d3a8cb00c1a06e83a6067e",
+        VOCAB_NAME to "e118b7ad88c54db562517df49e1cffd4836d166c34fb190fd311d7f34eb238f5"
+    )
+
+    fun packDir(context: Context): File = File(context.filesDir, "punct-en-pack")
+    fun modelFile(context: Context): File = File(packDir(context), MODEL_NAME)
+    fun vocabFile(context: Context): File = File(packDir(context), VOCAB_NAME)
+
+    fun isInstalled(context: Context): Boolean = isInstalledIn(packDir(context))
+
+    internal fun isInstalledIn(dir: File): Boolean {
+        val marker = File(dir, MARKER_NAME)
+        if (!marker.isFile) return false
+        if (runCatching { marker.readText().trim() }.getOrNull() != PACK_VERSION.toString()) {
+            return false
+        }
+        return EXPECTED_SIZES.all { (name, size) ->
+            val f = File(dir, name)
+            f.isFile && f.length() == size
+        }
+    }
+
+    // Serializes download/install/delete: leaving and re-entering
+    // Settings cancels the UI scope but not the blocking download,
+    // and a second tap used to start a concurrent download writing
+    // the same tmp zip and staging dir, corrupting both installs.
+    private val installLock = Any()
+
+    fun delete(context: Context) {
+        synchronized(installLock) {
+            packDir(context).deleteRecursively()
+        }
+        DebugLog.log(context, "punct en pack deleted")
+    }
+
+    /**
+     * Downloads, verifies and installs the pack. Blocking; call from
+     * a background dispatcher. [onProgress] receives 0..100.
+     * Throws [IOException] on any failure, leaving no partial pack.
+     */
+    fun downloadAndInstall(context: Context, onProgress: (Int) -> Unit) {
+        synchronized(installLock) {
+            // A concurrent download (screen left and re-entered)
+            // already installed it while this call waited.
+            if (isInstalled(context)) {
+                onProgress(100)
+                return
+            }
+            downloadAndInstallLocked(context, onProgress)
+        }
+    }
+
+    private fun downloadAndInstallLocked(
+        context: Context,
+        onProgress: (Int) -> Unit
+    ) {
+        val tmpZip = File(context.cacheDir, "punct-en-pack-v$PACK_VERSION.zip.tmp")
+        try {
+            val connection = (URL(PACK_URL).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                setRequestProperty("User-Agent", "Kiebord-PunctEnPack/1.0 (Android)")
+            }
+            try {
+                if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                    throw IOException("HTTP ${connection.responseCode}")
+                }
+                val digest = MessageDigest.getInstance("SHA-256")
+                var total = 0L
+                connection.inputStream.use { input ->
+                    tmpZip.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            if (total > DOWNLOAD_SIZE_BYTES) {
+                                throw IOException("pack larger than expected")
+                            }
+                            digest.update(buffer, 0, read)
+                            output.write(buffer, 0, read)
+                            onProgress(
+                                (total * 100 / DOWNLOAD_SIZE_BYTES).toInt().coerceIn(0, 100)
+                            )
+                        }
+                    }
+                }
+                if (total != DOWNLOAD_SIZE_BYTES) {
+                    throw IOException("pack size $total != $DOWNLOAD_SIZE_BYTES")
+                }
+                val sha = digest.digest().joinToString("") { "%02x".format(it) }
+                if (sha != PACK_SHA256) throw IOException("pack sha256 mismatch")
+            } finally {
+                connection.disconnect()
+            }
+            if (!installFromZip(packDir(context), tmpZip)) {
+                throw IOException("pack extract failed")
+            }
+            onProgress(100)
+            DebugLog.log(context, "punct en pack installed v$PACK_VERSION")
+        } catch (t: Throwable) {
+            DebugLog.log(context, "punct en pack download failed ${t.javaClass.simpleName}")
+            throw if (t is IOException) t else IOException(t.message, t)
+        } finally {
+            tmpZip.delete()
+        }
+    }
+
+    /**
+     * Extracts [zip] into [dir] after verifying every entry is
+     * whitelisted and the model/vocab hashes match. Extracts to a
+     * sibling temp dir first and only swaps into place when complete,
+     * so a bad zip never leaves a half-installed pack. The zip's own
+     * SHA-256 is verified by the caller before this runs.
+     */
+    internal fun installFromZip(dir: File, zip: File): Boolean {
+        val parent = dir.parentFile ?: return false
+        val staging = File(parent, dir.name + ".staging")
+        staging.deleteRecursively()
+        if (!staging.mkdirs()) return false
+        try {
+            val seen = mutableSetOf<String>()
+            ZipInputStream(zip.inputStream().buffered()).use { zin ->
+                while (true) {
+                    val entry = zin.nextEntry ?: break
+                    val name = entry.name
+                    // Whitelist only: no paths, no traversal, no extras.
+                    if (name !in EXPECTED_SIZES || entry.isDirectory) return false
+                    val expected = EXPECTED_SIZES.getValue(name)
+                    val out = File(staging, name)
+                    var total = 0L
+                    out.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = zin.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            if (total > expected) return false
+                            output.write(buffer, 0, read)
+                        }
+                    }
+                    if (total != expected) return false
+                    seen += name
+                    zin.closeEntry()
+                }
+            }
+            if (seen != EXPECTED_SIZES.keys) return false
+            for ((name, sha) in EXPECTED_SHA256) {
+                if (sha256(File(staging, name)) != sha) return false
+            }
+            File(staging, MARKER_NAME).writeText(PACK_VERSION.toString())
+            dir.deleteRecursively()
+            if (!staging.renameTo(dir)) {
+                // Same-filesystem rename should work; fall back to copy.
+                dir.mkdirs()
+                staging.listFiles()?.forEach { it.copyTo(File(dir, it.name), overwrite = true) }
+                staging.deleteRecursively()
+            }
+            return isInstalledIn(dir)
+        } catch (_: Throwable) {
+            return false
+        } finally {
+            staging.deleteRecursively()
+        }
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+}

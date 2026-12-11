@@ -155,6 +155,37 @@ class VoicePunctuationTest {
     }
 
     @Test
+    fun englishModelMarksUsedForEnglishOnly() {
+        var banglaCalled = false
+        val tracker = VoiceSessionTracker(
+            modelPunctuator = { banglaCalled = true; it },
+            englishModelPunctuator = { text ->
+                when (text) {
+                    "hello how are you today i hope everything is fine" ->
+                        "hello, how are you today? i hope everything is fine."
+                    else -> null
+                }
+            }
+        )
+        var editor = ""
+        fun apply(edit: VoiceTextEdit) {
+            editor = editor.dropLast(edit.deleteBeforeCursor) + edit.textToInsert
+        }
+        val before: (Int) -> String? = { n -> editor.takeLast(n) }
+        apply(
+            tracker.onFinalResult(
+                "hello how are you today i hope everything is fine",
+                before, nowMs = 1_000L
+            )
+        )
+        assertEquals(
+            "hello, how are you today? i hope everything is fine. ",
+            editor
+        )
+        assertEquals(false, banglaCalled)
+    }
+
+    @Test
     fun noPauseNoComma() {
         val tracker = VoiceSessionTracker()
         var editor = ""
