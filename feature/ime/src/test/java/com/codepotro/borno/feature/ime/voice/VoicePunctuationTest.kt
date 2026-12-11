@@ -1423,7 +1423,7 @@ class VoicePunctuationTest {
         apply(tracker.onFinalResult(
             "তুমি কোথায় থাকো", { editor.takeLast(it) }
         ))
-        val snapshot = tracker.recheckSnapshot()
+        val snapshot = tracker.recheckSnapshot(editor)
         assertTrue(snapshot != null)
         assertEquals(2, snapshot!!.endIndex)
         modelReady = true
@@ -1432,7 +1432,7 @@ class VoicePunctuationTest {
         )
         assertEquals(
             "আমি বাজারে গেলাম, তারপর বাড়ি ফিরলাম! " +
-                "তুমি কোথায় থাকো?",
+                "তুমি কোথায় থাকো? ",
             candidate
         )
         // Google mode has no engine of ours to re-check with.
@@ -1445,14 +1445,14 @@ class VoicePunctuationTest {
         // Editor moved away: revision dropped, text untouched.
         assertEquals(
             null,
-            tracker.reviseFinalRange(
-                0, snapshot.endIndex, candidate!!,
+            tracker.applyRecheckCandidate(
+                snapshot, candidate!!,
                 { "অন্য লেখা".takeLast(it) }
             )
         )
         // Same editor: whole session fixed in place.
-        apply(tracker.reviseFinalRange(
-            0, snapshot.endIndex, candidate,
+        apply(tracker.applyRecheckCandidate(
+            snapshot, candidate,
             { editor.takeLast(it) }
         ))
         assertEquals(
@@ -1460,8 +1460,111 @@ class VoicePunctuationTest {
                 "তুমি কোথায় থাকো? ",
             editor
         )
-        // Nothing dictated yet: no snapshot, tap is a no-op.
-        assertEquals(null, VoiceSessionTracker().recheckSnapshot())
+        // Nothing dictated and empty editor: no snapshot.
+        assertEquals(
+            null, VoiceSessionTracker().recheckSnapshot("")
+        )
+    }
+
+    @Test
+    fun providerIconRecheckExistingEditorText() {
+        // Notepad-এ আগে থেকে থাকা লেখা (user 2026-12-11):
+        // nothing dictated yet, icon tap must still re-check
+        // the text before the cursor with the on-device model.
+        val tracker = VoiceSessionTracker(
+            modelPunctuator = { raw ->
+                raw.replace("গেলাম", "গেলাম,")
+                    .replace("ফিরলাম", "ফিরলাম।")
+                    .replace("থাকো", "থাকো?")
+            },
+            punctuationModeProvider = { VoicePunctuationMode.YELLOW }
+        )
+        var editor = "আমি বাজারে গেলাম তারপর বাড়ি ফিরলাম।\n" +
+            "তুমি কোথায় থাকো"
+        fun apply(edit: VoiceTextEdit?) {
+            if (edit == null || edit.isNoOp) return
+            editor = editor.dropLast(edit.deleteBeforeCursor) +
+                edit.textToInsert
+        }
+        val snapshot = tracker.recheckSnapshot(editor)
+        assertTrue(snapshot != null)
+        assertEquals(0, snapshot!!.endIndex)
+        assertEquals(false, snapshot.hasDictated)
+        val candidate = tracker.onDeviceRecheckCandidate(
+            snapshot, VoicePunctuationMode.YELLOW
+        )
+        // Layout (newline) preserved, only marks fixed.
+        assertEquals(
+            "আমি বাজারে গেলাম, তারপর বাড়ি ফিরলাম।\n" +
+                "তুমি কোথায় থাকো?",
+            candidate
+        )
+        // Cursor moved / text edited since snapshot: dropped.
+        assertEquals(
+            null,
+            tracker.applyRecheckCandidate(
+                snapshot, candidate!!, { "অন্য".takeLast(it) }
+            )
+        )
+        apply(tracker.applyRecheckCandidate(
+            snapshot, candidate, { editor.takeLast(it) }
+        ))
+        assertEquals(candidate, editor)
+        // Already correct: candidate equals original, edit is a
+        // no-op the UI can still answer for (dead-button fix).
+        val again = tracker.recheckSnapshot(editor)!!
+        val againCandidate = tracker.onDeviceRecheckCandidate(
+            again, VoicePunctuationMode.YELLOW
+        )!!
+        assertEquals(
+            VoiceTextEdit.NO_OP,
+            tracker.applyRecheckCandidate(
+                again, againCandidate, { editor.takeLast(it) }
+            )
+        )
+    }
+
+    @Test
+    fun providerIconRecheckExistingPlusDictated() {
+        // Existing text + dictated session in one re-check, and
+        // tracking adopts the re-checked prefix so the next
+        // final appends instead of reverting/duplicating.
+        val tracker = VoiceSessionTracker(
+            modelPunctuator = { raw ->
+                raw.replace("থাকি", "থাকি,")
+                    .replace("থাকো", "থাকো?")
+                    .replace("গড", "গড!")
+            },
+            punctuationModeProvider = { VoicePunctuationMode.YELLOW }
+        )
+        var editor = "আমি ঢাকায় থাকি "
+        fun apply(edit: VoiceTextEdit?) {
+            if (edit == null || edit.isNoOp) return
+            editor = editor.dropLast(edit.deleteBeforeCursor) +
+                edit.textToInsert
+        }
+        apply(tracker.onFinalResult(
+            "তুমি কোথায় থাকো", { editor.takeLast(it) }
+        ))
+        val snapshot = tracker.recheckSnapshot(editor)!!
+        assertEquals(true, snapshot.hasDictated)
+        assertEquals(3, snapshot.existingWordCount)
+        val candidate = tracker.onDeviceRecheckCandidate(
+            snapshot, VoicePunctuationMode.YELLOW
+        )!!
+        apply(tracker.applyRecheckCandidate(
+            snapshot, candidate, { editor.takeLast(it) }
+        ))
+        assertEquals(
+            "আমি ঢাকায় থাকি, তুমি কোথায় থাকো? ", editor
+        )
+        apply(tracker.onFinalResult(
+            "ও মাই গড", { editor.takeLast(it) }
+        ))
+        assertEquals(
+            "আমি ঢাকায় থাকি, তুমি কোথায় থাকো? ও মাই গড! ",
+            editor
+        )
     }
 
     @Test

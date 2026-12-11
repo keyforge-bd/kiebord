@@ -31,8 +31,18 @@ data class VoiceTextEdit(
 data class VoiceRecheckSnapshot(
     val rawSegments: List<String>,
     val currentText: String,
-    val endIndex: Int
-)
+    val endIndex: Int,
+    // Exact editor suffix before the cursor that a re-check may
+    // replace: pre-existing text (notepad-এ আগে থেকে থাকা লেখা,
+    // user 2026-12-11) plus this session's dictated text. The
+    // apply step re-verifies this exact suffix, so moved/edited
+    // text is never blind-deleted.
+    val originalText: String = currentText,
+    val existingWordCount: Int = 0,
+    val hasDictated: Boolean = endIndex > 0
+) {
+    val rawText: String get() = rawSegments.joinToString(" ")
+}
 
 /**
  * Where voice-typing dari/comma comes from, selected separately in
@@ -206,34 +216,119 @@ class VoiceSessionTracker(
         return edit
     }
 
-    /** Snapshot for a provider-icon tap re-check; null when
-     *  nothing final has been dictated yet in this session
-     *  (a live partial alone is already re-analysed per partial
-     *  and the recognizer would overwrite a re-check of it). */
-    fun recheckSnapshot(): VoiceRecheckSnapshot? {
-        if (!sessionStarted || sessionRawSegments.isEmpty()) return null
-        val current = sessionFinalSegments
-            .filter { it.isNotBlank() }.joinToString(" ")
-        if (current.isBlank()) return null
+    val hasLivePartial: Boolean get() = sessionPartialText.isNotEmpty()
+
+    /**
+     * Snapshot for a provider-icon tap re-check. Covers the text
+     * already in the editor before the cursor (user 2026-12-11:
+     * notepad-এ আগে থেকে শব্দ থাকলে সেটাও recheck হবে) plus
+     * everything dictated this session. [editorTextBeforeCursor]
+     * is the exact suffix read from the InputConnection; when
+     * dictation is tracked it must still end with the tracked
+     * session text, otherwise the cursor/text moved and the tap
+     * must do nothing. Long text is capped to the newest
+     * [maxChars] at a sentence/word boundary — never mid-word.
+     * Null = nothing re-checkable (empty editor, live partial
+     * still streaming, or editor moved away).
+     */
+    fun recheckSnapshot(
+        editorTextBeforeCursor: String? = null,
+        maxChars: Int = 4000
+    ): VoiceRecheckSnapshot? {
+        if (sessionPartialText.isNotEmpty()) return null
+        val dictated = sessionStarted && sessionRawSegments.isNotEmpty()
+        val original: String
+        val existingPart: String
+        if (dictated) {
+            val editor = editorTextBeforeCursor ?: return null
+            if (sessionEditorText.isEmpty() ||
+                !editor.endsWith(sessionEditorText)
+            ) return null
+            val pre = editor.dropLast(sessionEditorText.length)
+            val room = (maxChars - sessionEditorText.length)
+                .coerceAtLeast(0)
+            existingPart = recheckTail(pre, room)
+            original = existingPart + sessionEditorText
+        } else {
+            val editor = editorTextBeforeCursor ?: return null
+            original = recheckTail(editor, maxChars)
+            existingPart = original
+        }
+        if (original.isBlank()) return null
+        val existingSegments = existingRawSegments(existingPart)
+        val rawSegments = existingSegments +
+            if (dictated) sessionRawSegments.toList() else emptyList()
+        if (rawSegments.isEmpty()) return null
         return VoiceRecheckSnapshot(
-            rawSegments = sessionRawSegments.toList(),
-            currentText = current,
-            endIndex = sessionRawSegments.size
+            rawSegments = rawSegments,
+            currentText = original.trim(),
+            endIndex = if (dictated) sessionRawSegments.size else 0,
+            originalText = original,
+            existingWordCount = wordTokens(existingPart).size,
+            hasDictated = dictated
         )
     }
 
+    /** Newest [maxChars] of [text], cut at a boundary. */
+    private fun recheckTail(text: String, maxChars: Int): String {
+        if (maxChars <= 0) return ""
+        if (text.length <= maxChars) return text
+        val from = text.length - maxChars
+        // Prefer a paragraph/sentence boundary, else a word one.
+        val boundary = listOf("\n", "। ", "? ", "! ", ". ")
+            .map { text.indexOf(it, from) }
+            .filter { it >= 0 }
+            .minOrNull()
+        if (boundary != null) {
+            return text.substring(boundary + 1).trimStart('\n')
+                .let { if (text[boundary] == '\n') it else " " + it }
+                .trimStart()
+        }
+        val space = text.indexOf(' ', from)
+        return if (space >= 0) text.substring(space + 1)
+        else text.substring(from)
+    }
+
+    private fun wordTokens(text: String): List<String> =
+        text.split(Regex("\\s+")).filter { it.isNotBlank() }
+
+    /** Existing editor text -> raw (mark-stripped) chunks the
+     *  model/grammar can re-read, sentence by sentence, each
+     *  inside the Bangla model's context. */
+    private fun existingRawSegments(text: String): List<String> {
+        val core = text.trim()
+        if (core.isEmpty()) return emptyList()
+        val sentences = core.split(Regex("(?<=[।?!.])\\s+|\\n+"))
+        val out = mutableListOf<String>()
+        for (sentence in sentences) {
+            val raw = sentence.trim()
+                .trimEnd('।', '?', '!', '.', ',', ';', ':')
+                .trim()
+            if (raw.isEmpty()) continue
+            var rest = raw
+            while (rest.length > 180) {
+                val cut = rest.lastIndexOf(' ', 180)
+                if (cut <= 0) break
+                out += rest.substring(0, cut).trim()
+                rest = rest.substring(cut + 1).trim()
+            }
+            if (rest.isNotEmpty()) out += rest
+        }
+        return out
+    }
+
     /**
-     * On-device re-check candidate for the WHOLE dictated session
-     * (provider-icon tap): Pause re-reads the grammar analysis;
-     * Yellow/KeyForge (and the Gemini-mode fallback) re-runs the
-     * model per raw segment — this also catches marks missed
-     * because the model pack was still loading when the final
-     * landed. Existing correct marks (pause commas) are merged
-     * in, never removed; the fresh terminal mark wins. Pure
-     * snapshot work, no tracker state touched, safe off the main
-     * thread. Null = nothing safe to apply (Google mode has no
-     * punctuation engine of ours to re-check with; quoted or
-     * word-changing candidates are rejected punctuation-only).
+     * On-device re-check candidate for the WHOLE snapshot
+     * (existing editor text + dictated session): Pause re-reads
+     * the grammar analysis; Yellow/KeyForge (and the Gemini-mode
+     * fallback) re-runs the model per raw segment — this also
+     * catches marks missed because the model pack was still
+     * loading when the final landed, and marks on text that was
+     * in the editor before dictation started. Fresh marks are
+     * merged back onto the original text word by word, so
+     * newlines/layout and correct existing marks survive; only
+     * punctuation may change. Pure snapshot work, safe off the
+     * main thread. Null = nothing safe to apply.
      */
     fun onDeviceRecheckCandidate(
         snapshot: VoiceRecheckSnapshot,
@@ -242,21 +337,184 @@ class VoiceSessionTracker(
         if (mode == VoicePunctuationMode.GOOGLE) return null
         val fresh = when (mode) {
             VoicePunctuationMode.PAUSE ->
-                analyzeSession(snapshot.currentText, isFinal = true)
+                analyzeSession(snapshot.rawText, isFinal = true)
             else -> {
-                val modelText = snapshot.rawSegments.joinToString(" ") {
-                    punctuateFinalHybrid(it, emptyList())
+                // Per-segment model runs force a terminal mark;
+                // a segment that continues into the next one
+                // (existing text flowing into dictation, or a
+                // long sentence chunked for the model) must not
+                // gain a dari mid-sentence — strip it when the
+                // original word there had no terminal.
+                val originalTokens = wordTokens(snapshot.currentText)
+                var wordCursor = 0
+                val freshSegments = snapshot.rawSegments.mapIndexed {
+                        index, segment ->
+                    var freshSegment =
+                        punctuateFinalHybrid(segment, emptyList())
+                    val words = wordTokens(segment).size
+                    wordCursor += words
+                    val originalMark = originalTokens
+                        .getOrNull(wordCursor - 1)
+                        ?.let { splitTokenMark(it).second }
+                        .orEmpty()
+                    if (index < snapshot.rawSegments.lastIndex &&
+                        originalMark.none { it in "।.?!" }
+                    ) {
+                        freshSegment = freshSegment
+                            .trimEnd('।', '.', '?', '!')
+                    }
+                    freshSegment
                 }
-                mergeRecheckMarks(snapshot.currentText, modelText)
-                    ?: modelText
+                val modelText = freshSegments.joinToString(" ")
+                analyzeSession(
+                    mergeRecheckMarks(snapshot.currentText, modelText)
+                        ?: modelText,
+                    isFinal = true
+                )
             }
         }
-        val candidate = analyzeSession(fresh, isFinal = true)
+        return mergeRecheckCandidate(snapshot, fresh)
+    }
+
+    /**
+     * Merge a fresh punctuated candidate (on-device or
+     * Gemini/Groq) onto the snapshot's exact original text:
+     * same words, same layout/whitespace, only marks change.
+     * Null when the word sequence differs.
+     */
+    fun mergeRecheckCandidate(
+        snapshot: VoiceRecheckSnapshot,
+        fresh: String
+    ): String? {
+        val original = snapshot.originalText
+        val leading = original.takeWhile { it.isWhitespace() }
+        val trailing = original.takeLastWhile { it.isWhitespace() }
+        val core = original.trim()
+        if (core.isEmpty()) return null
+        val merged = mergeMarksPreservingLayout(core, fresh.trim())
+            ?: return null
+        val candidate = leading + merged + trailing
         return candidate.takeIf {
-            isPunctuationOnlyRevision(
-                snapshot.rawSegments.joinToString(" "), it
-            )
+            isPunctuationOnlyRevision(original, it)
         }
+    }
+
+    private fun mergeMarksPreservingLayout(
+        original: String,
+        fresh: String
+    ): String? {
+        val freshTokens = wordTokens(fresh)
+        val tokenRegex = Regex("\\S+")
+        val originalTokens = tokenRegex.findAll(original).toList()
+        if (originalTokens.isEmpty() ||
+            originalTokens.size != freshTokens.size
+        ) return null
+        val out = StringBuilder()
+        var cursor = 0
+        for ((index, match) in originalTokens.withIndex()) {
+            out.append(original, cursor, match.range.first)
+            val (core, mark, closing) = splitTokenMark(match.value)
+            val (freshCore, freshMark, _) =
+                splitTokenMark(freshTokens[index])
+            if (core != freshCore || core.isEmpty()) return null
+            val chosen = when {
+                freshMark.any { it in "।.?!" } ->
+                    freshMark.first { it in "।.?!" }.toString()
+                mark.any { it in "।.?!" } ->
+                    mark.first { it in "।.?!" }.toString()
+                ',' in freshMark || ',' in mark -> ","
+                else -> mark.ifEmpty { freshMark }
+            }
+            out.append(core).append(chosen).append(closing)
+            cursor = match.range.last + 1
+        }
+        out.append(original, cursor, original.length)
+        return out.toString()
+    }
+
+    /** Token -> (word core, trailing marks, closing brackets). */
+    private fun splitTokenMark(
+        token: String
+    ): Triple<String, String, String> {
+        var end = token.length
+        while (end > 0 && token[end - 1] in ")]}”’\"'") end--
+        val closing = token.substring(end)
+        var coreEnd = end
+        while (coreEnd > 0 && token[coreEnd - 1] in "।,?!.;:") {
+            // A decimal/abbreviation dot inside a word is not a
+            // sentence mark: 3.5 / এ.টি.এম. keep their dots.
+            if (token[coreEnd - 1] == '.' && coreEnd == end &&
+                coreEnd > 1 && token[coreEnd - 2].isDigit()
+            ) break
+            coreEnd--
+        }
+        return Triple(
+            token.substring(0, coreEnd),
+            token.substring(coreEnd, end),
+            closing
+        )
+    }
+
+    /**
+     * Apply a merged re-check candidate: verifies the exact
+     * original suffix still sits before the cursor (never a
+     * blind delete), punctuation-only, minimal diff. When the
+     * snapshot includes dictated text, session tracking adopts
+     * the re-checked existing text as its prefix so the next
+     * partial/final does not revert or duplicate it. Null =
+     * editor moved/edited, text stands untouched.
+     */
+    fun applyRecheckCandidate(
+        snapshot: VoiceRecheckSnapshot,
+        candidate: String,
+        textBeforeCursorProvider: (Int) -> String?
+    ): VoiceTextEdit? {
+        val original = snapshot.originalText
+        if (original.isEmpty() ||
+            !isPunctuationOnlyRevision(original, candidate)
+        ) return null
+        val actual = textBeforeCursorProvider(original.length + 1)
+            ?: return null
+        if (!actual.endsWith(original)) return null
+        var prefix = 0
+        val minLen = minOf(original.length, candidate.length)
+        while (prefix < minLen &&
+            original[prefix] == candidate[prefix]
+        ) prefix++
+        if (prefix > 0 && prefix < original.length &&
+            Character.isHighSurrogate(original[prefix - 1])
+        ) prefix--
+        val edit = if (candidate == original) VoiceTextEdit.NO_OP
+        else VoiceTextEdit(
+            deleteBeforeCursor = original.length - prefix,
+            textToInsert = candidate.substring(prefix)
+        )
+        if (snapshot.hasDictated && sessionStarted) {
+            // Prefix = re-checked existing text + separator up to
+            // the first dictated word in the candidate.
+            val tokens = Regex("\\S+").findAll(candidate).toList()
+            val dictatedStart = if (
+                snapshot.existingWordCount in tokens.indices
+            ) {
+                tokens[snapshot.existingWordCount].range.first
+            } else if (snapshot.existingWordCount == 0) {
+                candidate.length - candidate.trimStart().length
+            } else {
+                candidate.length
+            }
+            sessionPrefix = candidate.substring(0, dictatedStart)
+            sessionEditorText = candidate
+            val dictatedCandidate =
+                candidate.substring(dictatedStart).trim()
+            if (sessionFinalSegments.isNotEmpty()) {
+                sessionFinalSegments[0] = dictatedCandidate
+                for (i in 1 until sessionFinalSegments.size) {
+                    sessionFinalSegments[i] = ""
+                }
+            }
+            sessionPartialText = ""
+        }
+        return edit
     }
 
     /**
@@ -768,11 +1026,19 @@ class VoiceSessionTracker(
             candidate: String
         ): Boolean {
             if (candidate.isBlank()) return false
-            if (candidate.any { it in ";:()[]{}<>\"“”«»" }) return false
+            // Brackets/quotes may only survive from the original
+            // (existing notepad text), never be invented; ; and :
+            // are punctuation a re-check may legitimately settle.
+            if (candidate.any {
+                    it in "()[]{}<>\"“”«»" && it !in original
+                }
+            ) return false
             fun words(s: String) = s
-                .replace(Regex("[।,?!…]"), " ")
+                .replace(Regex("[।,?!…;:]"), " ")
                 .replace(Regex("(?<=\\S)\\.(?=\\s|$)"), " ")
                 .split(Regex("\\s+"))
+                .map { it.trim('(', ')', '[', ']', '{', '}', '<', '>',
+                    '"', '“', '”', '«', '»', '\'', '’') }
                 .filter { it.isNotBlank() }
             return words(original) == words(candidate)
         }

@@ -1801,7 +1801,13 @@ class KiebordService : InputMethodService() {
         if (!::voiceInputManager.isInitialized ||
             !voiceInputManager.isListening
         ) return
-        if (pendingGeminiRevisions > 0 || voiceRecheckInFlight) return
+        // Every guard answers on the status line: a tap that
+        // silently does nothing reads as a dead button on device
+        // (user 2026-12-11: KeyForge button tap hoy, kaj hoy na).
+        if (pendingGeminiRevisions > 0 || voiceRecheckInFlight) {
+            showVoicePunctuationStatus("Recheck চলছে…")
+            return
+        }
         if (translatorOpen || translatorVoiceSink != null) {
             showVoicePunctuationStatus(
                 "Translator voice-এ recheck নেই"
@@ -1814,27 +1820,58 @@ class KiebordService : InputMethodService() {
                 voiceEditorKey != editorKeyOf(
                     currentEditorInfoState ?: currentInputEditorInfo
                 ))
-        ) return
+        ) {
+            showVoicePunctuationStatus(
+                "এই field-এ recheck হবে না"
+            )
+            return
+        }
         val selected = try {
             currentInputConnection?.getSelectedText(0)?.toString()
         } catch (_: Throwable) {
             null
         }
-        if (!selected.isNullOrEmpty()) return
-        val snapshot = voiceSessionTracker.recheckSnapshot()
-        if (snapshot == null) {
+        if (!selected.isNullOrEmpty()) {
             showVoicePunctuationStatus(
-                "আগে কিছু বলো — তারপর recheck"
+                "Selection সরিয়ে recheck করো"
             )
             return
         }
-        when (val mode = VoicePunctuationMode.fromPreference(
+        val mode = VoicePunctuationMode.fromPreference(
             preferencesState.voicePunctuationMode
-        )) {
-            VoicePunctuationMode.GOOGLE ->
-                showVoicePunctuationStatus(
-                    "Google mode-এ recheck নেই — Pause/Yellow/Gemini-Groq নাও"
-                )
+        )
+        if (mode == VoicePunctuationMode.GOOGLE) {
+            showVoicePunctuationStatus(
+                "Google mode-এ recheck নেই — KeyForge/Pause/Gemini-Groq নাও"
+            )
+            return
+        }
+        // Existing editor text before the cursor is re-checked
+        // too, not only this session's dictation (user
+        // 2026-12-11: notepad-এ আগে থেকে শব্দ থাকলে?). Gemini
+        // sends that text only on this explicit icon tap, in
+        // Gemini/Groq mode, never from a sensitive field.
+        val maxChars = if (mode == VoicePunctuationMode.GEMINI) {
+            GeminiVoicePunctuator.MAX_CHARS
+        } else {
+            4000
+        }
+        val editorText = readTextBeforeCursorForVoice(4000)
+        val snapshot = voiceSessionTracker.recheckSnapshot(
+            editorText, maxChars
+        )
+        if (snapshot == null) {
+            showVoicePunctuationStatus(
+                if (voiceSessionTracker.hasLivePartial) {
+                    "কথা শেষ হলে recheck করো"
+                } else {
+                    "আগে কিছু লেখো/বলো — তারপর recheck"
+                }
+            )
+            return
+        }
+        when (mode) {
+            VoicePunctuationMode.GOOGLE -> Unit // handled above
             VoicePunctuationMode.GEMINI -> {
                 if (!flushGeminiSessionRevision(
                         micOff = false,
@@ -1842,8 +1879,9 @@ class KiebordService : InputMethodService() {
                         recheckSnapshot = snapshot
                     )
                 ) {
-                    // Guard raced (editor/mode changed): the
-                    // on-device re-check still fixes what it can.
+                    // Guard raced / too long for one cloud call:
+                    // the on-device re-check still fixes what
+                    // it can, existing text included.
                     onDeviceVoiceRecheck(snapshot, mode)
                 }
             }
@@ -1905,10 +1943,11 @@ class KiebordService : InputMethodService() {
                             )
                         }
                     } else {
-                        val edit = voiceSessionTracker.reviseFinalRange(
-                            0, snapshot.endIndex, candidate,
-                            ::readTextBeforeCursorForVoice
-                        )
+                        val edit = voiceSessionTracker
+                            .applyRecheckCandidate(
+                                snapshot, candidate,
+                                ::readTextBeforeCursorForVoice
+                            )
                         if (edit == null) {
                             // Editor text moved/edited since
                             // dictation: dropped, never blind-
@@ -1927,6 +1966,18 @@ class KiebordService : InputMethodService() {
                             setVoicePunctuationState(
                                 "done", resetAfterMs = 1200
                             )
+                            // A correct text needs no edit, but
+                            // the tap must still answer — silent
+                            // no-op read as a dead button.
+                            if (!keepStatus) {
+                                showVoicePunctuationStatus(
+                                    if (edit.isNoOp) {
+                                        "Recheck done — punctuation ঠিক আছে"
+                                    } else {
+                                        "Recheck done — punctuation ঠিক করা হয়েছে"
+                                    }
+                                )
+                            }
                         }
                     }
                 } else if (generation == voicePunctuationGeneration) {
@@ -2024,7 +2075,7 @@ class KiebordService : InputMethodService() {
             VoiceGeminiBatchPolicy.Decision.FLUSH -> Unit
         }
         val end = voiceSessionTracker.rawSegmentCount
-        if (end <= 0) {
+        if (end <= 0 && recheckSnapshot == null) {
             geminiPendingSegments = 0
             geminiPendingWords = 0
             return false
@@ -2034,7 +2085,8 @@ class KiebordService : InputMethodService() {
         // longer sessions send from the last checkpoint, trimmed
         // to the newest segments that fit.
         var start = 0
-        if (voiceSessionTracker.sessionRawText().length >
+        if (recheckSnapshot == null &&
+            voiceSessionTracker.sessionRawText().length >
             GeminiVoicePunctuator.MAX_CHARS
         ) {
             start = geminiCheckpointSegment.coerceIn(0, end - 1)
@@ -2043,7 +2095,16 @@ class KiebordService : InputMethodService() {
                 GeminiVoicePunctuator.MAX_CHARS
             ) start++
         }
-        val raw = voiceSessionTracker.sessionRawText(start, end)
+        // Icon-tap re-check sends existing editor text plus the
+        // dictated session in one call (explicit tap only);
+        // normal batching sends dictated words only.
+        val raw = recheckSnapshot?.rawText
+            ?: voiceSessionTracker.sessionRawText(start, end)
+        if (raw.length > GeminiVoicePunctuator.MAX_CHARS) {
+            geminiPendingSegments = 0
+            geminiPendingWords = 0
+            return false
+        }
         geminiPendingSegments = 0
         geminiPendingWords = 0
         geminiCheckpointSegment = end
@@ -2065,11 +2126,41 @@ class KiebordService : InputMethodService() {
                 null
             }
         ) { candidate ->
-            voiceSessionTracker.reviseFinalRange(
-                start, end, candidate, ::readTextBeforeCursorForVoice
-            )?.let { edit ->
-                applyVoiceEdit(edit)
-                updateSuggestions()
+            if (recheckSnapshot != null) {
+                val merged = voiceSessionTracker
+                    .mergeRecheckCandidate(recheckSnapshot, candidate)
+                val edit = merged?.let {
+                    voiceSessionTracker.applyRecheckCandidate(
+                        recheckSnapshot, it,
+                        ::readTextBeforeCursorForVoice
+                    )
+                }
+                if (edit == null) {
+                    setVoicePunctuationState(
+                        "error", resetAfterMs = 5000
+                    )
+                    showVoicePunctuationStatus(
+                        "Recheck করা যায়নি — লেখা আগেরটাই আছে"
+                    )
+                } else {
+                    applyVoiceEdit(edit)
+                    updateSuggestions()
+                    showVoicePunctuationStatus(
+                        if (edit.isNoOp) {
+                            "Recheck done — punctuation ঠিক আছে"
+                        } else {
+                            "Recheck done — punctuation ঠিক করা হয়েছে"
+                        }
+                    )
+                }
+            } else {
+                voiceSessionTracker.reviseFinalRange(
+                    start, end, candidate,
+                    ::readTextBeforeCursorForVoice
+                )?.let { edit ->
+                    applyVoiceEdit(edit)
+                    updateSuggestions()
+                }
             }
         }
         return true

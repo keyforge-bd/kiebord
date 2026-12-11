@@ -311,7 +311,9 @@ fun VoiceTypingScreen(
                     "limit ends, Groq takes over automatically, and " +
                     "Gemini returns when the limit resets. If both " +
                     "limits end, on-device punctuation continues and " +
-                    "the mic stays on.",
+                    "the mic stays on. Tapping the voice icon " +
+                    "re-checks the text before the cursor, " +
+                    "including text already in the editor.",
                 selected = preferences.voicePunctuationMode ==
                     KiebordPreferences.VOICE_PUNCTUATION_GEMINI,
                 position = GroupPosition.BOTTOM,
