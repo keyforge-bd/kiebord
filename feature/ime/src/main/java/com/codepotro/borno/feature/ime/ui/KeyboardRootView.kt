@@ -4762,6 +4762,7 @@ private fun SpeakNowBar(
                 state = providerState,
                 fg = colorScheme.effectiveToolbarForeground,
                 circleBackground = colorScheme.keyBackground,
+                popupBackground = colorScheme.effectiveToolbarBackground,
                 onTap = onProviderTap,
                 choice = providerChoice,
                 onChoose = onProviderChoose
@@ -4817,6 +4818,7 @@ private fun SpeakNowBar(
 @Composable
 private fun VoiceProviderIcon(
     provider: String, state: String, fg: Color, circleBackground: Color,
+    popupBackground: Color = circleBackground,
     onTap: () -> Unit = {},
     choice: String = "ondevice",
     onChoose: (String) -> Unit = {}
@@ -4866,6 +4868,7 @@ private fun VoiceProviderIcon(
                 }
                 Text(
                     "!", color = Color(0xFFF9AB00), fontSize = 20.sp,
+                    lineHeight = 20.sp, textAlign = TextAlign.Center,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.graphicsLayer {
                         scaleX = pop.value; scaleY = pop.value
@@ -4880,11 +4883,17 @@ private fun VoiceProviderIcon(
     if (showChoices) {
         val others = listOf("gemini", "groq", "ondevice")
             .filter { it != choice }
+        // Geometry (alignment fix 2026-12-12): popup is
+        // 6 padding + 40 circle + 6 gap + 40 circle + 6
+        // padding = 98dp wide, 52dp tall. Centre it on the
+        // 40dp anchor: x = (40 - 98) / 2 = -29dp (was -24dp,
+        // 6dp right of centre). y leaves a 6dp gap above the
+        // anchor: -(52 + 6) = -58dp (was -52dp, touching).
         Popup(
             alignment = Alignment.TopStart,
             offset = IntOffset(
-                x = with(density) { (-24).dp.roundToPx() },
-                y = with(density) { (-52).dp.roundToPx() }
+                x = with(density) { (-29).dp.roundToPx() },
+                y = with(density) { (-58).dp.roundToPx() }
             ),
             onDismissRequest = { showChoices = false },
             properties = PopupProperties(focusable = true)
@@ -4900,7 +4909,10 @@ private fun VoiceProviderIcon(
                 )
             }
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                // Same 6dp as the edge padding and the bar's
+                // own spacing, so gaps look uniform.
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .graphicsLayer {
                         translationY = (1f - slide.value) *
@@ -4912,7 +4924,11 @@ private fun VoiceProviderIcon(
                     }
                     .shadow(8.dp, RoundedCornerShape(50))
                     .clip(RoundedCornerShape(50))
-                    .background(circleBackground)
+                    // Toolbar colour behind, key colour circles
+                    // on top — same pairing as the bar itself.
+                    // (Both were circleBackground, so the round
+                    // circles were invisible inside the pill.)
+                    .background(popupBackground)
                     .padding(6.dp)
             ) {
                 others.forEach { option ->
