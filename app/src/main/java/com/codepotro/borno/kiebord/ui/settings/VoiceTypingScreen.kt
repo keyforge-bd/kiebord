@@ -291,11 +291,13 @@ fun VoiceTypingScreen(
                 }
             )
             SettingsRadioOption(
-                title = "Gemini",
-                subtitle = "Dictated text is sent to Gemini with your " +
-                    "API key (Settings > Translator). One request per " +
-                    "sentence; if Gemini/Groq quota ends, the " +
-                    "Pause/Yellow rules continue and the mic stays on.",
+                title = "Gemini / Groq",
+                subtitle = "Dictated text is sent with your API keys " +
+                    "(Settings > Translator). Gemini runs first; if its " +
+                    "limit ends, Groq takes over automatically, and " +
+                    "Gemini returns when the limit resets. If both " +
+                    "limits end, on-device punctuation continues and " +
+                    "the mic stays on.",
                 selected = preferences.voicePunctuationMode ==
                     KiebordPreferences.VOICE_PUNCTUATION_GEMINI,
                 position = GroupPosition.BOTTOM,
