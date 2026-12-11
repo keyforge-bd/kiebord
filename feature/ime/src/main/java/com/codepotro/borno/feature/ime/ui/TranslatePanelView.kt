@@ -463,7 +463,23 @@ fun TranslateHeaderView(
         geminiState = GeminiIndicatorState.Idle
     }
 
-    LaunchedEffect(input, effectiveSource, effectiveTarget, packReady, engine, appliedMode, regenCounter, isPasswordField, isIncognitoMode) {
+    // Pack finishing must not restart the effect below: packReady
+    // in its keys cancelled an in-flight Gemini/Groq request and
+    // sent a second identical one (wasted quota). This separate
+    // effect only fills in the on-device result; the cloud guard
+    // (geminiAppliedFor) keeps it from overwriting a cloud result.
+    LaunchedEffect(packReady) {
+        if (!packReady) return@LaunchedEffect
+        val text = input.trim()
+        if (text.isEmpty()) return@LaunchedEffect
+        if (!isAutoSource && source.code == target.code) return@LaunchedEffect
+        val appliedKey = "$appliedMode|${effectiveSource.code}>${effectiveTarget.code}|$text"
+        if (geminiAppliedFor != appliedKey) {
+            mlKitTranslate(text, appliedKey = appliedKey)
+        }
+    }
+
+    LaunchedEffect(input, effectiveSource, effectiveTarget, engine, appliedMode, regenCounter, isPasswordField, isIncognitoMode) {
         // Only the logo-tap run bypasses cache/debounce; later typing
         // keeps the quota saver.
         val isRegen = regenCounter != consumedRegen

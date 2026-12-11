@@ -266,5 +266,44 @@ class SandboxedClipboardManagerTest {
         manager.purgeExpiredClips()
         assertFalse(manager.clips.any { it.text == "Another old clip" })
     }
-}
 
+    @Test
+    fun testAddClipOverLoadCapRejected() {
+        // Bug hunt 2026-12-11: >100k clip showed in history then
+        // silently vanished on restart (load cap).
+        val manager = SandboxedClipboardManager(filesDir = tempFolder.root)
+        assertNull(manager.addClip("x".repeat(100_001)))
+        assertTrue(manager.clips.isEmpty())
+        assertNotNull(manager.addClip("x".repeat(100_000)))
+    }
+
+    @Test
+    fun testTogglePinCap() {
+        // Pinning past the import/load pinned cap silently dropped
+        // the oldest pinned clip on restart.
+        val manager = SandboxedClipboardManager(filesDir = tempFolder.root)
+        var last: ClipboardEntry? = null
+        for (i in 1..201) {
+            last = manager.addClip("clip $i", notifyQuickPaste = false)!!
+            manager.togglePin(last)
+        }
+        assertEquals(200, manager.clips.count { it.isPinned })
+        assertFalse(manager.clips.first { it.id == last!!.id }.isPinned)
+    }
+
+    @Test
+    fun testOversizedHistoryFileQuarantinedNotOverwritten() {
+        // Oversized file used to load as empty, then the next save
+        // overwrote the whole history permanently.
+        val storage = java.io.File(tempFolder.root, "kiebord_clipboard_v1.json")
+        storage.writeBytes(ByteArray(20 * 1024 * 1024 + 1))
+        val manager = SandboxedClipboardManager(filesDir = tempFolder.root)
+        assertTrue(manager.clips.isEmpty())
+        assertFalse(storage.exists())
+        assertTrue(
+            tempFolder.root.listFiles()!!.any {
+                it.name.startsWith("kiebord_clipboard_v1.json.quarantine-")
+            }
+        )
+    }
+}

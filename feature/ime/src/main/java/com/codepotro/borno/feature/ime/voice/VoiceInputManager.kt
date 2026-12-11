@@ -88,7 +88,17 @@ class VoiceInputManager(private val context: Context) {
      * finalize any pending partial, then recreate and keep
      * listening until the user stops.
      */
-    private fun armWatchdog(sessionId: Long, delayMs: Long) {
+    private fun armWatchdog(
+        sessionId: Long,
+        delayMs: Long,
+        // Hard cap on activity deferral: RMS callbacks keep
+        // arriving while the mic is open even when transcription
+        // has hung, so deferring on any activity deferred the
+        // hang restart forever. Progress callbacks (ready /
+        // beginning / partial / end) re-arm with a fresh cap.
+        hardDeadlineMs: Long =
+            System.currentTimeMillis() + delayMs + WATCHDOG_MAX_DEFERRAL_MS
+    ) {
         pendingWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
         val watchdog = Runnable {
             pendingWatchdogRunnable = null
@@ -97,10 +107,21 @@ class VoiceInputManager(private val context: Context) {
             // watchdog was armed prove the recognizer is alive —
             // silence with a live recognizer is not a hang, and
             // restarting here is what turned the mic off after a
-            // pause. Re-check shortly instead.
-            val sinceActivityMs = System.currentTimeMillis() - lastVoiceActivityMs
-            if (lastVoiceActivityMs > 0L && sinceActivityMs < WATCHDOG_ACTIVITY_MS) {
-                armWatchdog(sessionId, WATCHDOG_ACTIVITY_MS - sinceActivityMs)
+            // pause. Re-check shortly instead, but never past the
+            // hard deadline.
+            val nowMs = System.currentTimeMillis()
+            val sinceActivityMs = nowMs - lastVoiceActivityMs
+            if (lastVoiceActivityMs > 0L && sinceActivityMs < WATCHDOG_ACTIVITY_MS &&
+                nowMs < hardDeadlineMs
+            ) {
+                armWatchdog(
+                    sessionId,
+                    minOf(
+                        WATCHDOG_ACTIVITY_MS - sinceActivityMs,
+                        hardDeadlineMs - nowMs
+                    ).coerceAtLeast(250L),
+                    hardDeadlineMs
+                )
                 return@Runnable
             }
             logVoice("watchdog restart session=$sessionId")
@@ -337,9 +358,11 @@ class VoiceInputManager(private val context: Context) {
             override fun onReadyForSpeech(params: Bundle?) {
                 if (sessionId != activeSessionId || !isListeningActive) return
                 touchVoiceActivity()
-                // Session is alive: earlier restart-race/network
-                // failures must not accumulate across phrases.
-                consecutiveErrorCount = 0
+                // Do NOT reset the error count here: ready/beginning
+                // precede almost every failure, so resetting made
+                // the backoff always return its floor and a
+                // persistent failure restart-looped at minimum
+                // delay. Only a final result proves recovery.
                 armWatchdog(sessionId, WATCHDOG_SILENCE_MS)
                 _state.value = VoiceInputState.Listening("Speak now")
             }
@@ -347,7 +370,6 @@ class VoiceInputManager(private val context: Context) {
             override fun onBeginningOfSpeech() {
                 if (sessionId != activeSessionId || !isListeningActive) return
                 touchVoiceActivity()
-                consecutiveErrorCount = 0
                 armWatchdog(sessionId, WATCHDOG_SPEECH_MS)
                 _state.value = VoiceInputState.Listening("Listening...")
             }
@@ -535,6 +557,8 @@ class VoiceInputManager(private val context: Context) {
         private const val WATCHDOG_TRANSCRIBE_MS = 10_000L
         // Recognizer callback this recent = alive, not hung.
         private const val WATCHDOG_ACTIVITY_MS = 5_000L
+        // Max extra time activity may defer a watchdog restart.
+        private const val WATCHDOG_MAX_DEFERRAL_MS = 30_000L
 
         @Volatile
         private var activeManagerInstance: VoiceInputManager? = null

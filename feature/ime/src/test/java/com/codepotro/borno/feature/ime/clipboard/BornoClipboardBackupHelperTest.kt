@@ -146,5 +146,16 @@ class BornoClipboardBackupHelperTest {
         )
         assertTrue(items.isEmpty())
     }
-}
 
+    @Test
+    fun testTinyElementFloodReturnsEmptyNotOom() {
+        // Bug hunt 2026-12-11: byte cap passes, but millions of
+        // tiny JSON elements build a huge object tree (OOM is an
+        // Error, not caught). Node cap must reject it as invalid.
+        val flood = "[" + "0,".repeat(30_000) + "0]"
+        val items = BornoClipboardBackupHelper.parseBornoBackup(
+            ByteArrayInputStream(flood.toByteArray(StandardCharsets.UTF_8))
+        )
+        assertTrue(items.isEmpty())
+    }
+}

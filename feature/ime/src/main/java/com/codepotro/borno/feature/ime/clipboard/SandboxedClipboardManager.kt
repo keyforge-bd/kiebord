@@ -80,6 +80,11 @@ class SandboxedClipboardManager internal constructor(
 
     init {
         loadAutoDeletePolicyFromPrefs()
+        // Restore before the init sync below: the suppressed hash
+        // was memory-only, so a password copied from an unmarked
+        // password/incognito field entered plaintext history after
+        // an IME process restart (system clipboard survives it).
+        loadSuppressedClipFromPrefs()
         loadClipsFromDiskSync()
         // No purge here: policy may be stale until preferencesFlow's
         // first emission calls updateAutoDeletePolicy().
@@ -175,8 +180,7 @@ class SandboxedClipboardManager internal constructor(
                 // so entering a normal field later cannot capture it.
                 // A fresh copy of the same text gets a new timestamp and
                 // is captured normally.
-                suppressedClipHash = clipHash(trimmed)
-                suppressedClipTimestamp = clipTimestamp
+                rememberSuppressedClip(clipHash(trimmed), clipTimestamp)
                 return
             }
             if (suppressedClipHash == clipHash(trimmed) &&
@@ -184,8 +188,7 @@ class SandboxedClipboardManager internal constructor(
             ) return
 
             if (looksLikeApiKey(trimmed)) {
-                suppressedClipHash = clipHash(trimmed)
-                suppressedClipTimestamp = clipTimestamp
+                rememberSuppressedClip(clipHash(trimmed), clipTimestamp)
                 return
             }
 
@@ -232,6 +235,10 @@ class SandboxedClipboardManager internal constructor(
         if (captureSuppressed) return null
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return null
+        // Load/import cap is MAX_CLIP_CHARS: a longer clip (TextEdit
+        // copy-all) showed in history, then silently vanished on
+        // restart when load dropped it.
+        if (trimmed.length > MAX_CLIP_CHARS) return null
         if (looksLikeApiKey(trimmed)) return null
 
         val existingIndex = clips.indexOfFirst { it.text == trimmed }
@@ -270,7 +277,13 @@ class SandboxedClipboardManager internal constructor(
     fun togglePin(entry: ClipboardEntry) {
         val index = clips.indexOfFirst { it.id == entry.id }
         if (index >= 0) {
-            val updated = entry.copy(isPinned = !entry.isPinned)
+            // Import caps pinned at MAX_PINNED_CLIPS and load keeps
+            // only MAX_IMPORT_ITEMS + 50 entries: pinning past the
+            // cap silently dropped the oldest pinned on restart.
+            if (!clips[index].isPinned &&
+                clips.count { it.isPinned } >= MAX_PINNED_CLIPS
+            ) return
+            val updated = clips[index].copy(isPinned = !clips[index].isPinned)
             clips[index] = updated
             saveClipsToDisk()
         }
@@ -335,8 +348,16 @@ class SandboxedClipboardManager internal constructor(
         // never enter plaintext history, and unpinned OTPs from a
         // backup are stale by definition (import refreshed their
         // timestamp, giving them a new 5 minutes / pinned forever).
+        var importTotalChars = 0
         val cappedItems = items.take(MAX_IMPORT_ITEMS)
             .filter { it.text.trim().length <= MAX_CLIP_CHARS }
+            // 200 pinned + 50 unpinned at 100k chars each is ~25M
+            // chars: the saved JSON exceeded the 20MB load cap and
+            // the whole history loaded as empty on next start.
+            .filter {
+                importTotalChars += it.text.trim().length
+                importTotalChars <= MAX_IMPORT_TOTAL_CHARS
+            }
             .filter { !looksLikeApiKey(it.text.trim()) }
             .filter { it.isPinned || !isPotentialOtp(it.text.trim()) }
         if (replaceExisting) {
@@ -517,6 +538,29 @@ class SandboxedClipboardManager internal constructor(
         return dps.getSharedPreferences("kiebord_fast_cache", Context.MODE_PRIVATE)
     }
 
+    // Hash + clip timestamp only, never the text: persisted so the
+    // suppression survives process death / reboot, when the init
+    // sync would otherwise capture the still-current system clip
+    // before any editor gate is known.
+    private fun rememberSuppressedClip(hash: String, timestamp: Long) {
+        suppressedClipHash = hash
+        suppressedClipTimestamp = timestamp
+        try {
+            fastCachePrefs()?.edit()
+                ?.putString("suppressed_clip_hash", hash)
+                ?.putLong("suppressed_clip_timestamp", timestamp)
+                ?.apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun loadSuppressedClipFromPrefs() {
+        try {
+            val prefs = fastCachePrefs() ?: return
+            suppressedClipHash = prefs.getString("suppressed_clip_hash", null)
+            suppressedClipTimestamp = prefs.getLong("suppressed_clip_timestamp", 0L)
+        } catch (_: Exception) {}
+    }
+
     fun updateAutoDeletePolicy(enabled: Boolean, durationHours: Int) {
         val clamped = durationHours.coerceIn(1, 48)
         autoDeleteRecentClipsEnabled = enabled
@@ -650,11 +694,27 @@ class SandboxedClipboardManager internal constructor(
         }
     }
 
+    /** Move an unloadable history file aside instead of destroying it. */
+    private fun quarantineStorageFile() {
+        try {
+            val aside = File(
+                filesDir,
+                "kiebord_clipboard_v1.json.quarantine-${System.currentTimeMillis()}"
+            )
+            storageFile.renameTo(aside)
+        } catch (_: Exception) {}
+    }
+
     @Suppress("UNCHECKED_CAST")
     private fun loadClipsFromDiskSync() {
         try {
             if (!storageFile.exists()) return
-            if (storageFile.length() > MAX_STORAGE_BYTES) return
+            if (storageFile.length() > MAX_STORAGE_BYTES) {
+                // Never start empty over an oversized file: the next
+                // save would overwrite the whole history for good.
+                quarantineStorageFile()
+                return
+            }
             val jsonStr = storageFile.inputStream().use { input ->
                 val out = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
@@ -669,7 +729,11 @@ class SandboxedClipboardManager internal constructor(
                 out.toString(Charsets.UTF_8.name())
             }
             if (jsonStr.isBlank()) return
-            val parsed = BornoClipboardBackupHelper.MiniJson.parse(jsonStr) as? List<Map<String, Any?>> ?: return
+            val parsed = BornoClipboardBackupHelper.MiniJson.parse(jsonStr) as? List<Map<String, Any?>>
+            if (parsed == null) {
+                quarantineStorageFile()
+                return
+            }
             val loaded = mutableListOf<ClipboardEntry>()
             for (map in parsed) {
                 val id = (map["id"] as? String)?.takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString()
@@ -704,6 +768,7 @@ class SandboxedClipboardManager internal constructor(
         private const val MAX_PINNED_CLIPS = 200
         private const val MAX_CLIP_CHARS = 100_000
         private const val MAX_STORAGE_BYTES = 20L * 1024 * 1024
+        private const val MAX_IMPORT_TOTAL_CHARS = 5_000_000
 
         @Volatile
         private var instance: SandboxedClipboardManager? = null

@@ -1051,5 +1051,21 @@ class VoicePunctuationTest {
                 VoiceRestartPolicy.ERROR_SPEECH_TIMEOUT, 99
             )
         )
+        // Bug hunt 2026-12-11: language errors retrying the same
+        // intent looped every ~400ms; they get a long floor and
+        // still escalate (error count no longer resets on
+        // ready/beginning, only on a final result).
+        assertTrue(
+            VoiceRestartPolicy.restartDelayMs(
+                VoiceRestartPolicy.ERROR_LANGUAGE_NOT_SUPPORTED, 1
+            ) >= 4000L
+        )
+        assertTrue(
+            VoiceRestartPolicy.restartDelayMs(
+                VoiceRestartPolicy.ERROR_LANGUAGE_UNAVAILABLE, 5
+            ) > VoiceRestartPolicy.restartDelayMs(
+                VoiceRestartPolicy.ERROR_LANGUAGE_UNAVAILABLE, 1
+            )
+        )
     }
 }

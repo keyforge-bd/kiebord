@@ -167,6 +167,8 @@ object BornoClipboardBackupHelper {
      * Avoids stub issues in unit tests and runs reliably across all Android platforms.
      */
     internal object MiniJson {
+        private const val MAX_NODES = 20_000
+
         fun parse(json: String): Any? {
             val src = json.trim()
             if (src.isEmpty()) return null
@@ -177,6 +179,7 @@ object BornoClipboardBackupHelper {
         private class StringParser(private val s: String) {
             private var idx = 0
             private var depth = 0
+            private var nodes = 0
 
             private fun skipWhitespace() {
                 while (idx < s.length && s[idx].isWhitespace()) {
@@ -185,6 +188,13 @@ object BornoClipboardBackupHelper {
             }
 
             fun parseValue(): Any? {
+                // Byte cap alone does not bound memory: a 20MB file
+                // of tiny elements ([0,0,...]) builds ~10M boxed
+                // objects and OOMs (Error, uncatchable by callers).
+                // Legit history/backup is a few thousand nodes.
+                if (++nodes > MAX_NODES) {
+                    throw IllegalStateException("JSON node limit exceeded")
+                }
                 skipWhitespace()
                 if (idx >= s.length) return null
                 // Crafted backup of nested brackets recursed until

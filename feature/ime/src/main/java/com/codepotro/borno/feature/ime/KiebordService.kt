@@ -703,12 +703,19 @@ class KiebordService : InputMethodService() {
                 // Translator voice gets the same dari/koma/prosno as
                 // normal voice typing; raw transcript bypassed it.
                 if (sink != null) sink(translatorVoiceTracker.punctuateSegment(text, false), false)
-                else applyVoiceEdit(voiceSessionTracker.onPartialResult(text, ::readTextBeforeCursorForVoice))
+                else if (currentInputConnection == null) {
+                    // No editor: tracker state must not advance for
+                    // an edit that cannot land, or the next field
+                    // gets a duplication / blind delete.
+                    voiceSessionTracker.reset()
+                } else applyVoiceEdit(voiceSessionTracker.onPartialResult(text, ::readTextBeforeCursorForVoice))
             }
             onFinalResult = { text ->
                 val sink = translatorVoiceSink
                 if (sink != null) sink(translatorVoiceTracker.punctuateSegment(text, true), true)
-                else {
+                else if (currentInputConnection == null) {
+                    voiceSessionTracker.reset()
+                } else {
                     applyVoiceEdit(voiceSessionTracker.onFinalResult(text, ::readTextBeforeCursorForVoice))
                     updateSuggestions()
                 }

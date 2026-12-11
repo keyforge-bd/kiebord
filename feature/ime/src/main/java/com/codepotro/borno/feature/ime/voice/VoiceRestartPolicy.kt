@@ -103,6 +103,13 @@ internal object VoiceRestartPolicy {
             error == ERROR_NETWORK || error == ERROR_NETWORK_TIMEOUT ||
                 error == ERROR_SERVER ->
                 maxOf(1200L, backoffMs(consecutiveFailures))
+            // Retrying the identical intent cannot fix an
+            // unsupported/unavailable language quickly; space
+            // retries out instead of looping every ~400ms. The
+            // mic still stays on until the user stops it.
+            error == ERROR_LANGUAGE_NOT_SUPPORTED ||
+                error == ERROR_LANGUAGE_UNAVAILABLE ->
+                maxOf(4000L, backoffMs(consecutiveFailures))
             else -> backoffMs(consecutiveFailures)
         }
 
