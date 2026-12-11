@@ -1865,7 +1865,7 @@ class KiebordService : InputMethodService() {
                 else -> null
             }
             undoPillAction = action
-            undoPillUntilMs = if (action != null) SystemClock.uptimeMillis() + 1000L else 0L
+            undoPillUntilMs = if (action != null) SystemClock.uptimeMillis() + 3000L else 0L
         }
     }
 
@@ -1909,14 +1909,21 @@ class KiebordService : InputMethodService() {
         historyBaseline = null
         val after = historySnapshot() ?: return result
         val op = EditHistory.diff(base, after) ?: run {
-            if (!showPill) clearUndoPill()
+            // Long-press delete records each step during the hold, so
+            // at release there is no new diff — still show the pill.
+            if (showPill) publishHistory(showPill = true, pillAction = "UNDO")
+            else clearUndoPill()
             return result
         }
         val now = SystemClock.uptimeMillis()
         if (now - lastHistoryRecordMs > 4000L) editHistory.breakBurst()
         if (editHistory.record(op)) {
             lastHistoryRecordMs = now
-            if (showPill) publishHistory(showPill = true, pillAction = "UNDO")
+            // Batch delete/paste/cut always; also a word-sized delete
+            // or a longer insert from any path, so the pill is not
+            // limited to swipe/fast-delete only.
+            if (showPill || op.deleted.length >= 3 || op.inserted.length >= 12)
+                publishHistory(showPill = true, pillAction = "UNDO")
             else {
                 // A fresh edit (typing etc.) dismisses the pill.
                 clearUndoPill()
