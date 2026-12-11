@@ -406,12 +406,19 @@ class SandboxedClipboardManager internal constructor(
             // 200 pinned + 50 unpinned at 100k chars each is ~25M
             // chars: the saved JSON exceeded the 20MB load cap and
             // the whole history loaded as empty on next start.
-            .filter {
-                importTotalChars += it.text.trim().length
-                importTotalChars <= MAX_IMPORT_TOTAL_CHARS
-            }
             .filter { !looksLikeApiKey(it.text.trim()) }
             .filter { !isPotentialOtp(it.text.trim()) } // OTP session-only, pinned or not
+            .filter {
+                // Charge only items actually kept: charging a dropped
+                // over-budget clip pushed the cumulative total past
+                // the cap for good, silently dropping every later
+                // clip in the backup however small.
+                val len = it.text.trim().length
+                if (importTotalChars + len <= MAX_IMPORT_TOTAL_CHARS) {
+                    importTotalChars += len
+                    true
+                } else false
+            }
         if (replaceExisting) {
             clips.clear()
             quickPasteClip = null

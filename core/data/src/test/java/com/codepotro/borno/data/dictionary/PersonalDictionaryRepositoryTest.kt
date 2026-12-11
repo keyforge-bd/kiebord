@@ -335,6 +335,31 @@ class PersonalDictionaryRepositoryTest {
     }
 
     @Test
+    fun testOwnExportRoundTripOver10kEntries() = runBlocking {
+        // Own backup writes every entry twice (db.data + entries);
+        // the pre-parse "word"-key cap used to reject >10k entries,
+        // so a 10,001-entry dictionary could not re-import its own
+        // export and loaded empty on restart.
+        val repo = PersonalDictionaryRepository(tempFolder.newFolder("a"))
+        val json = (1..10_001).joinToString(",", "[", "]") {
+            "{\"word\":\"w$it\",\"language\":\"en\"}"
+        }
+        val imported = repo.importFromJson(
+            ByteArrayInputStream(json.toByteArray(StandardCharsets.UTF_8))
+        )
+        assertTrue(imported.isSuccess)
+        assertEquals(10_001, imported.getOrThrow().importedCount)
+
+        val out = ByteArrayOutputStream()
+        assertTrue(repo.exportToBornopdb(out).isSuccess)
+
+        val repo2 = PersonalDictionaryRepository(tempFolder.newFolder("b"))
+        val reimported = repo2.importFromJson(ByteArrayInputStream(out.toByteArray()))
+        assertTrue(reimported.isSuccess)
+        assertEquals(10_001, reimported.getOrThrow().importedCount)
+    }
+
+    @Test
     fun testImportRejectsTooManyEntries() = runBlocking {
         val repo = PersonalDictionaryRepository(tempFolder.root)
         val tsv = (1..20_001).joinToString("\n") { "word$it\ts$it\ten" }

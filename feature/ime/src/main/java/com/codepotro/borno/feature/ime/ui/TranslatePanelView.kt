@@ -508,7 +508,11 @@ fun TranslateHeaderView(
         }
     }
 
-    LaunchedEffect(input, effectiveSource, effectiveTarget, engine, appliedMode, regenCounter, isPasswordField, isIncognitoMode) {
+    // sessionKey/geminiModel/groqModel must be keys: keep-open field
+    // switch (or returning from Settings with a fixed key/model) left
+    // the in-flight result discarded by the session guard below with
+    // the indicator stuck on Working and no retry for the same text.
+    LaunchedEffect(input, effectiveSource, effectiveTarget, engine, appliedMode, regenCounter, isPasswordField, isIncognitoMode, sessionKey, geminiModel, groqModel) {
         val requestSession = sessionKey
         if (sensitiveEditor) {
             // No translation/composing into password/incognito.
@@ -595,7 +599,7 @@ fun TranslateHeaderView(
         // Each provider uses ONLY its own saved model (shared field made
         // Groq/Gemini overwrite each other).
         val providerModel = resolveProviderModel(effectiveEngine, geminiModel, groqModel)
-        val providerCacheKey = providerCacheKey(effectiveEngine, providerModel, geminiAppliedKey)
+        val providerCacheKey = providerCacheKey(engine, effectiveEngine, providerModel, geminiAppliedKey)
         activeProvider = effectiveEngine
         if (geminiKey == null) {
             // Always explain the amber indicator, even when the on-device
@@ -615,8 +619,14 @@ fun TranslateHeaderView(
         // keystroke. Sentence end (space/punctuation) triggers sooner.
         // Logo-tap regenerate: immediate, no debounce.
         if (!isRegen) delay(if (input.lastOrNull() in listOf(' ', '.', '!', '?', '।', ',') || text.lastOrNull() in listOf('.', '!', '?', '।', ',')) 450 else 900)
-        if (currentInput.trim() != text) return@LaunchedEffect
-        if (currentSession != requestSession || currentSensitive) return@LaunchedEffect
+        if (currentInput.trim() != text || currentSession != requestSession || currentSensitive) {
+            // Discarded run must not leave the indicator on Working;
+            // the superseding effect run sets its own state.
+            if (isActive && geminiState == GeminiIndicatorState.Working) {
+                geminiState = GeminiIndicatorState.Idle
+            }
+            return@LaunchedEffect
+        }
         busy = true
         val geminiT0 = System.currentTimeMillis()
         var resultCacheKey = providerCacheKey
@@ -662,16 +672,18 @@ fun TranslateHeaderView(
                         // not the failed primary's key.
                         val fbEngine = if (effectiveEngine == "groq") "gemini" else "groq"
                         resultCacheKey = providerCacheKey(
-                            fbEngine, resolveProviderModel(fbEngine, geminiModel, groqModel), geminiAppliedKey)
+                            fbEngine, fbEngine, resolveProviderModel(fbEngine, geminiModel, groqModel), geminiAppliedKey)
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Throwable) {}
         }
-        if (currentInput.trim() != text) return@LaunchedEffect
-        if (currentSession != requestSession || currentSensitive) {
+        if (currentInput.trim() != text || currentSession != requestSession || currentSensitive) {
             busy = false
+            if (isActive && geminiState == GeminiIndicatorState.Working) {
+                geminiState = GeminiIndicatorState.Idle
+            }
             return@LaunchedEffect
         }
         busy = false
@@ -1347,9 +1359,12 @@ internal fun resolveProviderModel(engine: String, geminiModel: String, groqModel
             .takeIf { it.startsWith("gemini-") } ?: "gemini-3.5-flash-lite"
     }
 
-/** Cache never serves one provider/model's result for another. */
-internal fun providerCacheKey(engine: String, model: String, baseKey: String): String =
-    "$engine|$model|$baseKey"
+/** Cache never serves one provider/model's result for another.
+ *  The requested engine is part of the key too: an Auto-mode fallback
+ *  result dual-written under the failed primary's key must not be
+ *  served later to a single-provider ("Groq only") lookup. */
+internal fun providerCacheKey(requestedEngine: String, engine: String, model: String, baseKey: String): String =
+    "$requestedEngine>$engine|$model|$baseKey"
 
 /** Groq-style orange circular swirl drawn as vector arcs. */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawGroqSwirl(color: Color) {

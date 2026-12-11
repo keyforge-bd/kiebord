@@ -473,10 +473,14 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
             // Typed decode materialises every entry before the
             // post-parse cap can run (~1M tiny objects in 20MB).
             // Each real entry carries a "word" key; count first.
+            // Our own backup/store writes every entry TWICE
+            // (db.data + entries), so the pre-count cap must allow
+            // 2x or a >10k dictionary failed its own re-import and
+            // loaded empty on restart, then got overwritten.
             var wordKeys = 0
             var scan = trimmed.indexOf("\"word\"")
             while (scan >= 0) {
-                if (++wordKeys > MAX_ENTRIES) {
+                if (++wordKeys > 2 * MAX_ENTRIES) {
                     throw IllegalArgumentException("Too many dictionary entries")
                 }
                 scan = trimmed.indexOf("\"word\"", scan + 6)
@@ -719,6 +723,19 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
                 }
                 notifyStateChanged()
             } catch (_: Throwable) {
+                // Unparseable store: quarantine it aside instead of
+                // leaving it in place, or the next save (loadComplete
+                // is set in finally) overwrites the only copy of the
+                // user's dictionary with the empty in-memory state.
+                try {
+                    if (generation == loadGeneration && storageFile.exists() &&
+                        storageFile.length() > 0
+                    ) {
+                        storageFile.renameTo(
+                            File(baseDir, "personal_dict_data.json.corrupt-${System.currentTimeMillis()}")
+                        )
+                    }
+                } catch (_: Throwable) {}
             } finally {
                 loadComplete = true
             }

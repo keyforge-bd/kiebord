@@ -613,6 +613,21 @@ fun ClipboardManagerScreen(
     }
 
     val allClips = clipboardManager.clips
+
+    // OTP 5-minute expiry had no timer on this screen (the keyboard
+    // panel already has one): leaving Manage Clips open kept an OTP
+    // visible indefinitely, and tapping it re-copied it with a fresh
+    // timestamp, resurrecting it for another 5 minutes. Wake at the
+    // nearest unpinned OTP expiry and purge.
+    LaunchedEffect(allClips.toList()) {
+        val now = System.currentTimeMillis()
+        val nextExpiry = allClips.filter { it.isOtp && !it.isPinned }
+            .minOfOrNull { it.timestamp + 5 * 60 * 1000L }
+        if (nextExpiry != null) {
+            kotlinx.coroutines.delay((nextExpiry - now).coerceAtLeast(0L) + 50L)
+            clipboardManager.purgeExpiredClips()
+        }
+    }
     val searchedClips = if (searchQuery.isBlank()) {
         allClips.toList()
     } else {

@@ -47,12 +47,18 @@ class ProviderModelConflictTest {
     fun cacheKeyDiffersPerProviderAndModel() {
         val base = "idiomatic|bn>en|hello"
         assertNotEquals(
-            providerCacheKey("groq", "openai/gpt-oss-20b", base),
-            providerCacheKey("gemini", "gemini-3.5-flash-lite", base)
+            providerCacheKey("groq", "groq", "openai/gpt-oss-20b", base),
+            providerCacheKey("gemini", "gemini", "gemini-3.5-flash-lite", base)
         )
         assertNotEquals(
-            providerCacheKey("groq", "openai/gpt-oss-20b", base),
-            providerCacheKey("groq", "openai/gpt-oss-120b", base)
+            providerCacheKey("groq", "groq", "openai/gpt-oss-20b", base),
+            providerCacheKey("groq", "groq", "openai/gpt-oss-120b", base)
+        )
+        // Auto-mode fallback dual-write (auto>groq) must never serve
+        // a Groq-only lookup: that result came from Gemini.
+        assertNotEquals(
+            providerCacheKey("auto", "groq", "openai/gpt-oss-20b", base),
+            providerCacheKey("groq", "groq", "openai/gpt-oss-20b", base)
         )
     }
 }

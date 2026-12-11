@@ -500,6 +500,9 @@ class ThemeRepository private constructor(private val context: Context) {
                                 val updatedImg = currentImg?.copy(imagePath = savedImagePath)
                                     ?: ImageBackgroundSpec(imagePath = savedImagePath)
                                 spec = spec.copy(
+                                    // Strip base64 once materialised: persisting it
+                                    // re-saved a new JPEG every restart (orphan leak).
+                                    backgroundImageBase64 = null,
                                     background = spec.background.copy(image = updatedImg)
                                 )
                             }
@@ -539,6 +542,9 @@ class ThemeRepository private constructor(private val context: Context) {
                             val updatedImg = currentImg?.copy(imagePath = savedImagePath)
                                 ?: ImageBackgroundSpec(imagePath = savedImagePath)
                             spec = spec.copy(
+                                // Strip base64 once materialised: persisting it
+                                // re-saved a new JPEG every restart (orphan leak).
+                                backgroundImageBase64 = null,
                                 background = spec.background.copy(image = updatedImg)
                             )
                         }
@@ -599,30 +605,42 @@ class ThemeRepository private constructor(private val context: Context) {
     }
 
     fun importTheme(jsonContent: String): Result<List<ThemeOptionItem>> {
-        val parseResult = parseThemeFile(jsonContent)
+        // Parse into a sink: parsing straight into live richThemes
+        // meant a failed import (invalid id, write error) still left
+        // the new spec live in-session, and re-import truncated the
+        // existing theme file in place before success was known.
+        val sink = mutableMapOf<String, KeyboardThemeSpec>()
+        val parseResult = parseThemeFile(jsonContent, sink)
         return parseResult.mapCatching { list ->
-            val importedItems = mutableListOf<ThemeOptionItem>()
-            for (parsedDef in list) {
+            // Validate every id before writing/committing anything.
+            val prepared = list.map { parsedDef ->
                 var def = parsedDef
-                var richSpec = richThemes[def.id]
+                var richSpec = sink[def.id]
                 val importId = importIdFor(def.id)
                 if (importId != def.id) {
-                    // Undo the parse-time overwrite of the bundled spec.
-                    val bundled = bundledThemes[def.id]
-                    if (bundled != null) richThemes[def.id] = bundled.toKeyboardThemeSpec()
-                    else richThemes.remove(def.id)
-                    schemeCache.remove(def.id)
                     def = def.copy(id = importId)
                     richSpec = richSpec?.copy(id = importId)
-                    if (richSpec != null) richThemes[importId] = richSpec
                 }
-                val versionTag = if (richSpec?.schemaVersion == 2) "v2" else "v1"
                 val file = requireNotNull(safeThemeChild("${def.id}.bornotheme")) { "Invalid theme id: ${def.id}" }
-                if (richSpec != null) {
-                    file.writeText(json.encodeToString(KeyboardThemeSpec.serializer(), richSpec.copy(schemaVersion = 2)), Charsets.UTF_8)
+                Triple(def, richSpec, file)
+            }
+            val importedItems = mutableListOf<ThemeOptionItem>()
+            for ((def, richSpec, file) in prepared) {
+                val versionTag = if (richSpec?.schemaVersion == 2) "v2" else "v1"
+                val content = if (richSpec != null) {
+                    json.encodeToString(KeyboardThemeSpec.serializer(), richSpec.copy(schemaVersion = 2))
                 } else {
-                    file.writeText(json.encodeToString(CustomThemeDef.serializer(), def), Charsets.UTF_8)
+                    json.encodeToString(CustomThemeDef.serializer(), def)
                 }
+                // Temp + rename: a kill/disk-full mid-write must not
+                // corrupt the previously working theme file.
+                val tmp = File(file.parentFile, file.name + ".tmp")
+                tmp.writeText(content, Charsets.UTF_8)
+                if (!tmp.renameTo(file)) {
+                    tmp.copyTo(file, overwrite = true)
+                    tmp.delete()
+                }
+                if (richSpec != null) richThemes[def.id] = richSpec
                 customThemes[def.id] = def
                 val scheme = richSpec?.toKeyboardColorScheme() ?: def.toKeyboardColorScheme()
                 schemeCache[def.id] = scheme
