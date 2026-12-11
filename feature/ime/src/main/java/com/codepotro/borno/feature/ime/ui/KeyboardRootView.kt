@@ -496,6 +496,7 @@ fun KeyboardRootView(
     vibrationEnabled: Boolean = true,
     voiceInputState: VoiceInputState = VoiceInputState.Idle,
     voicePunctuationStatus: String = "",
+    voicePunctuationProvider: String = "",
     onStartVoiceTyping: () -> Unit = {},
     onDismissVoiceTyping: () -> Unit = {},
     voiceTypingEnabled: Boolean = true,
@@ -2756,6 +2757,7 @@ fun KeyboardRootView(
             PanelAnimatedVisibility(visible = voiceListening) {
                 SpeakNowBar(
                     statusText = voicePunctuationStatus.ifEmpty { lastVoiceStatus },
+                    provider = voicePunctuationProvider,
                     colorScheme = colorScheme,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -4547,6 +4549,7 @@ fun GestureTrailOverlay(
 @Composable
 private fun SpeakNowBar(
     statusText: String,
+    provider: String = "",
     colorScheme: KeyboardColorScheme,
     modifier: Modifier = Modifier,
     languageLabel: String,
@@ -4586,6 +4589,36 @@ private fun SpeakNowBar(
             fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
             modifier = Modifier.weight(1f), textAlign = TextAlign.Center
         )
+        // Provider icon like translator: Gemini sparkle / Groq swirl;
+        // on-device shows none. Updates on quota fallback via state.
+        if (provider == "gemini" || provider == "groq") {
+            androidx.compose.foundation.Canvas(Modifier.size(20.dp)) {
+                if (provider == "groq") {
+                    val r = size.minDimension / 2f
+                    drawArc(Color(0xFFF55036), -40f, 300f, false,
+                        topLeft = Offset(center.x - r * 0.76f, center.y - r * 0.76f),
+                        size = Size(r * 1.52f, r * 1.52f),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(r * 0.30f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                    drawArc(Color(0xFFF55036), 120f, 260f, false,
+                        topLeft = Offset(center.x - r * 0.40f, center.y - r * 0.40f),
+                        size = Size(r * 0.80f, r * 0.80f),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(r * 0.26f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                    drawCircle(Color(0xFFF55036), r * 0.16f, center)
+                } else {
+                    val sz = size.minDimension; val c = sz / 2f; val inner = sz * 0.16f
+                    val path = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(c, 0f)
+                        quadraticBezierTo(c + inner, c - inner, sz, c)
+                        quadraticBezierTo(c + inner, c + inner, c, sz)
+                        quadraticBezierTo(c - inner, c + inner, 0f, c)
+                        quadraticBezierTo(c - inner, c - inner, c, 0f)
+                        close()
+                    }
+                    drawPath(path, brush = Brush.linearGradient(
+                        listOf(Color(0xFF4285F4), Color(0xFF9B72CB), Color(0xFFD96570))))
+                }
+            }
+        }
         Box(
             Modifier.padding(end = 4.dp).size(34.dp).clip(CircleShape)
                 .background(colorScheme.accentColor)

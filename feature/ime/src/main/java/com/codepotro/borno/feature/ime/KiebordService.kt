@@ -148,6 +148,7 @@ class KiebordService : InputMethodService() {
     private var translatorVoiceSink: ((String, Boolean, Boolean) -> Unit)? = null
     private lateinit var geminiVoicePunctuator: GeminiVoicePunctuator
     private var voicePunctuationStatus by mutableStateOf("")
+    private var voicePunctuationProvider by mutableStateOf("")
     private var pendingGeminiRevisions = 0
     private var lastTranslatorComposingText: String = ""
     private var composingCursorOffset: Int = 0
@@ -1245,6 +1246,7 @@ class KiebordService : InputMethodService() {
                     vibrationEnabled = preferencesState.vibrateOnKeypress,
                     voiceInputState = voiceInputState,
                     voicePunctuationStatus = voicePunctuationStatus,
+                    voicePunctuationProvider = voicePunctuationProvider,
                     onStartVoiceTyping = {
                         // Password/incognito: dictation would send audio to
                         // the recognizer and commit into a sensitive field.
@@ -1253,6 +1255,11 @@ class KiebordService : InputMethodService() {
                         lastGestureCommittedWord = ""
                         isGestureAlternativeActive = false
                         voiceSessionTracker.reset()
+                        voicePunctuationProvider =
+                            if (preferencesState.voicePunctuationMode ==
+                                KiebordPreferences.VOICE_PUNCTUATION_GEMINI
+                            ) "gemini" else ""
+                        voicePunctuationStatus = ""
                         // Yellow mode only: load the Bangla
                         // punctuation model in the background while
                         // the user speaks; if it is not ready by the
@@ -1643,6 +1650,8 @@ class KiebordService : InputMethodService() {
                     preferencesState.translatorGeminiModel,
                     preferencesState.translatorGroqModel
                 )
+                voicePunctuationProvider =
+                    if (result.provider == "ondevice") "" else result.provider
                 if (result.status.isNotEmpty()) {
                     voicePunctuationStatus = result.status
                     launch {

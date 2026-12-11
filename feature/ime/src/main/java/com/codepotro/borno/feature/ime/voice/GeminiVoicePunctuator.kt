@@ -24,23 +24,23 @@ internal class VoicePunctuationQuotaGuard(
     private val cacheTtlMs: Long = 10 * 60 * 1000L,
     private val maxCache: Int = 64
 ) {
-    private data class Entry(val candidate: String?, val atMs: Long)
+    private data class Entry(val candidate: String?, val atMs: Long, val provider: String = "ondevice")
 
     private val cache = LinkedHashMap<String, Entry>()
     private var geminiCooldownUntil = 0L
     private var groqCooldownUntil = 0L
 
-    fun cached(raw: String, nowMs: Long): Pair<Boolean, String?> {
-        val e = cache[raw] ?: return false to null
+    fun cached(raw: String, nowMs: Long): Triple<Boolean, String?, String> {
+        val e = cache[raw] ?: return Triple(false, null, "ondevice")
         if (nowMs - e.atMs > cacheTtlMs) {
             cache.remove(raw)
-            return false to null
+            return Triple(false, null, "ondevice")
         }
-        return true to e.candidate
+        return Triple(true, e.candidate, e.provider)
     }
 
-    fun remember(raw: String, candidate: String?, nowMs: Long) {
-        cache[raw] = Entry(candidate, nowMs)
+    fun remember(raw: String, candidate: String?, nowMs: Long, provider: String = "ondevice") {
+        cache[raw] = Entry(candidate, nowMs, provider)
         while (cache.size > maxCache) cache.remove(cache.keys.first())
     }
 
@@ -66,7 +66,7 @@ internal class VoicePunctuationQuotaGuard(
  */
 class GeminiVoicePunctuator(private val context: Context) {
 
-    data class Result(val candidate: String?, val status: String)
+    data class Result(val candidate: String?, val status: String, val provider: String = "ondevice")
 
     private val guard = VoicePunctuationQuotaGuard()
 
@@ -77,20 +77,22 @@ class GeminiVoicePunctuator(private val context: Context) {
     ): Result = withContext(Dispatchers.IO) {
         val text = raw.trim()
         if (text.isEmpty() || text.length > MAX_CHARS) {
-            return@withContext Result(null, "")
+            return@withContext Result(null, "", "ondevice")
         }
         val now = System.currentTimeMillis()
-        val (hit, cachedCandidate) = guard.cached(text, now)
+        val (hit, cachedCandidate, cachedProvider) = guard.cached(text, now)
         if (hit) {
             DebugLog.log(context, "voice punct cache hit, no request")
             return@withContext Result(
                 cachedCandidate,
-                if (cachedCandidate != null) "" else STATUS_FALLBACK
+                if (cachedCandidate != null) "" else STATUS_FALLBACK,
+                cachedProvider
             )
         }
 
         var status = STATUS_FALLBACK
         var candidate: String? = null
+        var provider = "ondevice"
 
         val geminiKey = try { GeminiKeyStore.load(context) } catch (_: Throwable) { null }
         if (!geminiKey.isNullOrBlank() && guard.geminiAllowed(now)) {
@@ -103,7 +105,7 @@ class GeminiVoicePunctuator(private val context: Context) {
                     if (candidate != null) "OK ${System.currentTimeMillis() - t0}ms"
                     else "FAIL $error ${System.currentTimeMillis() - t0}ms"
             )
-            if (candidate != null) status = ""
+            if (candidate != null) { status = ""; provider = "gemini" }
             if (error.contains("429")) {
                 guard.geminiQuotaHit(System.currentTimeMillis())
                 status = STATUS_GEMINI_QUOTA_GROQ
@@ -130,6 +132,7 @@ class GeminiVoicePunctuator(private val context: Context) {
                         if (candidate != null) "OK ${System.currentTimeMillis() - t0}ms"
                         else "FAIL $error ${System.currentTimeMillis() - t0}ms"
                 )
+                if (candidate != null) provider = "groq"
                 if (error.contains("429")) {
                     guard.groqQuotaHit(System.currentTimeMillis())
                 }
@@ -143,8 +146,8 @@ class GeminiVoicePunctuator(private val context: Context) {
             }
         }
 
-        guard.remember(text, candidate, System.currentTimeMillis())
-        Result(candidate, status)
+        guard.remember(text, candidate, System.currentTimeMillis(), provider)
+        Result(candidate, status, provider)
     }
 
     private fun validated(raw: String, out: String): String? {

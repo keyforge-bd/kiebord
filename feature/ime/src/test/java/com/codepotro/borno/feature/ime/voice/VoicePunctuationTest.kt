@@ -1162,9 +1162,9 @@ class VoicePunctuationTest {
         guard.geminiQuotaHit(0)
         assertEquals(false, guard.geminiAllowed(999))
         assertTrue(guard.geminiAllowed(1000))
-        guard.remember("একই বাক্য", "একই বাক্য।", 0)
-        assertEquals(true to "একই বাক্য।", guard.cached("একই বাক্য", 100))
-        assertEquals(false to null, guard.cached("একই বাক্য", 600))
+        guard.remember("একই বাক্য", "একই বাক্য।", 0, "groq")
+        assertEquals(Triple(true, "একই বাক্য।", "groq"), guard.cached("একই বাক্য", 100))
+        assertEquals(Triple(false, null, "ondevice"), guard.cached("একই বাক্য", 600))
         guard.groqQuotaHit(0)
         assertEquals(false, guard.groqAllowed(10))
     }
