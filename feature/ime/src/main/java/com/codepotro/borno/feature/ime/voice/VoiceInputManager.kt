@@ -23,9 +23,19 @@ import java.util.Locale
  */
 sealed class VoiceInputState {
     data object Idle : VoiceInputState()
-    data class Listening(val statusText: String = "Speak now", val rmsDb: Float = 0f) : VoiceInputState()
+    data class Listening(val statusText: String = "Speak now", val rmsDb: Float = -2f) : VoiceInputState()
     data class Error(val message: String) : VoiceInputState()
 }
+
+/**
+ * SpeechRecognizer RMS is roughly -2 dB (silence) to 10 dB
+ * (loud speech). Map it to 0..1 for the voice-bar waveform so
+ * the user can see how strongly the mic is picking up speech.
+ * Values outside the range (some recognizers report wider)
+ * clamp instead of overflowing the bars.
+ */
+fun voiceWaveformLevel(rmsDb: Float): Float =
+    ((rmsDb + 2f) / 12f).coerceIn(0f, 1f)
 
 /**
  * Manages Google Speech Recognizer lifecycle, continuous listening, locale mapping,
