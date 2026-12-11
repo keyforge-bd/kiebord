@@ -4794,7 +4794,7 @@ private fun SpeakNowBar(
             // quota line takes the same slot instead of growing
             // the bar.
             Box(
-                Modifier.height(16.dp),
+                Modifier.height(18.dp),
                 contentAlignment = Alignment.Center
             ) {
                 if (errorStatus.isNotEmpty()) {
@@ -4842,37 +4842,46 @@ private fun VoiceWaveform(rmsDbFlow: StateFlow<Float>?, color: Color) {
     val rmsDb by (rmsDbFlow ?: remember {
         kotlinx.coroutines.flow.MutableStateFlow(-2f)
     }).collectAsState()
-    val barCount = 25
+    // Longer/bigger wave with faded ends (user 2026-12-12):
+    // fills the column width, more bars, height and alpha taper
+    // to nothing at both ends, slow smoothed levels.
+    val barCount = 36
     val levels = remember {
         mutableStateOf(List(barCount) { 0f })
     }
     LaunchedEffect(rmsDb) {
-        levels.value = (levels.value + voiceWaveformLevel(rmsDb))
-            .takeLast(barCount)
+        val target = voiceWaveformLevel(rmsDb)
+        val previous = levels.value.lastOrNull() ?: 0f
+        val smoothed = previous * 0.55f + target * 0.45f
+        levels.value = (levels.value + smoothed).takeLast(barCount)
     }
-    // Slow glide (user 2026-12-12): bars move calmly instead of
-    // snapping between RMS callbacks.
+    // Slow glide: bars move calmly instead of snapping.
     val animatedLevel by animateFloatAsState(
         targetValue = levels.value.lastOrNull() ?: 0f,
-        animationSpec = tween(260, easing = FastOutSlowInEasing),
+        animationSpec = tween(340, easing = FastOutSlowInEasing),
         label = "voiceWaveformLevel"
     )
-    Canvas(Modifier.width(125.dp).height(16.dp)) {
+    Canvas(Modifier.fillMaxWidth().height(18.dp)) {
         val slot = size.width / barCount
-        val barWidth = slot * 0.55f
+        val barWidth = slot * 0.6f
         levels.value.forEachIndexed { index, level ->
             val shown = if (index == levels.value.lastIndex) {
                 animatedLevel
             } else {
                 level
             }
-            val barHeight = (3.dp.toPx() +
-                shown * (size.height - 3.dp.toPx()))
+            // Fade envelope: 0 at both ends, 1 in the middle.
+            val envelope = kotlin.math.sin(
+                Math.PI * (index + 0.5) / barCount
+            ).toFloat().coerceIn(0f, 1f)
+            val tapered = shown * (0.3f + 0.7f * envelope)
+            val barHeight = (2.5.dp.toPx() +
+                tapered * (size.height - 2.5.dp.toPx()))
                 .coerceAtMost(size.height)
-            val alpha = 0.35f + 0.65f *
-                (index + 1).toFloat() / barCount
+            val alpha = (0.15f + 0.85f * envelope) *
+                (0.45f + 0.55f * shown)
             drawRoundRect(
-                color = color.copy(alpha = alpha),
+                color = color.copy(alpha = alpha.coerceIn(0f, 1f)),
                 topLeft = Offset(
                     index * slot + (slot - barWidth) / 2f,
                     (size.height - barHeight) / 2f
