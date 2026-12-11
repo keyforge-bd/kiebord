@@ -1363,6 +1363,105 @@ class VoicePunctuationTest {
         assertEquals(
             VoiceGeminiBatchPolicy.Decision.WAIT, d(0, 0, 20, true)
         )
+        // Provider-icon tap re-check: explicit user request
+        // flushes the whole session even when short / already
+        // flushed (cooldowns still apply in the punctuator).
+        assertEquals(
+            VoiceGeminiBatchPolicy.Decision.FLUSH,
+            VoiceGeminiBatchPolicy.decide(0, 0, 4, false, force = true)
+        )
+        assertEquals(
+            VoiceGeminiBatchPolicy.Decision.FLUSH,
+            VoiceGeminiBatchPolicy.decide(1, 4, 4, false, force = true)
+        )
+    }
+
+    // Provider-icon tap re-check (user 2026-12-11): whole
+    // dictated session re-read with the selected model, correct
+    // marks kept, editor-moved text never blind-deleted.
+    @Test
+    fun providerIconRecheckWholeSession() {
+        // Merge: pause comma already in the editor survives a
+        // fresh run that missed it; fresh terminal wins.
+        assertEquals(
+            "আমি বাজারে গেলাম, তারপর বাড়ি ফিরলাম?",
+            VoiceSessionTracker.mergeRecheckMarks(
+                "আমি বাজারে গেলাম, তারপর বাড়ি ফিরলাম।",
+                "আমি বাজারে গেলাম তারপর বাড়ি ফিরলাম?"
+            )
+        )
+        // Word-changing fresh text never merges.
+        assertEquals(
+            null,
+            VoiceSessionTracker.mergeRecheckMarks(
+                "আমি ঢাকায় থাকি।", "আমি চট্টগ্রামে থাকি।"
+            )
+        )
+
+        var modelReady = false
+        val tracker = VoiceSessionTracker(
+            modelPunctuator = { raw ->
+                // Model pack finished loading only after the
+                // final landed: re-check must pick its marks up.
+                if (!modelReady) null
+                else raw.replace("গেলাম", "গেলাম,")
+                    .replace("ফিরলাম", "ফিরলাম!")
+                    .replace("থাকো", "থাকো?")
+            },
+            punctuationModeProvider = { VoicePunctuationMode.YELLOW }
+        )
+        var editor = ""
+        fun apply(edit: VoiceTextEdit?) {
+            if (edit == null || edit.isNoOp) return
+            editor = editor.dropLast(edit.deleteBeforeCursor) +
+                edit.textToInsert
+        }
+        apply(tracker.onFinalResult(
+            "আমি বাজারে গেলাম তারপর বাড়ি ফিরলাম",
+            { editor.takeLast(it) }
+        ))
+        apply(tracker.onFinalResult(
+            "তুমি কোথায় থাকো", { editor.takeLast(it) }
+        ))
+        val snapshot = tracker.recheckSnapshot()
+        assertTrue(snapshot != null)
+        assertEquals(2, snapshot!!.endIndex)
+        modelReady = true
+        val candidate = tracker.onDeviceRecheckCandidate(
+            snapshot, VoicePunctuationMode.YELLOW
+        )
+        assertEquals(
+            "আমি বাজারে গেলাম, তারপর বাড়ি ফিরলাম! " +
+                "তুমি কোথায় থাকো?",
+            candidate
+        )
+        // Google mode has no engine of ours to re-check with.
+        assertEquals(
+            null,
+            tracker.onDeviceRecheckCandidate(
+                snapshot, VoicePunctuationMode.GOOGLE
+            )
+        )
+        // Editor moved away: revision dropped, text untouched.
+        assertEquals(
+            null,
+            tracker.reviseFinalRange(
+                0, snapshot.endIndex, candidate!!,
+                { "অন্য লেখা".takeLast(it) }
+            )
+        )
+        // Same editor: whole session fixed in place.
+        apply(tracker.reviseFinalRange(
+            0, snapshot.endIndex, candidate,
+            { editor.takeLast(it) }
+        ))
+        assertEquals(
+            "আমি বাজারে গেলাম, তারপর বাড়ি ফিরলাম! " +
+                "তুমি কোথায় থাকো? ",
+            editor
+        )
+        // Nothing dictated yet: no snapshot, tap is a no-op.
+        assertEquals(null, VoiceSessionTracker().recheckSnapshot())
     }
 
     @Test

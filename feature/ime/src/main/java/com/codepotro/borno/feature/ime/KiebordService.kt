@@ -101,6 +101,7 @@ import com.codepotro.borno.feature.ime.voice.GeminiVoicePunctuator
 import com.codepotro.borno.feature.ime.voice.VoiceGeminiBatchPolicy
 import com.codepotro.borno.feature.ime.voice.VoiceInputManager
 import com.codepotro.borno.feature.ime.voice.VoicePunctuationMode
+import com.codepotro.borno.feature.ime.voice.VoiceRecheckSnapshot
 import com.codepotro.borno.feature.ime.voice.VoiceSessionTracker
 import com.codepotro.borno.feature.ime.voice.VoiceTextEdit
 import com.codepotro.borno.theme.GradientType
@@ -114,6 +115,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class KiebordService : InputMethodService() {
 
@@ -176,6 +178,10 @@ class KiebordService : InputMethodService() {
     private var voicePunctuationState by mutableStateOf("idle")
     private var voicePunctuationStateSeq = 0
     private var pendingGeminiRevisions = 0
+    // Provider-icon tap on-device re-check in flight (model
+    // inference off-thread); a second tap meanwhile is ignored
+    // instead of racing two revisions of the same session.
+    private var voiceRecheckInFlight = false
     // Batched Gemini session revision (user 2026-12-11): finals
     // accumulate, one call re-reads the whole session at enough
     // context or mic off, instead of one call per utterance.
@@ -1363,6 +1369,7 @@ class KiebordService : InputMethodService() {
                         voicePunctuationGeneration++
                         voiceInputManager.stop()
                     },
+                    onVoiceProviderTap = { recheckVoicePunctuation() },
                     voiceTypingEnabled = preferencesState.voiceTypingEnabled && !isPasswordField && !isIncognitoMode &&
                         !PredefinedLayouts.isNumberLayout(activeLayout.id),
                     onKeyPress = { keyDef ->
@@ -1757,6 +1764,192 @@ class KiebordService : InputMethodService() {
         }
     }
 
+    /** Voice-bar status line with timed clear (same 5s as the
+     *  quota status); a newer status is never cleared by an
+     *  older timer. */
+    private fun showVoicePunctuationStatus(status: String) {
+        voicePunctuationStatus = status
+        serviceScope.launch {
+            delay(5000)
+            if (voicePunctuationStatus == status) {
+                voicePunctuationStatus = ""
+            }
+        }
+    }
+
+    /**
+     * Provider-icon tap (user 2026-12-11): re-check the WHOLE
+     * dictated session's punctuation with the selected
+     * provider/model and fix the errors in place.
+     * - Gemini mode: forced whole-session call now (batch wait
+     *   and short-session skip bypassed, cache bypassed like
+     *   translator logo regenerate; quota cooldowns still
+     *   respected, Groq fallback, then on-device re-check).
+     * - Pause/Yellow/KeyForge: on-device re-run per segment,
+     *   existing correct marks merged in.
+     * - Google mode: no punctuation engine of ours to re-check
+     *   with (Google-only was the user's selection), say so.
+     * Editor guards: same editor/session dictation started in,
+     * never password/incognito/number, never translator voice
+     * (that text lives in the translator source, not this
+     * editor session), never with a selection, and the tracker
+     * revision itself verifies the dictated text still sits
+     * right before the cursor — moved/edited text is dropped,
+     * never blind-deleted. Mic keeps listening throughout.
+     */
+    private fun recheckVoicePunctuation() {
+        if (!::voiceInputManager.isInitialized ||
+            !voiceInputManager.isListening
+        ) return
+        if (pendingGeminiRevisions > 0 || voiceRecheckInFlight) return
+        if (translatorOpen || translatorVoiceSink != null) {
+            showVoicePunctuationStatus(
+                "Translator voice-এ recheck নেই"
+            )
+            return
+        }
+        if (isSensitiveOrNumberEditor() ||
+            currentInputConnection == null ||
+            (voiceEditorKey != null &&
+                voiceEditorKey != editorKeyOf(
+                    currentEditorInfoState ?: currentInputEditorInfo
+                ))
+        ) return
+        val selected = try {
+            currentInputConnection?.getSelectedText(0)?.toString()
+        } catch (_: Throwable) {
+            null
+        }
+        if (!selected.isNullOrEmpty()) return
+        val snapshot = voiceSessionTracker.recheckSnapshot()
+        if (snapshot == null) {
+            showVoicePunctuationStatus(
+                "আগে কিছু বলো — তারপর recheck"
+            )
+            return
+        }
+        when (val mode = VoicePunctuationMode.fromPreference(
+            preferencesState.voicePunctuationMode
+        )) {
+            VoicePunctuationMode.GOOGLE ->
+                showVoicePunctuationStatus(
+                    "Google mode-এ recheck নেই — Pause/Yellow/Gemini-Groq নাও"
+                )
+            VoicePunctuationMode.GEMINI -> {
+                if (!flushGeminiSessionRevision(
+                        micOff = false,
+                        force = true,
+                        recheckSnapshot = snapshot
+                    )
+                ) {
+                    // Guard raced (editor/mode changed): the
+                    // on-device re-check still fixes what it can.
+                    onDeviceVoiceRecheck(snapshot, mode)
+                }
+            }
+            VoicePunctuationMode.PAUSE,
+            VoicePunctuationMode.YELLOW ->
+                onDeviceVoiceRecheck(snapshot, mode)
+        }
+    }
+
+    /** On-device whole-session re-check; model inference runs
+     *  off-thread on the snapshot, the edit lands on the main
+     *  thread only if every editor guard still holds. */
+    private fun onDeviceVoiceRecheck(
+        snapshot: VoiceRecheckSnapshot,
+        mode: VoicePunctuationMode,
+        keepStatus: Boolean = false
+    ) {
+        if (voiceRecheckInFlight) return
+        voiceRecheckInFlight = true
+        val generation = voicePunctuationGeneration
+        val revisionSession = inputSessionId
+        val revisionEditorKey =
+            editorKeyOf(currentEditorInfoState ?: currentInputEditorInfo)
+        voicePunctuationProvider = "ondevice"
+        setVoicePunctuationState("working")
+        if (!keepStatus) voicePunctuationStatus = ""
+        serviceScope.launch {
+            try {
+                val candidate = withContext(Dispatchers.IO) {
+                    voiceSessionTracker.onDeviceRecheckCandidate(
+                        snapshot, mode
+                    )
+                }
+                // Same generation/session/editor, not sensitive,
+                // not translator, no selection: or drop it and
+                // the dictated text stands exactly as it was.
+                val selectedNow = try {
+                    currentInputConnection?.getSelectedText(0)
+                        ?.toString()
+                } catch (_: Throwable) {
+                    null
+                }
+                if (generation == voicePunctuationGeneration &&
+                    revisionSession == inputSessionId &&
+                    revisionEditorKey == editorKeyOf(
+                        currentEditorInfoState ?: currentInputEditorInfo
+                    ) &&
+                    !isSensitiveOrNumberEditor() &&
+                    !translatorOpen && translatorVoiceSink == null &&
+                    selectedNow.isNullOrEmpty()
+                ) {
+                    if (candidate == null) {
+                        setVoicePunctuationState(
+                            "error", resetAfterMs = 5000
+                        )
+                        if (!keepStatus) {
+                            showVoicePunctuationStatus(
+                                "Recheck করা যায়নি — লেখা আগেরটাই আছে"
+                            )
+                        }
+                    } else {
+                        val edit = voiceSessionTracker.reviseFinalRange(
+                            0, snapshot.endIndex, candidate,
+                            ::readTextBeforeCursorForVoice
+                        )
+                        if (edit == null) {
+                            // Editor text moved/edited since
+                            // dictation: dropped, never blind-
+                            // deleted, and say so honestly.
+                            setVoicePunctuationState(
+                                "error", resetAfterMs = 5000
+                            )
+                            if (!keepStatus) {
+                                showVoicePunctuationStatus(
+                                    "Recheck করা যায়নি — লেখা আগেরটাই আছে"
+                                )
+                            }
+                        } else {
+                            applyVoiceEdit(edit)
+                            updateSuggestions()
+                            setVoicePunctuationState(
+                                "done", resetAfterMs = 1200
+                            )
+                        }
+                    }
+                } else if (generation == voicePunctuationGeneration) {
+                    // Guard dropped it (selection/translator/
+                    // sensitive raced in): do not leave the
+                    // icon spinning on a re-check that will
+                    // never land.
+                    setVoicePunctuationState("idle")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                if (generation == voicePunctuationGeneration) {
+                    setVoicePunctuationState(
+                        "error", resetAfterMs = 5000
+                    )
+                }
+            } finally {
+                voiceRecheckInFlight = false
+            }
+        }
+    }
+
     /**
      * Gemini voice punctuation: only in Gemini mode, only the
      * dictated final utterance, one request (quota guard inside
@@ -1788,8 +1981,15 @@ class KiebordService : InputMethodService() {
         }
     }
 
-    /** Returns true when a Gemini call was actually started. */
-    private fun flushGeminiSessionRevision(micOff: Boolean): Boolean {
+    /** Returns true when a Gemini call was actually started.
+     *  [force] = provider-icon tap re-check: whole session now,
+     *  cache bypassed, on-device re-check if the cloud call
+     *  cannot produce a candidate (quota/no key/error). */
+    private fun flushGeminiSessionRevision(
+        micOff: Boolean,
+        force: Boolean = false,
+        recheckSnapshot: VoiceRecheckSnapshot? = null
+    ): Boolean {
         // Revision belongs to the editor/session dictation started
         // in; after a switch it must not apply to the new field
         // (and never to password/incognito/number).
@@ -1812,7 +2012,8 @@ class KiebordService : InputMethodService() {
             pendingSegments = geminiPendingSegments,
             pendingWords = geminiPendingWords,
             sessionWords = voiceSessionTracker.sessionWordCount,
-            micOff = micOff
+            micOff = micOff,
+            force = force
         )) {
             VoiceGeminiBatchPolicy.Decision.WAIT -> return false
             VoiceGeminiBatchPolicy.Decision.SKIP_ONDEVICE -> {
@@ -1846,7 +2047,24 @@ class KiebordService : InputMethodService() {
         geminiPendingSegments = 0
         geminiPendingWords = 0
         geminiCheckpointSegment = end
-        maybeGeminiPunctuate(raw) { candidate ->
+        maybeGeminiPunctuate(
+            raw,
+            forceRefresh = force,
+            onFallback = if (force && recheckSnapshot != null) {
+                {
+                    // Quota/no key/error: the tap still fixes
+                    // what the on-device model/rules can, whole
+                    // session, keeping the quota status line up.
+                    onDeviceVoiceRecheck(
+                        recheckSnapshot,
+                        VoicePunctuationMode.GEMINI,
+                        keepStatus = true
+                    )
+                }
+            } else {
+                null
+            }
+        ) { candidate ->
             voiceSessionTracker.reviseFinalRange(
                 start, end, candidate, ::readTextBeforeCursorForVoice
             )?.let { edit ->
@@ -1859,6 +2077,11 @@ class KiebordService : InputMethodService() {
 
     private fun maybeGeminiPunctuate(
         rawText: String,
+        forceRefresh: Boolean = false,
+        // Provider-icon tap re-check only: cloud produced no
+        // candidate (quota/no key/error), run the on-device
+        // whole-session re-check instead of doing nothing.
+        onFallback: (() -> Unit)? = null,
         applyCandidate: (String) -> Unit
     ) {
         if (preferencesState.voicePunctuationMode !=
@@ -1893,7 +2116,8 @@ class KiebordService : InputMethodService() {
                             // ended.
                             setVoicePunctuationState("working")
                         }
-                    }
+                    },
+                    forceRefresh = forceRefresh
                 )
                 candidate = result.candidate
                 // Only the last queued revision publishes a terminal
@@ -1955,7 +2179,11 @@ class KiebordService : InputMethodService() {
                         editorKeyOf(currentEditorInfoState ?: currentInputEditorInfo) &&
                     !isSensitiveOrNumberEditor()
                 ) {
-                    candidate?.let(applyCandidate)
+                    if (candidate != null) {
+                        applyCandidate(candidate)
+                    } else {
+                        onFallback?.invoke()
+                    }
                 }
             } catch (_: Throwable) {
                 // Editor gone; fallback text already stands.

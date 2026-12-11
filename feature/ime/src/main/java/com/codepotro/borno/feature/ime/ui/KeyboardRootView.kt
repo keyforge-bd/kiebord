@@ -504,6 +504,9 @@ fun KeyboardRootView(
     voicePunctuationState: String = "idle",
     onStartVoiceTyping: () -> Unit = {},
     onDismissVoiceTyping: () -> Unit = {},
+    // Provider-icon tap: re-check the whole dictated session's
+    // punctuation with the selected provider/model and fix it.
+    onVoiceProviderTap: () -> Unit = {},
     voiceTypingEnabled: Boolean = true,
     isNumberPadActive: Boolean = false,
     onToggleNumberPad: () -> Unit = {},
@@ -2904,7 +2907,8 @@ fun KeyboardRootView(
                             else enabledLayoutIds.firstOrNull { it == "en_qwerty" } ?: "en_qwerty"
                         )
                     },
-                    onMic = { voiceLanguageRestartPending = false; onDismissVoiceTyping() }
+                    onMic = { voiceLanguageRestartPending = false; onDismissVoiceTyping() },
+                    onProviderTap = onVoiceProviderTap
                 )
             }
             } // voice overlay Box
@@ -4706,7 +4710,8 @@ private fun SpeakNowBar(
     languageLabel: String,
     onBack: () -> Unit,
     onLanguageTap: () -> Unit,
-    onMic: () -> Unit
+    onMic: () -> Unit,
+    onProviderTap: () -> Unit = {}
 ) {
     Row(
         modifier = modifier
@@ -4743,7 +4748,8 @@ private fun SpeakNowBar(
                 provider = provider,
                 state = providerState,
                 fg = colorScheme.effectiveToolbarForeground,
-                circleBackground = colorScheme.keyBackground
+                circleBackground = colorScheme.keyBackground,
+                onTap = onProviderTap
             )
         }
         Column(
@@ -4794,10 +4800,20 @@ private fun SpeakNowBar(
  */
 @Composable
 private fun VoiceProviderIcon(
-    provider: String, state: String, fg: Color, circleBackground: Color
+    provider: String, state: String, fg: Color, circleBackground: Color,
+    onTap: () -> Unit = {}
 ) {
     Box(
-        Modifier.size(40.dp).clip(CircleShape).background(circleBackground),
+        Modifier.size(40.dp).clip(CircleShape).background(circleBackground)
+            // Tap = re-check whole dictated text punctuation with
+            // the selected provider/model (user 2026-12-11), same
+            // regenerate-on-logo-tap contract as the translator.
+            // Same 40dp circle/tap target as back/BN, no visual
+            // or animation change.
+            .clickable(
+                onClickLabel = "Re-check punctuation",
+                role = androidx.compose.ui.semantics.Role.Button
+            ) { onTap() },
         contentAlignment = Alignment.Center
     ) {
         when (state) {

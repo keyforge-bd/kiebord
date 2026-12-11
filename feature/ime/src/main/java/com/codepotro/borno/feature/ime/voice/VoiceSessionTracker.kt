@@ -21,6 +21,20 @@ data class VoiceTextEdit(
 }
 
 /**
+ * Immutable snapshot of everything dictated so far in this voice
+ * session, for a provider-icon tap re-check (user 2026-12-11:
+ * icon click -> whole dictated text punctuation re-check kore
+ * vul thik koro). Taken on the main thread; candidate generation
+ * (model inference) can then run off-thread without racing the
+ * recognizer callbacks that mutate the tracker.
+ */
+data class VoiceRecheckSnapshot(
+    val rawSegments: List<String>,
+    val currentText: String,
+    val endIndex: Int
+)
+
+/**
  * Where voice-typing dari/comma comes from, selected separately in
  * Settings > Voice Typing (user 2026-12-11: Google ba Pause ba
  * Yellow, download korle Yellow). Exactly one source runs:
@@ -190,6 +204,59 @@ class VoiceSessionTracker(
             }
         }
         return edit
+    }
+
+    /** Snapshot for a provider-icon tap re-check; null when
+     *  nothing final has been dictated yet in this session
+     *  (a live partial alone is already re-analysed per partial
+     *  and the recognizer would overwrite a re-check of it). */
+    fun recheckSnapshot(): VoiceRecheckSnapshot? {
+        if (!sessionStarted || sessionRawSegments.isEmpty()) return null
+        val current = sessionFinalSegments
+            .filter { it.isNotBlank() }.joinToString(" ")
+        if (current.isBlank()) return null
+        return VoiceRecheckSnapshot(
+            rawSegments = sessionRawSegments.toList(),
+            currentText = current,
+            endIndex = sessionRawSegments.size
+        )
+    }
+
+    /**
+     * On-device re-check candidate for the WHOLE dictated session
+     * (provider-icon tap): Pause re-reads the grammar analysis;
+     * Yellow/KeyForge (and the Gemini-mode fallback) re-runs the
+     * model per raw segment — this also catches marks missed
+     * because the model pack was still loading when the final
+     * landed. Existing correct marks (pause commas) are merged
+     * in, never removed; the fresh terminal mark wins. Pure
+     * snapshot work, no tracker state touched, safe off the main
+     * thread. Null = nothing safe to apply (Google mode has no
+     * punctuation engine of ours to re-check with; quoted or
+     * word-changing candidates are rejected punctuation-only).
+     */
+    fun onDeviceRecheckCandidate(
+        snapshot: VoiceRecheckSnapshot,
+        mode: VoicePunctuationMode
+    ): String? {
+        if (mode == VoicePunctuationMode.GOOGLE) return null
+        val fresh = when (mode) {
+            VoicePunctuationMode.PAUSE ->
+                analyzeSession(snapshot.currentText, isFinal = true)
+            else -> {
+                val modelText = snapshot.rawSegments.joinToString(" ") {
+                    punctuateFinalHybrid(it, emptyList())
+                }
+                mergeRecheckMarks(snapshot.currentText, modelText)
+                    ?: modelText
+            }
+        }
+        val candidate = analyzeSession(fresh, isFinal = true)
+        return candidate.takeIf {
+            isPunctuationOnlyRevision(
+                snapshot.rawSegments.joinToString(" "), it
+            )
+        }
     }
 
     /**
@@ -486,8 +553,15 @@ class VoiceSessionTracker(
      * pause commas, then the question-word rule wins the final mark.
      * Any model failure falls back to the pause rule unchanged.
      */
-    private fun punctuateFinalHybrid(raw: String): String {
-        val withPauseCommas = applyCommaInsertions(raw)
+    private fun punctuateFinalHybrid(
+        raw: String,
+        // Explicit so a re-check snapshot can run off-thread with
+        // no pause commas of its own (existing commas are merged
+        // back by mergeRecheckMarks) instead of reading the live
+        // utterance state.
+        commas: List<CommaInsertion> = commaInsertions
+    ): String {
+        val withPauseCommas = applyCommaInsertions(raw, commas)
         val bangla = isBanglaDominant(raw)
         val punctuator = if (bangla) modelPunctuator else englishModelPunctuator
         if (punctuator == null || raw.isEmpty() ||
@@ -510,7 +584,7 @@ class VoiceSessionTracker(
         // Pause commas the model did not mark still land; a model
         // mark at the same boundary is stronger and stays.
         val marks = modelMarks.toMutableMap()
-        for (ins in commaInsertions) {
+        for (ins in commas) {
             if (raw.length > ins.rawIndex && raw.startsWith(ins.rawPrefix) &&
                 ins.rawIndex !in marks
             ) {
@@ -581,15 +655,18 @@ class VoiceSessionTracker(
         commaInsertions += CommaInsertion(rawIndex = prev.length, rawPrefix = prev)
     }
 
-    private fun applyCommaInsertions(raw: String): String {
-        if (commaInsertions.isEmpty()) return raw
+    private fun applyCommaInsertions(
+        raw: String,
+        commas: List<CommaInsertion> = commaInsertions
+    ): String {
+        if (commas.isEmpty()) return raw
         // Suppress (do not drop) insertions whose transcript prefix
         // was momentarily revised away: recognizer partials routinely
         // shrink then re-extend to the same text, and dropping the
         // insertion loses the pause comma for good (the re-extension
         // gap is too short to re-trigger it).
         var result = raw
-        val applicable = commaInsertions.filter { ins ->
+        val applicable = commas.filter { ins ->
             raw.length > ins.rawIndex && raw.startsWith(ins.rawPrefix) &&
                 raw[ins.rawIndex] == ' '
         }
@@ -726,6 +803,46 @@ class VoiceSessionTracker(
                 out.append(segment).append(replacement); start = i + 1
             }
             out.append(text.substring(start)); return out.toString()
+        }
+
+        /**
+         * Re-check merge: fresh model/grammar marks plus the
+         * marks already in the editor (pause commas a fresh
+         * per-segment run cannot know about). Per word: a fresh
+         * terminal (। . ? !) wins, else the existing terminal
+         * stays; a comma from either side stays when no terminal
+         * closes the word. Null when the word sequences differ
+         * (caller then uses the fresh text alone, still guarded
+         * punctuation-only against the raw words).
+         */
+        internal fun mergeRecheckMarks(
+            current: String,
+            fresh: String
+        ): String? {
+            fun tokens(s: String) = s.split(Regex("\\s+"))
+                .filter { it.isNotBlank() }
+            val cur = tokens(current)
+            val new = tokens(fresh)
+            if (cur.size != new.size || cur.isEmpty()) return null
+            val markChars = charArrayOf('।', ',', '?', '!', '.', ';', ':')
+            val out = ArrayList<String>(cur.size)
+            for (i in cur.indices) {
+                val curCore = cur[i].trimEnd(*markChars)
+                val newCore = new[i].trimEnd(*markChars)
+                if (curCore != newCore || curCore.isEmpty()) return null
+                val curMark = cur[i].substring(curCore.length)
+                val newMark = new[i].substring(newCore.length)
+                val mark = when {
+                    newMark.any { it in "।.?!" } ->
+                        newMark.first { it in "।.?!" }.toString()
+                    curMark.any { it in "।.?!" } ->
+                        curMark.first { it in "।.?!" }.toString()
+                    ',' in newMark || ',' in curMark -> ","
+                    else -> newMark.ifEmpty { curMark }
+                }
+                out += curCore + mark
+            }
+            return out.joinToString(" ")
         }
 
         internal fun cleanPunctuation(text: String): String = text

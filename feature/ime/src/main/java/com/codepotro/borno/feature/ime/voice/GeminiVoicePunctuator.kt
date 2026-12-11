@@ -103,8 +103,14 @@ internal object VoiceGeminiBatchPolicy {
         pendingSegments: Int,
         pendingWords: Int,
         sessionWords: Int,
-        micOff: Boolean
+        micOff: Boolean,
+        // Provider-icon tap re-check (user 2026-12-11): explicit
+        // user request, so the whole session is re-read now even
+        // when the batch is small / already flushed / short.
+        // Quota cooldowns in the punctuator still apply.
+        force: Boolean = false
     ): Decision = when {
+        force -> Decision.FLUSH
         pendingSegments <= 0 -> Decision.WAIT
         micOff && sessionWords <= SHORT_SESSION_WORDS ->
             Decision.SKIP_ONDEVICE
@@ -176,7 +182,13 @@ class GeminiVoicePunctuator(private val context: Context) {
         // Fired on the IO thread just before each provider call
         // (and on cache hit) so the voice-bar icon can animate
         // the provider actually working, translator-style.
-        onProvider: (String) -> Unit = {}
+        onProvider: (String) -> Unit = {},
+        // Provider-icon tap re-check: bypass the cache (same
+        // regenerate-on-logo-tap contract as the translator) so
+        // a wrong cached candidate can actually be fixed.
+        // Cooldowns are NOT bypassed: a 429 provider is still
+        // not called again until its cooldown passes.
+        forceRefresh: Boolean = false
     ): Result = mutex.withLock {
         withContext(Dispatchers.IO) {
         val text = raw.trim()
@@ -185,7 +197,7 @@ class GeminiVoicePunctuator(private val context: Context) {
         }
         val now = System.currentTimeMillis()
         val (hit, cachedCandidate, cachedProvider) = guard.cached(text, now)
-        if (hit) {
+        if (hit && !forceRefresh) {
             onProvider(cachedProvider)
             DebugLog.log(context, "voice punct cache hit, no request")
             return@withContext Result(
