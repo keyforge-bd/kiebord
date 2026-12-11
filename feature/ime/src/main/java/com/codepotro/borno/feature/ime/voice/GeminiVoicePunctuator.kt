@@ -148,7 +148,9 @@ class GeminiVoicePunctuator(private val context: Context) {
         }
 
         if (candidate == null) {
-            val cf = try { CloudflareKeyStore.load(context) } catch (_: Throwable) { null }
+            val cf = if (CloudflareKeyStore.isEnabled(context)) {
+                try { CloudflareKeyStore.load(context) } catch (_: Throwable) { null }
+            } else null // backup off by default: Gemini -> Groq -> offline
             if (cf != null && guard.cloudflareAllowed(System.currentTimeMillis())) {
                 val t0 = System.currentTimeMillis()
                 val (out, error) = callCloudflare(cf.first, cf.second, text)

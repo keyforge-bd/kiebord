@@ -547,7 +547,7 @@ fun PreferencesScreen(
             )
             SettingsRadioOption(
                 title = "Auto (recommended)",
-                subtitle = "Gemini/Groq first, Cloudflare backup, then on-device. Needs at least one API key below",
+                subtitle = "Gemini/Groq first, then on-device. Needs at least one API key below",
                 selected = preferences.translatorEngine == "auto",
                 position = GroupPosition.MIDDLE,
                 onSelect = { onUpdateTranslatorEngine("auto") }
@@ -872,13 +872,18 @@ fun PreferencesScreen(
             var accountInput by remember { mutableStateOf("") }
             var tokenInput by remember { mutableStateOf("") }
             var hasCf by remember { mutableStateOf(CloudflareKeyStore.hasKey(ctx)) }
+            var cfEnabled by remember { mutableStateOf(CloudflareKeyStore.isEnabled(ctx)) }
             var cfMsg by remember { mutableStateOf("") }
             var cfTesting by remember { mutableStateOf(false) }
             val cfScope = rememberCoroutineScope()
             SettingsGroup(modifier = Modifier.padding(horizontal = 16.dp)) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("When Gemini/Groq quota ends, Cloudflare Workers AI (Gemma) is used before offline. Only dictated or translator text is sent to Cloudflare — never regular typing or passwords. Cloudflare says it does not train on or retain this text.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Off by default (it can be slow — on-device is used instead). Turn it on only if you want Cloudflare Workers AI (Gemma) as backup when Gemini/Groq quota ends. Only dictated or translator text is sent to Cloudflare — never regular typing or passwords. Cloudflare says it does not train on or retain this text.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Use Cloudflare backup", fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        androidx.compose.material3.Switch(checked = cfEnabled, onCheckedChange = { cfEnabled = it; CloudflareKeyStore.setEnabled(ctx, it) })
+                    }
                     Text("Get a free Cloudflare Workers AI token ↗", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.clickable { try { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://dash.cloudflare.com/?to=/:account/ai/workers-ai"))) } catch (_: Exception) {} }.padding(vertical = 4.dp))
                     Text("Guide: Cloudflare dashboard > AI > Workers AI > Use REST API > create token, copy Account ID and token.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

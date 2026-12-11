@@ -20,6 +20,7 @@ object CloudflareKeyStore {
     private const val ALIAS = "kiebord_cloudflare_key"
     private const val KEY_CT = "ct"
     private const val KEY_IV = "iv"
+    private const val KEY_ENABLED = "backup_enabled"
 
     private fun secretKey(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -80,6 +81,24 @@ object CloudflareKeyStore {
     }
 
     fun hasKey(context: Context): Boolean = load(context) != null
+
+    /**
+     * Backup is OFF by default (user 2026-12-11: Cloudflare slow,
+     * on-device better). Saved credentials alone never enable it;
+     * only the Settings toggle (or explicitly choosing the
+     * Cloudflare-only translator engine) turns the fallback on.
+     */
+    fun isEnabled(context: Context): Boolean = try {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ENABLED, false)
+    } catch (_: Exception) { false }
+
+    fun setEnabled(context: Context, enabled: Boolean) {
+        try {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean(KEY_ENABLED, enabled).apply()
+        } catch (_: Exception) {}
+    }
 
     fun clear(context: Context) {
         try {

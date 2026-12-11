@@ -868,6 +868,11 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
     }
 
     suspend fun updateTranslatorEngine(engine: String) {
+        // Explicitly choosing Cloudflare-only is the user enabling
+        // Cloudflare; the fallback itself stays off by default.
+        if (engine == "cloudflare") {
+            com.codepotro.borno.data.CloudflareKeyStore.setEnabled(context, true)
+        }
         context.kiebordDataStore.edit {
             it[PreferencesKeys.TRANSLATOR_ENGINE] =
                 if (engine in setOf("mlkit", "auto", "gemini", "groq", "cloudflare")) engine else "mlkit"

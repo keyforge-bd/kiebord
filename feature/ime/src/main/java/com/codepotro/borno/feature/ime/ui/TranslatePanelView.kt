@@ -550,8 +550,13 @@ fun TranslateHeaderView(
             com.codepotro.borno.data.GroqKeyStore.load(context) } } catch (_: Throwable) { null }
         val geminiOnlyKey = try { withContext(Dispatchers.IO) {
             GeminiKeyStore.load(context) } } catch (_: Throwable) { null }
-        val cloudflareCreds = try { withContext(Dispatchers.IO) {
-            com.codepotro.borno.data.CloudflareKeyStore.load(context) } } catch (_: Throwable) { null }
+        // Cloudflare backup OFF by default (slow; on-device better):
+        // credentials are only loaded when the user enabled it in
+        // Settings (or chose Cloudflare-only, which enables it).
+        val cloudflareCreds = if (com.codepotro.borno.data.CloudflareKeyStore.isEnabled(context) || engine == "cloudflare") {
+            try { withContext(Dispatchers.IO) {
+                com.codepotro.borno.data.CloudflareKeyStore.load(context) } } catch (_: Throwable) { null }
+        } else null
         val effectiveEngine = when {
             engine == "auto" && !groqKey.isNullOrBlank() -> "groq"
             engine == "auto" -> "gemini"
@@ -1250,6 +1255,7 @@ private fun GeminiIndicator(
                         }
                     ) {
                         if (provider == "groq") drawGroqSwirl(Color(0xFFF55036))
+                        else if (provider == "cloudflare") drawCloudflareCloud(Color(0xFFF48120))
                         else drawPath(
                             sparklePath(size.minDimension),
                             brush = Brush.linearGradient(
@@ -1266,6 +1272,7 @@ private fun GeminiIndicator(
                         // Done: provider logo itself flashes green
                         // (user preference over a separate tick mark).
                         if (provider == "groq") drawGroqSwirl(color)
+                        else if (provider == "cloudflare") drawCloudflareCloud(color)
                         else drawPath(sparklePath(size.minDimension), color)
                     }
                     if (state == GeminiIndicatorState.Error) {
@@ -1277,6 +1284,7 @@ private fun GeminiIndicator(
                 GeminiIndicatorState.Idle -> {
                     Canvas(Modifier.size(20.dp).clip(CircleShape).graphicsLayer { alpha = 0.35f }) {
                         if (provider == "groq") drawGroqSwirl(fg)
+                        else if (provider == "cloudflare") drawCloudflareCloud(fg)
                         else drawPath(sparklePath(size.minDimension), fg)
                     }
                 }
@@ -1298,6 +1306,16 @@ internal fun resolveProviderModel(engine: String, geminiModel: String, groqModel
 /** Cache never serves one provider/model's result for another. */
 internal fun providerCacheKey(engine: String, model: String, baseKey: String): String =
     "$engine|$model|$baseKey"
+
+/** Cloudflare-style orange cloud, drawn as overlapping circles + base. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCloudflareCloud(color: Color) {
+    val w = size.minDimension
+    drawCircle(color, radius = w * 0.20f, center = center.copy(x = center.x - w * 0.18f, y = center.y + w * 0.06f))
+    drawCircle(color, radius = w * 0.27f, center = center.copy(x = center.x + w * 0.05f, y = center.y - w * 0.08f))
+    drawCircle(color, radius = w * 0.18f, center = center.copy(x = center.x + w * 0.26f, y = center.y + w * 0.08f))
+    drawRect(color, topLeft = androidx.compose.ui.geometry.Offset(center.x - w * 0.38f, center.y + w * 0.02f),
+        size = androidx.compose.ui.geometry.Size(w * 0.76f, w * 0.24f))
+}
 
 /** Groq-style orange circular swirl drawn as vector arcs. */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawGroqSwirl(color: Color) {

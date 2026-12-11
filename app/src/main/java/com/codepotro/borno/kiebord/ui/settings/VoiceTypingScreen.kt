@@ -294,8 +294,7 @@ fun VoiceTypingScreen(
                 title = "Gemini",
                 subtitle = "Dictated text is sent to Gemini with your " +
                     "API key (Settings > Translator). One request per " +
-                    "sentence; if Gemini/Groq quota ends, Cloudflare " +
-                    "backup or the " +
+                    "sentence; if Gemini/Groq quota ends, the " +
                     "Pause/Yellow rules continue and the mic stays on.",
                 selected = preferences.voicePunctuationMode ==
                     KiebordPreferences.VOICE_PUNCTUATION_GEMINI,
