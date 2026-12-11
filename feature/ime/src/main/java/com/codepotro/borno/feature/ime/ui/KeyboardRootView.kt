@@ -4842,37 +4842,67 @@ private fun VoiceWaveform(rmsDbFlow: StateFlow<Float>?, color: Color) {
     val rmsDb by (rmsDbFlow ?: remember {
         kotlinx.coroutines.flow.MutableStateFlow(-2f)
     }).collectAsState()
-    // Longer/bigger wave with faded ends (user 2026-12-12):
-    // fills the column width, more bars, height and alpha taper
-    // to nothing at both ends, slow smoothed levels.
+    // Smooth glide (user 2026-12-12: wave went in dhakka/jerks,
+    // not smooth). Cause: history shifted one whole slot every
+    // 200ms and only the newest bar was animated, so every other
+    // bar teleported. Fix: fractional scroll offset animated
+    // linearly between samples (constant speed = no jerk), every
+    // bar height eased toward its target each frame, fade
+    // envelope from drawn position (continuous), RMS unquantized
+    // and emitted more often (waveform-only flow, keyboard
+    // unaffected). Size/fade/slow look unchanged.
     val barCount = 36
-    val levels = remember {
-        mutableStateOf(List(barCount) { 0f })
+    val sampleMs = 160
+    val targets = remember { FloatArray(barCount) }
+    val displayed = remember { FloatArray(barCount) }
+    val scroll = remember { Animatable(0f) }
+    var frameTick by remember { mutableIntStateOf(0) }
+    // Append a history sample at a steady cadence, then glide
+    // the whole strip one slot left over the same interval.
+    val latestRmsDb by rememberUpdatedState(rmsDb)
+    LaunchedEffect(Unit) {
+        while (true) {
+            System.arraycopy(targets, 1, targets, 0, barCount - 1)
+            System.arraycopy(displayed, 1, displayed, 0, barCount - 1)
+            targets[barCount - 1] = voiceWaveformLevel(latestRmsDb)
+            displayed[barCount - 1] = displayed[barCount - 2]
+            scroll.snapTo(0f)
+            scroll.animateTo(
+                1f,
+                animationSpec = tween(sampleMs, easing = LinearEasing)
+            )
+        }
     }
-    LaunchedEffect(rmsDb) {
-        val target = voiceWaveformLevel(rmsDb)
-        val previous = levels.value.lastOrNull() ?: 0f
-        val smoothed = previous * 0.55f + target * 0.45f
-        levels.value = (levels.value + smoothed).takeLast(barCount)
+    // Per-frame height easing (frame-rate independent) so bars
+    // rise/fall as a glide instead of stepping to each sample.
+    LaunchedEffect(Unit) {
+        var lastNs = 0L
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { nowNs ->
+                if (lastNs != 0L) {
+                    val dtMs = (nowNs - lastNs) / 1_000_000f
+                    val alpha = 1f - kotlin.math.exp(-dtMs / 110f)
+                    for (i in 0 until barCount) {
+                        displayed[i] += (targets[i] - displayed[i]) * alpha
+                    }
+                }
+                lastNs = nowNs
+                frameTick++
+            }
+        }
     }
-    // Slow glide: bars move calmly instead of snapping.
-    val animatedLevel by animateFloatAsState(
-        targetValue = levels.value.lastOrNull() ?: 0f,
-        animationSpec = tween(340, easing = FastOutSlowInEasing),
-        label = "voiceWaveformLevel"
-    )
     Canvas(Modifier.fillMaxWidth().height(18.dp)) {
+        frameTick // redraw every frame while gliding
         val slot = size.width / barCount
         val barWidth = slot * 0.6f
-        levels.value.forEachIndexed { index, level ->
-            val shown = if (index == levels.value.lastIndex) {
-                animatedLevel
-            } else {
-                level
-            }
-            // Fade envelope: 0 at both ends, 1 in the middle.
+        val phase = scroll.value
+        for (index in 0 until barCount) {
+            val shown = displayed[index]
+            val pos = index - phase
+            // Fade envelope from drawn position: 0 at both
+            // ends, 1 in the middle, moves with the bar.
             val envelope = kotlin.math.sin(
-                Math.PI * (index + 0.5) / barCount
+                Math.PI * (pos + 0.5) / barCount
             ).toFloat().coerceIn(0f, 1f)
             val tapered = shown * (0.3f + 0.7f * envelope)
             val barHeight = (2.5.dp.toPx() +
@@ -4883,7 +4913,7 @@ private fun VoiceWaveform(rmsDbFlow: StateFlow<Float>?, color: Color) {
             drawRoundRect(
                 color = color.copy(alpha = alpha.coerceIn(0f, 1f)),
                 topLeft = Offset(
-                    index * slot + (slot - barWidth) / 2f,
+                    pos * slot + (slot - barWidth) / 2f,
                     (size.height - barHeight) / 2f
                 ),
                 size = Size(barWidth, barHeight),
