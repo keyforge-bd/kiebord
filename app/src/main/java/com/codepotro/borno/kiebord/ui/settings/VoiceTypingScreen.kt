@@ -267,15 +267,15 @@ fun VoiceTypingScreen(
                 }
             )
             SettingsRadioOption(
-                title = "YellowMIST",
+                title = "KeyForgePunct (test)",
                 subtitle = when {
                     punctDownloading ->
                         "Downloading the offline model… $punctProgress%"
                     punctInstalled ->
-                        "Downloaded offline model (Bangla dari/comma, English if its pack is installed)"
+                        "Test model, comma still weak (Bangla dari/comma, English if its pack is installed)"
                     else ->
                         "Tap to download the offline model (about 16 MB), " +
-                            "then YellowMIST is selected"
+                            "then KeyForgePunct is selected"
                 },
                 selected = preferences.voicePunctuationMode ==
                     KiebordPreferences.VOICE_PUNCTUATION_YELLOW,
@@ -360,12 +360,12 @@ fun VoiceTypingScreen(
                             punctInstalled &&
                                 preferences.voicePunctuationMode ==
                                 KiebordPreferences.VOICE_PUNCTUATION_YELLOW ->
-                                "YellowMIST is selected above and runs fully offline."
+                                "KeyForgePunct (test) is selected above and runs fully offline. Comma is still weak."
                             punctInstalled ->
-                                "Model downloaded. Select YellowMIST above to use it."
+                                "Model downloaded. Select KeyForgePunct (test) above to use it."
                             else -> "Better Bangla dari/comma in voice typing, fully " +
-                                "offline after download (YellowMIST model, about " +
-                                "16 MB). Downloading selects YellowMIST; " +
+                                "offline after download (KeyForgePunct test model, comma weak, about " +
+                                "16 MB). Downloading selects KeyForgePunct; " +
                                 "Google and Pause work without it."
                         },
                         fontSize = 12.sp,
