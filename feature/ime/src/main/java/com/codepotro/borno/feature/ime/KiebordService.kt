@@ -95,6 +95,7 @@ import com.codepotro.borno.feature.ime.ui.toolbar.ToolbarAction
 import com.codepotro.borno.feature.ime.voice.BanglaPunctuationModel
 import com.codepotro.borno.feature.ime.voice.EnglishPunctuationModel
 import com.codepotro.borno.feature.ime.voice.GeminiVoicePunctuator
+import com.codepotro.borno.feature.ime.voice.VoiceGeminiBatchPolicy
 import com.codepotro.borno.feature.ime.voice.VoiceInputManager
 import com.codepotro.borno.feature.ime.voice.VoicePunctuationMode
 import com.codepotro.borno.feature.ime.voice.VoiceSessionTracker
@@ -154,6 +155,15 @@ class KiebordService : InputMethodService() {
     private var voicePunctuationState by mutableStateOf("idle")
     private var voicePunctuationStateSeq = 0
     private var pendingGeminiRevisions = 0
+    // Batched Gemini session revision (user 2026-12-11): finals
+    // accumulate, one call re-reads the whole session at enough
+    // context or mic off, instead of one call per utterance.
+    private var geminiPendingSegments = 0
+    private var geminiPendingWords = 0
+    // Raw segments already covered by a flush, for sessions too
+    // long to send whole (punctuator cap); short sessions always
+    // re-send from segment 0 so first/last marks stay consistent.
+    private var geminiCheckpointSegment = 0
     // Bumped on voice start/dismiss so a slow punctuation call from a
     // previous session cannot overwrite the new session's icon/status.
     private var voicePunctuationGeneration = 0
@@ -770,26 +780,21 @@ class KiebordService : InputMethodService() {
                 } else {
                     applyVoiceEdit(voiceSessionTracker.onFinalResult(text, ::readTextBeforeCursorForVoice))
                     updateSuggestions()
-                    // Async Gemini revision of exactly this segment;
-                    // fallback text is already in the editor and
-                    // the mic keeps listening meanwhile.
-                    val segmentIndex = voiceSessionTracker.finalSegmentCount - 1
-                    if (segmentIndex >= 0) {
-                        maybeGeminiPunctuate(text) { candidate ->
-                            voiceSessionTracker.reviseFinalSegment(
-                                segmentIndex, candidate,
-                                ::readTextBeforeCursorForVoice
-                            )?.let { edit ->
-                                applyVoiceEdit(edit)
-                                updateSuggestions()
-                            }
-                        }
-                    }
+                    // Batched async Gemini revision: this final is
+                    // tracked with every other word of the session
+                    // and one call re-reads the whole session when
+                    // the batch policy says so (enough context or
+                    // mic off). Fallback text is already in the
+                    // editor; the mic keeps listening meanwhile.
+                    queueGeminiSessionRevision(text)
                 }
             }
             onSpeechDismissed = {
-                // A pending Gemini revision still needs the session
+                // Mic off: flush the batched whole-session Gemini
+                // revision (short sessions stay on-device). A
+                // pending revision still needs the session
                 // tracking; the next voice start resets it anyway.
+                flushGeminiSessionRevision(micOff = true)
                 if (pendingGeminiRevisions == 0) voiceSessionTracker.reset()
                 translatorVoiceTracker.reset()
                 // End the translator voice segment too, or the next
@@ -1273,6 +1278,9 @@ class KiebordService : InputMethodService() {
                         lastGestureCommittedWord = ""
                         isGestureAlternativeActive = false
                         voiceSessionTracker.reset()
+                        geminiPendingSegments = 0
+                        geminiPendingWords = 0
+                        geminiCheckpointSegment = 0
                         voicePunctuationGeneration++
                         voicePunctuationProvider =
                             if (preferencesState.voicePunctuationMode ==
@@ -1669,6 +1677,83 @@ class KiebordService : InputMethodService() {
      * the punctuator caches/cools down). Status shows in the
      * voice bar; mic is never touched here.
      */
+    /** One dictated final joins the Gemini batch; flush only
+     *  when the policy says enough context gathered. While
+     *  waiting, the bar honestly shows the on-device done state
+     *  (that punctuation is already in the editor), not a
+     *  spinning Gemini logo for a call not yet made. */
+    private fun queueGeminiSessionRevision(rawText: String) {
+        if (preferencesState.voicePunctuationMode !=
+            KiebordPreferences.VOICE_PUNCTUATION_GEMINI
+        ) return
+        val raw = rawText.trim()
+        if (raw.isEmpty()) return
+        geminiPendingSegments++
+        geminiPendingWords += raw.split(' ').count { it.isNotBlank() }
+        if (!flushGeminiSessionRevision(micOff = false)) {
+            voicePunctuationProvider = "ondevice"
+            setVoicePunctuationState("done", resetAfterMs = 1200)
+        }
+    }
+
+    /** Returns true when a Gemini call was actually started. */
+    private fun flushGeminiSessionRevision(micOff: Boolean): Boolean {
+        if (preferencesState.voicePunctuationMode !=
+            KiebordPreferences.VOICE_PUNCTUATION_GEMINI
+        ) {
+            geminiPendingSegments = 0
+            geminiPendingWords = 0
+            return false
+        }
+        when (VoiceGeminiBatchPolicy.decide(
+            pendingSegments = geminiPendingSegments,
+            pendingWords = geminiPendingWords,
+            sessionWords = voiceSessionTracker.sessionWordCount,
+            micOff = micOff
+        )) {
+            VoiceGeminiBatchPolicy.Decision.WAIT -> return false
+            VoiceGeminiBatchPolicy.Decision.SKIP_ONDEVICE -> {
+                geminiPendingSegments = 0
+                geminiPendingWords = 0
+                return false
+            }
+            VoiceGeminiBatchPolicy.Decision.FLUSH -> Unit
+        }
+        val end = voiceSessionTracker.rawSegmentCount
+        if (end <= 0) {
+            geminiPendingSegments = 0
+            geminiPendingWords = 0
+            return false
+        }
+        // Whole session when it fits the punctuator cap (the
+        // normal case: first/last marks re-read together);
+        // longer sessions send from the last checkpoint, trimmed
+        // to the newest segments that fit.
+        var start = 0
+        if (voiceSessionTracker.sessionRawText().length >
+            GeminiVoicePunctuator.MAX_CHARS
+        ) {
+            start = geminiCheckpointSegment.coerceIn(0, end - 1)
+            while (start < end - 1 &&
+                voiceSessionTracker.sessionRawText(start, end).length >
+                GeminiVoicePunctuator.MAX_CHARS
+            ) start++
+        }
+        val raw = voiceSessionTracker.sessionRawText(start, end)
+        geminiPendingSegments = 0
+        geminiPendingWords = 0
+        geminiCheckpointSegment = end
+        maybeGeminiPunctuate(raw) { candidate ->
+            voiceSessionTracker.reviseFinalRange(
+                start, end, candidate, ::readTextBeforeCursorForVoice
+            )?.let { edit ->
+                applyVoiceEdit(edit)
+                updateSuggestions()
+            }
+        }
+        return true
+    }
+
     private fun maybeGeminiPunctuate(
         rawText: String,
         applyCandidate: (String) -> Unit
@@ -1808,7 +1893,13 @@ class KiebordService : InputMethodService() {
             // isListening alone would miss (keyboard hidden, not yet listening).
             voiceInputManager.stop()
         }
-        voiceSessionTracker.reset()
+        // Keyboard hiding / editor switch is also mic off: flush
+        // the batched session revision; editor verification in
+        // the tracker makes a late revision safe (it no-ops if
+        // the editor moved). Reset only when nothing is pending;
+        // the next voice start resets regardless.
+        flushGeminiSessionRevision(micOff = true)
+        if (pendingGeminiRevisions == 0) voiceSessionTracker.reset()
     }
 
     // ---- Autofill: classic dropdown (Borno style) ----

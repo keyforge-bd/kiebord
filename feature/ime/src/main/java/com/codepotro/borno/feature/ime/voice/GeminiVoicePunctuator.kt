@@ -65,6 +65,42 @@ internal class VoicePunctuationQuotaGuard(
 }
 
 /**
+ * When a batched Gemini call is worth its quota (user
+ * 2026-12-11: limit কম কাটাও, performance ঠিক রেখে; mic off
+ * পর্যন্ত সব word track). On-device Pause/Yellow punctuation is
+ * already in the editor instantly for every segment, so Gemini
+ * is a revision pass, not the live path: finals accumulate and
+ * ONE call re-reads the whole session when enough context has
+ * gathered (>=15 pending words or >=3 pending segments) or the
+ * mic turns off. A whole session of <=5 words never calls at
+ * all — the on-device terminal/comma rules already settle a
+ * short statement/question, so skipping is safe. Identical
+ * session text is still cache-served by the quota guard.
+ */
+internal object VoiceGeminiBatchPolicy {
+    enum class Decision { WAIT, FLUSH, SKIP_ONDEVICE }
+
+    const val FLUSH_PENDING_WORDS = 15
+    const val FLUSH_PENDING_SEGMENTS = 3
+    const val SHORT_SESSION_WORDS = 5
+
+    fun decide(
+        pendingSegments: Int,
+        pendingWords: Int,
+        sessionWords: Int,
+        micOff: Boolean
+    ): Decision = when {
+        pendingSegments <= 0 -> Decision.WAIT
+        micOff && sessionWords <= SHORT_SESSION_WORDS ->
+            Decision.SKIP_ONDEVICE
+        micOff -> Decision.FLUSH
+        pendingWords >= FLUSH_PENDING_WORDS ||
+            pendingSegments >= FLUSH_PENDING_SEGMENTS -> Decision.FLUSH
+        else -> Decision.WAIT
+    }
+}
+
+/**
  * Gemini voice punctuation (user 2026-12-11: Gemini feature voice-e).
  *
  * Privacy contract: this runs ONLY when the user explicitly
@@ -338,7 +374,7 @@ class GeminiVoicePunctuator(private val context: Context) {
     }
 
     companion object {
-        private const val MAX_CHARS = 1000
+        const val MAX_CHARS = 1000
         const val STATUS_GEMINI_QUOTA_GROQ =
             "Gemini quota শেষ — Groq চলছে"
         const val STATUS_NO_GEMINI_KEY_GROQ =

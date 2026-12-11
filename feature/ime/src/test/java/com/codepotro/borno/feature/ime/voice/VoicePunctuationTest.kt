@@ -1314,4 +1314,85 @@ class VoicePunctuationTest {
             VoiceSessionTracker.punctuateFinal("কেন এমন হচ্ছে বুঝলাম না")
         )
     }
+
+    // Session tracking until mic off + batched Gemini (user
+    // 2026-12-11): every word tracked, one whole-session call,
+    // short sessions never spend quota.
+    @Test
+    fun geminiBatchPolicyQuotaSaving() {
+        val d = VoiceGeminiBatchPolicy::decide
+        // Short final alone: wait for more context, no call yet.
+        assertEquals(
+            VoiceGeminiBatchPolicy.Decision.WAIT, d(1, 4, 4, false)
+        )
+        // Whole short session at mic off: on-device already
+        // settled it, zero quota spent.
+        assertEquals(
+            VoiceGeminiBatchPolicy.Decision.SKIP_ONDEVICE, d(1, 4, 4, true)
+        )
+        // Enough pending words / segments: one batched call.
+        assertEquals(
+            VoiceGeminiBatchPolicy.Decision.FLUSH, d(1, 15, 15, false)
+        )
+        assertEquals(
+            VoiceGeminiBatchPolicy.Decision.FLUSH, d(3, 9, 9, false)
+        )
+        // Mic off with a real session: final whole-session call.
+        assertEquals(
+            VoiceGeminiBatchPolicy.Decision.FLUSH, d(2, 8, 8, true)
+        )
+        // Nothing pending: never call.
+        assertEquals(
+            VoiceGeminiBatchPolicy.Decision.WAIT, d(0, 0, 20, true)
+        )
+    }
+
+    @Test
+    fun wholeSessionRevisionTracksAllWords() {
+        val tracker = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.GEMINI }
+        )
+        var editor = ""
+        fun apply(edit: VoiceTextEdit?) {
+            if (edit == null || edit.isNoOp) return
+            editor = editor.dropLast(edit.deleteBeforeCursor) + edit.textToInsert
+        }
+        // Pause-separated finals, different feel per chunk: the
+        // session must keep every word until mic off.
+        apply(tracker.onFinalResult("আমি ঢাকায় থাকি", { editor.takeLast(it) }))
+        apply(tracker.onFinalResult("তুমি কোথায় থাকো", { editor.takeLast(it) }))
+        apply(tracker.onFinalResult("ও মাই গড", { editor.takeLast(it) }))
+        assertEquals(3, tracker.rawSegmentCount)
+        assertEquals(
+            "আমি ঢাকায় থাকি তুমি কোথায় থাকো ও মাই গড",
+            tracker.sessionRawText()
+        )
+        assertEquals(8, tracker.sessionWordCount)
+        // One batched candidate re-reads the whole session:
+        // first sentence comma+question, last exclamation.
+        apply(
+            tracker.reviseFinalRange(
+                0, 3,
+                "আমি ঢাকায় থাকি, তুমি কোথায় থাকো? ও মাই গড!",
+                { editor.takeLast(it) }
+            )
+        )
+        assertEquals(
+            "আমি ঢাকায় থাকি, তুমি কোথায় থাকো? ও মাই গড! ",
+            editor
+        )
+        // A later final still appends after the revised range,
+        // raw tracking stays aligned for the next batch.
+        apply(tracker.onFinalResult("বুঝতে পারছো", { editor.takeLast(it) }))
+        assertEquals(4, tracker.rawSegmentCount)
+        assertTrue(editor.contains("ও মাই গড!"))
+        assertTrue(editor.contains("বুঝতে পারছো?"))
+        // Word-changing candidate for the whole range rejected.
+        assertEquals(
+            null,
+            tracker.reviseFinalRange(
+                0, 4, "আমি ঢাকায় থাকি।", { editor.takeLast(it) }
+            )
+        )
+    }
 }

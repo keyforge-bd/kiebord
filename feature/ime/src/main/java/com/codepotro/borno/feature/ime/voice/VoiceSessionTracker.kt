@@ -108,6 +108,14 @@ class VoiceSessionTracker(
     // touched and the cursor ends where it was. Provisional
     // marks from partials are revisable by later chunks.
     private val sessionFinalSegments = mutableListOf<String>()
+    // Raw (pre-punctuation) final segments, index-aligned with
+    // sessionFinalSegments: every dictated word of the session is
+    // tracked until mic off / reset (user 2026-12-11), so a
+    // batched Gemini call can re-read the whole session and the
+    // first/last sentence marks stay consistent. A range revision
+    // stores its candidate in the first slot and blanks the rest,
+    // keeping the two lists aligned.
+    private val sessionRawSegments = mutableListOf<String>()
     private var sessionEditorText: String = ""
     private var sessionPrefix: String = ""
     private var sessionStarted: Boolean = false
@@ -123,6 +131,7 @@ class VoiceSessionTracker(
 
     private fun clearSession() {
         sessionFinalSegments.clear()
+        sessionRawSegments.clear()
         sessionEditorText = ""
         sessionPrefix = ""
         sessionStarted = false
@@ -130,6 +139,58 @@ class VoiceSessionTracker(
     }
 
     val finalSegmentCount: Int get() = sessionFinalSegments.size
+
+    /** Raw dictated segments of this session (all words, mic-off
+     *  পর্যন্ত), index-aligned with the punctuated segments. */
+    val rawSegmentCount: Int get() = sessionRawSegments.size
+
+    fun sessionRawText(start: Int = 0, end: Int = sessionRawSegments.size): String =
+        sessionRawSegments.subList(
+            start.coerceIn(0, sessionRawSegments.size),
+            end.coerceIn(0, sessionRawSegments.size)
+        ).joinToString(" ")
+
+    val sessionWordCount: Int
+        get() = sessionRawSegments.sumOf { seg ->
+            seg.split(' ').count { it.isNotBlank() }
+        }
+
+    /**
+     * Batched Gemini revision of a range of final segments
+     * (usually the whole session): punctuation-only against the
+     * raw words of that range, then the whole session is re-read
+     * on-device so earlier/later marks stay consistent and
+     * correct parts are untouched. Null = editor moved/invalid.
+     */
+    fun reviseFinalRange(
+        start: Int,
+        end: Int,
+        candidate: String,
+        textBeforeCursorProvider: (Int) -> String?
+    ): VoiceTextEdit? {
+        if (!sessionStarted || start < 0 || end > sessionRawSegments.size ||
+            start >= end
+        ) return null
+        val clean = cleanPunctuation(candidate.trim())
+        if (!isPunctuationOnlyRevision(sessionRawText(start, end), clean)) {
+            return null
+        }
+        val previous = sessionFinalSegments.subList(start, end).toList()
+        sessionFinalSegments[start] = clean
+        for (i in start + 1 until end) sessionFinalSegments[i] = ""
+        val parts = sessionFinalSegments.filter { it.isNotBlank() } +
+            listOfNotNull(sessionPartialText.takeIf { it.isNotEmpty() })
+        val target = sessionPrefix +
+            analyzeSession(parts.joinToString(" "), isFinal = sessionPartialText.isEmpty()) +
+            if (sessionPartialText.isEmpty()) " " else ""
+        val edit = sessionEdit(target, textBeforeCursorProvider)
+        if (edit == null) {
+            for (i in start until end) {
+                sessionFinalSegments[i] = previous[i - start]
+            }
+        }
+        return edit
+    }
 
     /**
      * Async Gemini revision of one already-committed final segment.
@@ -149,7 +210,7 @@ class VoiceSessionTracker(
         if (!isPunctuationOnlyRevision(sessionFinalSegments[index], clean)) return null
         val previous = sessionFinalSegments[index]
         sessionFinalSegments[index] = clean
-        val parts = sessionFinalSegments +
+        val parts = sessionFinalSegments.filter { it.isNotBlank() } +
             listOfNotNull(sessionPartialText.takeIf { it.isNotEmpty() })
         val target = sessionPrefix +
             analyzeSession(parts.joinToString(" "), isFinal = sessionPartialText.isEmpty()) +
@@ -250,7 +311,7 @@ class VoiceSessionTracker(
         }
         if (mode != VoicePunctuationMode.GOOGLE) {
             startSessionIfNeeded(textBeforeCursorProvider)
-            val sessionText = (sessionFinalSegments + normalized)
+            val sessionText = (sessionFinalSegments.filter { it.isNotBlank() } + normalized)
                 .joinToString(" ")
             val target = sessionPrefix + analyzeSession(sessionText, isFinal = false)
             val edit = sessionEdit(target, textBeforeCursorProvider)
@@ -310,11 +371,12 @@ class VoiceSessionTracker(
             startSessionIfNeeded(textBeforeCursorProvider)
             sessionPartialText = ""
             sessionFinalSegments += normalized
+            sessionRawSegments += raw
             // Re-read the whole session from the beginning: a
             // later chunk can turn an earlier pause-dari inside a
             // list into a comma; correct parts stay byte-identical.
             val target = sessionPrefix +
-                analyzeSession(sessionFinalSegments.joinToString(" "), isFinal = true) +
+                analyzeSession(sessionFinalSegments.filter { it.isNotBlank() }.joinToString(" "), isFinal = true) +
                 " "
             val edit = sessionEdit(target, textBeforeCursorProvider)
             clearUtterance()
