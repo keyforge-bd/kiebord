@@ -310,5 +310,16 @@ class PersonalDictionaryRepositoryTest {
         assertEquals(1, result.getOrNull()!!.importedCount)
         assertEquals("Legacy Item", repo.getShortcutMatches("leg", "en").first().word)
     }
-}
 
+    @Test
+    fun testImportSkipsOverlongWord() = runBlocking {
+        val repo = PersonalDictionaryRepository(tempFolder.root)
+        val huge = "x".repeat(5000)
+        val tsv = "$huge\thuge\ten\nhello\thi\ten\n"
+        val result = repo.importFromJson(ByteArrayInputStream(tsv.toByteArray(StandardCharsets.UTF_8)))
+        assertTrue(result.isSuccess)
+        assertEquals(1, result.getOrThrow().importedCount)
+        assertTrue(repo.getShortcutMatches("huge", "en").isEmpty())
+        assertEquals(1, repo.getShortcutMatches("hi", "en").size)
+    }
+}

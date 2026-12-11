@@ -37,6 +37,26 @@ class SandboxedClipboardManager internal constructor(
 
     var quickPasteClip by mutableStateOf<ClipboardEntry?>(null)
 
+    // Input-view visibility for the quick-paste pill timer: the
+    // composition survives hide/show, so a plain delay() expired
+    // while the keyboard was closed and the pill was never seen
+    // (copy, take >5s to open the keyboard, pill already gone).
+    // Epoch bumps on every show so the timer restarts full-duration,
+    // like the screenshot pill.
+    var inputViewVisible by mutableStateOf(false)
+        private set
+    var quickPasteShowEpoch by mutableStateOf(0)
+        private set
+
+    fun onInputViewShown() {
+        inputViewVisible = true
+        quickPasteShowEpoch++
+    }
+
+    fun onInputViewHidden() {
+        inputViewVisible = false
+    }
+
     private val otpPattern = Regex("^\\b\\d{4,8}\\b$")
     // API keys copied in a browser are not marked sensitive, but must
     // never land in plaintext clipboard history / quick-paste pill.

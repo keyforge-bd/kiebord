@@ -127,6 +127,12 @@ class KiebordService : InputMethodService() {
     private var transliterationManager: TransliterationManager =
         TransliterationManagerFactory.create("bn_borno", preferencesState.phoneticAutoCorrect) { currentInputConnection }
     private val composingBuffer = StringBuilder()
+    // Exact text recomposeWordAtCursor claimed from the editor. While
+    // the buffer still equals it, the user has not typed/edited the
+    // word, so finish/cursor-move must not learn it: merely tapping
+    // into someone else's/document text (and hiding the keyboard)
+    // was feeding those words + bigrams into the personal dictionary.
+    private var recomposedWordSnapshot: String? = null
     // Translator live composing (send box) is owned by TranslateHeaderView.
     // While active, normal composing machinery (recompose word at cursor,
     // onUpdateSelection cleanup) must not touch the editor: recompose
@@ -358,6 +364,7 @@ class KiebordService : InputMethodService() {
         (transliterationManager as? GenericTransliterationManager)?.let { mgr ->
             mgr.suggestionChoiceProvider = { raw ->
                 if (::bornoSuggestionChoiceRepo.isInitialized &&
+                    !InputModeResolver.isIncognitoMode(currentEditorInfoState ?: currentInputEditorInfo) &&
                     preferencesState.bornoRememberSuggestionChoice &&
                     activeLayout.id == KiebordPreferences.LAYOUT_BN_BORNO
                 ) {
@@ -1554,6 +1561,7 @@ class KiebordService : InputMethodService() {
 
     override fun onWindowShown() {
         super.onWindowShown()
+        clipboardManager.onInputViewShown()
         enforceOpaqueNoDimWindow()
         // Update notification check also from keyboard show (the app
         // may not be opened for days, so the daily alarm + app-open
@@ -1775,6 +1783,7 @@ class KiebordService : InputMethodService() {
         // before drawing, and a late response for the old field is
         // dropped. That pair was missing when a Rail Sheba chip
         // stayed in the Muse chat field (user device 2026-12-11).
+        clipboardManager.onInputViewHidden()
         stopVoiceTypingSession()
         resetSwipeDeleteState()
         finishComposing()
@@ -2266,6 +2275,18 @@ class KiebordService : InputMethodService() {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         lastKnownSelStart = newSelStart
         lastKnownSelEnd = newSelEnd
+        // A collapsed selection that is not our own anchor==cursor point
+        // means the user tapped elsewhere / the app cleared the field:
+        // the stored text-edit anchor/cursor are stale and the next
+        // Left/Right would resurrect the old range (or index past a
+        // shortened text). Our own setSelection calls report the exact
+        // {anchor, cursor} range, so they survive this.
+        if (newSelStart == newSelEnd && selectionAnchor != null &&
+            !(selectionAnchor == newSelStart && selectionCursor == newSelStart)
+        ) {
+            selectionAnchor = null
+            selectionCursor = null
+        }
         // Translator owns the composing region; recompose/cleanup here
         // would split it and duplicate the output (Bangla->Bangla bug).
         if (translatorComposingActive || translatorOpen) return
@@ -2410,7 +2431,8 @@ class KiebordService : InputMethodService() {
             // Cursor moved outside the active composing region, selection became non-empty,
             // or the host editor invalidated the composing span.
             val wordToLearn = BengaliBstiEngine.cleanPending(composingBuffer.toString()).trim()
-            if (canLearnFromCurrentEditor() && wordToLearn.length >= UserDictionaryRepository.MIN_LEARN_LENGTH) {
+            if (composingBuffer.toString() != recomposedWordSnapshot &&
+                canLearnFromCurrentEditor() && wordToLearn.length >= UserDictionaryRepository.MIN_LEARN_LENGTH) {
                 val prevWord = getPrecedingWord(excludeComposing = true).takeIf { it.isNotBlank() }
                 userDictionaryRepo.recordWord(wordToLearn, prevWord)
             }
@@ -2463,6 +2485,7 @@ class KiebordService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        clipboardManager.onInputViewHidden()
         clearInlineAutofill()
         gestureCommitJob?.cancel()
         recentScreenshotManager.stopObserving()
@@ -2758,6 +2781,7 @@ class KiebordService : InputMethodService() {
     }
 
     private fun clearComposingState() {
+        recomposedWordSnapshot = null
         composingBuffer.clear()
         composingCursorOffset = 0
         composingStartOffset = -1
@@ -2860,6 +2884,7 @@ class KiebordService : InputMethodService() {
         if (ok) {
             composingBuffer.clear()
             composingBuffer.append(around.word)
+            recomposedWordSnapshot = around.word
             composingCursorOffset = around.charsBeforeCursor
             composingStartOffset = wordStart
             pendingComposingStart = wordStart
@@ -2907,7 +2932,8 @@ class KiebordService : InputMethodService() {
         if (composingBuffer.isNotEmpty()) {
             val word = composingBuffer.toString().trim()
             val clean = BengaliBstiEngine.cleanPending(word)
-            if (canLearnFromCurrentEditor() && clean.length >= UserDictionaryRepository.MIN_LEARN_LENGTH) {
+            if (composingBuffer.toString() != recomposedWordSnapshot &&
+                canLearnFromCurrentEditor() && clean.length >= UserDictionaryRepository.MIN_LEARN_LENGTH) {
                 val prevWord = getPrecedingWord(excludeComposing = true).takeIf { it.isNotBlank() }
                 userDictionaryRepo.recordWord(clean, prevWord)
             }
@@ -4398,7 +4424,10 @@ class KiebordService : InputMethodService() {
                         if (isSelecting) {
                             val anchor = selectionAnchor ?: (base + start)
                             val curAbs = selectionCursor ?: (base + if (start == end) start else if (anchor == base + start) end else start)
-                            val cur = curAbs - base
+                            // Stale anchor/cursor (text cleared/shortened
+                            // outside the panel) must not index past the
+                            // extracted text and crash the IME.
+                            val cur = (curAbs - base).coerceIn(0, textLen)
                             if (cur <= 0) {
                                 false
                             } else {
@@ -4460,7 +4489,7 @@ class KiebordService : InputMethodService() {
                         if (isSelecting) {
                             val anchor = selectionAnchor ?: (base + start)
                             val curAbs = selectionCursor ?: (base + if (start == end) end else if (anchor == base + end) start else end)
-                            val cur = curAbs - base
+                            val cur = (curAbs - base).coerceIn(0, textLen)
                             if (cur >= textLen) {
                                 false
                             } else {
@@ -4571,7 +4600,7 @@ class KiebordService : InputMethodService() {
                     val base = extracted.startOffset.coerceAtLeast(0)
                     val start = extracted.selectionStart.coerceIn(0, textLen)
                     val end = extracted.selectionEnd.coerceIn(0, textLen)
-                    val cur = if (isSelecting) ((selectionCursor ?: (base + start)) - base) else start
+                    val cur = (if (isSelecting) ((selectionCursor ?: (base + start)) - base) else start).coerceIn(0, textLen)
                     if (cur <= 0) {
                         false
                     } else {
@@ -4617,7 +4646,7 @@ class KiebordService : InputMethodService() {
                     val base = extracted.startOffset.coerceAtLeast(0)
                     val start = extracted.selectionStart.coerceIn(0, textLen)
                     val end = extracted.selectionEnd.coerceIn(0, textLen)
-                    val cur = if (isSelecting) ((selectionCursor ?: (base + end)) - base) else end
+                    val cur = (if (isSelecting) ((selectionCursor ?: (base + end)) - base) else end).coerceIn(0, textLen)
                     if (cur >= textLen) {
                         false
                     } else {
@@ -4663,7 +4692,7 @@ class KiebordService : InputMethodService() {
                     val base = extracted.startOffset.coerceAtLeast(0)
                     val start = extracted.selectionStart.coerceIn(0, textLen)
                     val end = extracted.selectionEnd.coerceIn(0, textLen)
-                    val cur = if (isSelecting) ((selectionCursor ?: (base + start)) - base) else start
+                    val cur = (if (isSelecting) ((selectionCursor ?: (base + start)) - base) else start).coerceIn(0, textLen)
                     if (cur <= 0) {
                         false
                     } else {
@@ -4703,7 +4732,7 @@ class KiebordService : InputMethodService() {
                     val base = extracted.startOffset.coerceAtLeast(0)
                     val start = extracted.selectionStart.coerceIn(0, textLen)
                     val end = extracted.selectionEnd.coerceIn(0, textLen)
-                    val cur = if (isSelecting) ((selectionCursor ?: (base + end)) - base) else end
+                    val cur = (if (isSelecting) ((selectionCursor ?: (base + end)) - base) else end).coerceIn(0, textLen)
                     if (cur >= textLen) {
                         false
                     } else {
@@ -5325,7 +5354,8 @@ class KiebordService : InputMethodService() {
         val gestureSelEnd = lastKnownSelEnd
         gestureCommitJob = serviceScope.launch(kotlinx.coroutines.Dispatchers.Default) {
             val lang = getGestureLanguage(activeLayout)
-            val learnedWords = if (preferencesState.learnedWordsEnabled) {
+            val learnedWords = if (preferencesState.learnedWordsEnabled &&
+                !InputModeResolver.isIncognitoMode(editorInfo)) {
                 val all = userDictionaryRepo.getLearnedGestureWords(20)
                 if (isBanglaLayout()) {
                     all.filter { !containsLatinText(it) }
@@ -5425,8 +5455,9 @@ class KiebordService : InputMethodService() {
     }
 
     private fun markLearnedCandidates(candidates: List<SuggestionCandidate>): List<SuggestionCandidate> {
-        val checkLearnedWords = preferencesState.learnedWordsEnabled
-        val checkBornoChoices = preferencesState.bornoRememberSuggestionChoice && activeLayout.id == KiebordPreferences.LAYOUT_BN_BORNO
+        val personalized = !InputModeResolver.isIncognitoMode(currentEditorInfoState ?: currentInputEditorInfo)
+        val checkLearnedWords = personalized && preferencesState.learnedWordsEnabled
+        val checkBornoChoices = personalized && preferencesState.bornoRememberSuggestionChoice && activeLayout.id == KiebordPreferences.LAYOUT_BN_BORNO
         if (!checkLearnedWords && !checkBornoChoices) return candidates
 
         return candidates.map { cand ->
@@ -5476,6 +5507,11 @@ class KiebordService : InputMethodService() {
 
     private fun updateSuggestions(knownNotInWord: Boolean = false) {
         val editorInfo = currentEditorInfoState ?: currentInputEditorInfo
+        // Incognito / IME_FLAG_NO_PERSONALIZED_LEARNING: learning was
+        // already blocked, but personal shortcuts, remembered choices
+        // and learned completions/next-words were still SHOWN there.
+        // Plain dictionary/transliteration candidates stay.
+        val personalized = !InputModeResolver.isIncognitoMode(editorInfo)
         if (!preferencesState.suggestionsEnabled || activeLayout.noSuggestions || primaryAlphaLayout.noSuggestions ||
             !NativeEngine.isAvailable() || isSymbolsMode || PredefinedLayouts.isNumberLayout(activeLayout.id) ||
             InputModeResolver.isPasswordField(editorInfo) ||
@@ -5506,7 +5542,7 @@ class KiebordService : InputMethodService() {
 
                 val list = mutableListOf<SuggestionCandidate>()
 
-                val personalShortcuts = if (raw.isNotBlank()) {
+                val personalShortcuts = if (personalized && raw.isNotBlank()) {
                     personalDictionaryRepo.getShortcutMatches(raw, "bn")
                 } else emptyList()
 
@@ -5525,7 +5561,7 @@ class KiebordService : InputMethodService() {
                     }
                 }
 
-                val isBornoRememberedChoice = preferencesState.bornoRememberSuggestionChoice &&
+                val isBornoRememberedChoice = personalized && preferencesState.bornoRememberSuggestionChoice &&
                         activeLayout.id == KiebordPreferences.LAYOUT_BN_BORNO &&
                         bornoSuggestionChoiceRepo.hasChoice(raw)
 
@@ -5547,7 +5583,8 @@ class KiebordService : InputMethodService() {
                     }
                 }
 
-                val personalPrefixes = (if (raw.isNotBlank()) personalDictionaryRepo.getPrefixMatches(raw, "bn", 3) else emptyList()) +
+                val personalPrefixes = if (!personalized) emptyList() else
+                    (if (raw.isNotBlank()) personalDictionaryRepo.getPrefixMatches(raw, "bn", 3) else emptyList()) +
                         (if (primaryWord.isNotEmpty()) personalDictionaryRepo.getPrefixMatches(primaryWord, "bn", 3) else emptyList())
                 for (entry in personalPrefixes) {
                     if (list.size < 12 && list.none { it.text == entry.word }) {
@@ -5572,7 +5609,7 @@ class KiebordService : InputMethodService() {
 
                 // 3. User learned words matching primary transliteration prefix or phonetic alternatives
                 // Prioritize personalized learned vocabulary immediately after primary transliteration (like in English)
-                if (preferencesState.learnedWordsEnabled) {
+                if (personalized && preferencesState.learnedWordsEnabled) {
                     val learnedCandidates = mutableListOf<String>()
 
                     // Match completions for primary transliteration prefix (e.g. "আম" -> "আমাদের", "আমার")
@@ -5605,7 +5642,7 @@ class KiebordService : InputMethodService() {
                         (raw.contains("ri") && !raw.contains("rri"))
                 for ((idx, alt) in phoneticAlts.withIndex()) {
                     if (list.size < 12 && list.none { it.text == alt }) {
-                        val isLearned = userDictionaryRepo.isLearned(alt)
+                        val isLearned = personalized && userDictionaryRepo.isLearned(alt)
                         val isDirectComplexKarAlt = hasComplexKarLower && idx == 0
                         val isDictWord = isLearned || isDirectComplexKarAlt || NativeEngine.isDictionaryWord(alt, "bn")
                         if (isDictWord) {
@@ -5649,7 +5686,7 @@ class KiebordService : InputMethodService() {
                     return
                 }
                 val prev = getPrecedingWord()
-                val learnedNext = if (preferencesState.learnedWordsEnabled && prev.isNotEmpty()) {
+                val learnedNext = if (personalized && preferencesState.learnedWordsEnabled && prev.isNotEmpty()) {
                     userDictionaryRepo.getNextWords(prev, 5) { !containsLatinText(it) }
                 } else emptyList()
                 val predLang = if (isBanglaLayout(activeLayout)) "bn" else activeLayout.id
@@ -5672,14 +5709,14 @@ class KiebordService : InputMethodService() {
             rawNextWordPredictions = emptyList()
             nextWordManualShiftActive = false
             val queryPrefix = if (containsLatinText(prefix)) prefix.lowercase() else prefix
-            val personalShortcuts = personalDictionaryRepo.getShortcutMatches(prefix, config.dictLang)
+            val personalShortcuts = if (personalized) personalDictionaryRepo.getShortcutMatches(prefix, config.dictLang) else emptyList()
             val shortcutWords = personalShortcuts.map { it.word }.distinct()
-            val personalPrefixes = personalDictionaryRepo.getPrefixMatches(prefix, config.dictLang, 4)
+            val personalPrefixes = if (personalized) personalDictionaryRepo.getPrefixMatches(prefix, config.dictLang, 4) else emptyList()
             val otherPersonalWords = personalPrefixes.map { it.word }.filter { it !in shortcutWords && it != prefix }.distinct()
 
             val personalWords = (personalShortcuts + personalPrefixes).distinctBy { it.id }.map { it.word }
 
-            val learned = if (preferencesState.learnedWordsEnabled) {
+            val learned = if (personalized && preferencesState.learnedWordsEnabled) {
                 val direct = userDictionaryRepo.getCompletions(prefix, 4, config.isValidCandidate)
                 val lower = if (containsLatinText(prefix) && prefix != prefix.lowercase()) {
                     userDictionaryRepo.getCompletions(prefix.lowercase(), 4, config.isValidCandidate)
@@ -5739,7 +5776,7 @@ class KiebordService : InputMethodService() {
                 return
             }
             val prev = getPrecedingWord()
-            val learnedNext = if (preferencesState.learnedWordsEnabled && prev.isNotEmpty()) {
+            val learnedNext = if (personalized && preferencesState.learnedWordsEnabled && prev.isNotEmpty()) {
                 userDictionaryRepo.getNextWords(prev, 5, config.isValidCandidate)
             } else emptyList()
             val predictions = if (prev.isNotEmpty()) {

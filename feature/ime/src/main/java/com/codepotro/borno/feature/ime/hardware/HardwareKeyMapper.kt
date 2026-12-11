@@ -151,7 +151,13 @@ object HardwareKeyMapper {
     }
 
     private fun unicodeToString(unicode: Int): String? {
-        if (unicode < 0x20 || unicode == 0x7F) return null
-        return String(Character.toChars(unicode))
+        // Dead keys (US-International / European layouts): getUnicodeChar
+        // returns KeyEvent.COMBINING_ACCENT (0x80000000) or'ed with the
+        // accent. Passing that to Character.toChars threw
+        // IllegalArgumentException and crashed the IME. Emit the
+        // combining accent itself so the next typed letter composes.
+        val codePoint = unicode and 0x7FFFFFFF
+        if (codePoint < 0x20 || codePoint == 0x7F || codePoint > Character.MAX_CODE_POINT) return null
+        return String(Character.toChars(codePoint))
     }
 }

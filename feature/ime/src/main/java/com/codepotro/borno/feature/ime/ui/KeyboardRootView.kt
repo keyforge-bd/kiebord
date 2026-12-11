@@ -1304,8 +1304,14 @@ fun KeyboardRootView(
     }
     val quickPasteClip = clipboardManager?.quickPasteClip
 
-    LaunchedEffect(quickPasteClip, copyPreviewDurationSec) {
-        if (quickPasteClip != null) {
+    val quickPasteVisible = clipboardManager?.inputViewVisible == true
+    val quickPasteEpoch = clipboardManager?.quickPasteShowEpoch ?: 0
+    LaunchedEffect(quickPasteClip, copyPreviewDurationSec, quickPasteVisible, quickPasteEpoch) {
+        // Timer runs only while the keyboard is up; hiding pauses it
+        // (effect cancels) and the next show restarts the full
+        // duration, so a copy made before opening the keyboard still
+        // gets its pill.
+        if (quickPasteClip != null && quickPasteVisible) {
             delay(copyPreviewDurationSec.coerceIn(2, 60) * 1000L)
             clipboardManager?.clearQuickPaste()
         }
@@ -2001,6 +2007,7 @@ fun KeyboardRootView(
                 height = toolbarHeight + keyboardContentHeight,
                 modifier = Modifier.padding(start = topBarStartInset, end = topBarEndInset),
                 onSyncRequest = { clipboardManager?.syncFromSystemClipboard(context) },
+                onPurgeExpired = { clipboardManager?.purgeExpiredClips() },
                 screenshots = recentScreenshotManager?.clipboardScreenshots ?: emptyList(),
                 onScreenshotClick = { shot -> onScreenshotItemTap(shot) }
             )

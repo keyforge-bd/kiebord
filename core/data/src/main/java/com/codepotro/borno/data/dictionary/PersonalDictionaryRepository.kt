@@ -374,6 +374,11 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
             }
 
             val parsedEntries = parseEntriesFromContent(content)
+            // Byte cap alone allowed ~1M tiny entries (or one 20MB
+            // "word"): import built huge maps, then save wrote every
+            // entry twice pretty-printed and load readText() OOMed on
+            // every start. Cap shape, not just bytes, before mutating.
+            require(parsedEntries.size <= MAX_ENTRIES) { "Too many dictionary entries" }
             if (parsedEntries.isEmpty()) {
                 return@withContext Result.failure(IllegalArgumentException("No valid dictionary entries found in file"))
             }
@@ -397,11 +402,13 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
                 existingByKey[dupKey(entry.word, entry.shortcut, entry.language)] = entry
             }
 
+            var totalChars = entriesMap.values.sumOf { it.word.length + (it.shortcut?.length ?: 0) }
             for (candidate in parsedEntries) {
                 val cleanWord = PersonalDictionaryEntry.normalizeWord(candidate.word)
-                if (cleanWord.isEmpty()) continue
+                if (cleanWord.isEmpty() || cleanWord.length > MAX_WORD_CHARS) continue
 
                 val cleanShortcut = PersonalDictionaryEntry.normalizeShortcut(candidate.shortcut)
+                    ?.takeIf { it.length <= MAX_SHORTCUT_CHARS }
                 val cleanLang = candidate.language.lowercase().trim().ifEmpty { PersonalDictionaryEntry.LANG_ALL }
 
                 val key = dupKey(cleanWord, cleanShortcut, cleanLang)
@@ -417,6 +424,9 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
                         skippedDuplicates++
                     }
                 } else {
+                    if (entriesMap.size >= MAX_ENTRIES) continue
+                    totalChars += cleanWord.length + (cleanShortcut?.length ?: 0)
+                    if (totalChars > MAX_TOTAL_CHARS) continue
                     // Always mint a fresh id: preserving the file's id let
                     // a candidate with an existing entry's id (but a
                     // different word) silently overwrite that entry while
@@ -642,12 +652,24 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
         scope.launch {
             try {
                 if (!storageFile.exists()) return@launch
+                if (storageFile.length() > MAX_STORE_BYTES) {
+                    // Oversized store (bad import / corruption): reading
+                    // it OOM-crashed every start. Quarantine aside like
+                    // clipboard history instead of loading or deleting.
+                    try {
+                        val aside = File(baseDir, "personal_dict_data.json.oversized")
+                        if (aside.exists()) aside.delete()
+                        storageFile.renameTo(aside)
+                    } catch (_: Throwable) {}
+                    return@launch
+                }
                 val content = storageFile.readText()
                 if (content.isBlank()) return@launch
                 if (generation != loadGeneration) return@launch
 
                 val parsed = parseEntriesFromContent(content)
-                for (entry in parsed) {
+                for (entry in parsed.take(MAX_ENTRIES)) {
+                    if (entry.word.trim().length > MAX_WORD_CHARS) continue
                     if (generation != loadGeneration) return@launch
                     val cleanWord = PersonalDictionaryEntry.normalizeWord(entry.word)
                     val cleanShortcut = PersonalDictionaryEntry.normalizeShortcut(entry.shortcut)
@@ -674,6 +696,11 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
 
     companion object {
         private const val MAX_IMPORT_BYTES = 20L * 1024 * 1024
+        private const val MAX_STORE_BYTES = 32L * 1024 * 1024
+        private const val MAX_ENTRIES = 20_000
+        private const val MAX_WORD_CHARS = 2_000
+        private const val MAX_SHORTCUT_CHARS = 128
+        private const val MAX_TOTAL_CHARS = 4_000_000
 
         @Volatile
         private var instance: PersonalDictionaryRepository? = null

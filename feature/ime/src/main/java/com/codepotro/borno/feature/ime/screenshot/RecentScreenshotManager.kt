@@ -119,6 +119,16 @@ class RecentScreenshotManager(context: Context) {
             // the query falls back to an older dismissed one, which
             // must not resurrect.
             val pending = found?.takeIf { it.mediaId > dismissedMediaId() }
+            // Any image change anywhere (WhatsApp download, camera)
+            // fires the observer: if the newest screenshot is the one
+            // already showing, keep it and its running auto-hide timer
+            // instead of resetting the timer on every photo (the pill
+            // effectively never hid in a busy chat). Timer inactive
+            // means it was paused while hidden: restart it.
+            if (pending != null && pending.mediaId == pendingScreenshot?.mediaId) {
+                if (autoHideJob?.isActive != true) scheduleAutoHide(pendingScreenshot)
+                return@launch
+            }
             pendingScreenshot = pending
             scheduleAutoHide(pending)
         }
@@ -205,9 +215,16 @@ class RecentScreenshotManager(context: Context) {
         clipboardJob?.cancel()
         clipboardLoadCount = count
         clipboardJob = scope.launch {
-            val found = withContext(Dispatchers.IO) { queryScreenshots(limit = count.coerceIn(1, 15), windowMinutes = null) }
+            val reuse = clipboardScreenshots.associate { it.mediaId to it.thumbnail }
+            val found = withContext(Dispatchers.IO) {
+                queryScreenshots(limit = count.coerceIn(1, 15), windowMinutes = null, reuseThumbs = reuse)
+            }
             // A query finishing after clear()/feature-off must not repopulate.
-            if (isActive) clipboardScreenshots = found
+            // Same ids as before (unrelated image change): keep the
+            // existing list instead of recomposing the panel grid.
+            if (isActive && found.map { it.mediaId } != clipboardScreenshots.map { it.mediaId }) {
+                clipboardScreenshots = found
+            }
         }
     }
 
@@ -250,7 +267,11 @@ class RecentScreenshotManager(context: Context) {
 
     private fun queryLatestScreenshot(): RecentScreenshot? = queryScreenshots(limit = 1, windowMinutes = WINDOW_MINUTES).firstOrNull()
 
-    private fun queryScreenshots(limit: Int, windowMinutes: Long?): List<RecentScreenshot> {
+    private fun queryScreenshots(
+        limit: Int,
+        windowMinutes: Long?,
+        reuseThumbs: Map<Long, Bitmap?> = emptyMap()
+    ): List<RecentScreenshot> {
         return try {
             val cutoffSeconds = System.currentTimeMillis() / 1000L - (windowMinutes ?: 0L) * 60L
             val projection = arrayOf(
@@ -295,7 +316,11 @@ class RecentScreenshotManager(context: Context) {
                     val uri = ContentUris.withAppendedId(
                         MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id
                     )
-                    results += RecentScreenshot(id, uri, mime, loadThumbnail(uri))
+                    // Reuse the already-decoded thumbnail for a known
+                    // id: observer refreshes re-decoded up to 15
+                    // bitmaps per unrelated image change.
+                    val thumb = if (reuseThumbs.containsKey(id)) reuseThumbs[id] else loadThumbnail(uri)
+                    results += RecentScreenshot(id, uri, mime, thumb)
                 }
                 results
             } ?: emptyList()

@@ -81,6 +81,7 @@ fun ClipboardPanelView(
     height: Dp,
     modifier: Modifier = Modifier,
     onSyncRequest: (() -> Unit)? = null,
+    onPurgeExpired: () -> Unit = {},
     screenshots: List<com.codepotro.borno.feature.ime.screenshot.RecentScreenshot> = emptyList(),
     onScreenshotClick: (com.codepotro.borno.feature.ime.screenshot.RecentScreenshot) -> Unit = {}
 ) {
@@ -91,6 +92,26 @@ fun ClipboardPanelView(
     val colorScheme = KiebordTheme.colorScheme
     var currentFilter by remember { mutableStateOf(ClipboardFilter.ALL) }
     var previewEntry by remember { mutableStateOf<ClipboardEntry?>(null) }
+
+    // OTP 5-minute expiry had no timer: leaving the panel open past
+    // expiry kept the OTP visible/pasteable indefinitely (purge only
+    // ran on keyboard start / panel open). Wake at the nearest OTP
+    // expiry and purge; also drop a long-press preview whose clip
+    // expired/was deleted elsewhere.
+    LaunchedEffect(clips) {
+        val now = System.currentTimeMillis()
+        val nextExpiry = clips.filter { it.isOtp && !it.isPinned }
+            .minOfOrNull { it.timestamp + 5 * 60 * 1000L }
+        if (nextExpiry != null) {
+            kotlinx.coroutines.delay((nextExpiry - now).coerceAtLeast(0L) + 50L)
+            onPurgeExpired()
+        }
+    }
+    LaunchedEffect(clips, previewEntry) {
+        if (previewEntry != null && clips.none { it.id == previewEntry!!.id }) {
+            previewEntry = null
+        }
+    }
 
     val pinnedClips = clips.filter { it.isPinned }
     val recentClips = clips.filter { !it.isPinned }

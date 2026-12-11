@@ -82,4 +82,17 @@ class HardwareKeyMapperTest {
         assertEquals("৫", HardwareKeyMapper.mapKey(phonetic, input(KeyEvent.KEYCODE_5, '5'), true, false, false, banglaDigits = true))
         assertEquals("5", HardwareKeyMapper.mapKey(phonetic, input(KeyEvent.KEYCODE_5, '5'), true, false, false, banglaDigits = false))
     }
+
+    @Test
+    fun deadKeyCombiningAccentDoesNotCrash() {
+        // KeyEvent.COMBINING_ACCENT (0x80000000) or acute accent U+0301.
+        val dead = HardwareKeyInput(
+            keyCode = KeyEvent.KEYCODE_APOSTROPHE, deviceId = 3, repeatCount = 0,
+            isShiftPressed = false, isCtrlPressed = false, isAltPressed = false,
+            isMetaPressed = false, isCapsLockOn = false,
+            unicodeChar = 0x80000000.toInt() or 0x0301,
+            unicodeCharNoCapsLock = 0x80000000.toInt() or 0x0301
+        )
+        assertEquals("\u0301", HardwareKeyMapper.mapKey(PredefinedLayouts.EnglishQwerty, dead, false, false, false))
+    }
 }
