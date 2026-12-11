@@ -26,17 +26,29 @@ object ProviderQuotaState {
         val lastSuccessMs: Long
     )
 
-    /** Pure status logic, unit-tested. */
+    /** Pure status logic, unit-tested. A success AFTER the quota
+     *  hit proves the provider works again (translator ignores
+     *  the voice cooldown and can succeed inside it): that must
+     *  flip the state to available at once, not stay "exhausted"
+     *  for the full estimate and then "reset done" after it.
+     *  RESET_DONE also expires: a reset from days ago is just
+     *  available, not a permanent badge. */
     fun statusOf(
         cooldownUntilMs: Long,
         lastSuccessMs: Long,
-        nowMs: Long
+        nowMs: Long,
+        lastQuotaHitMs: Long = 0L
     ): Status = when {
+        lastQuotaHitMs > 0L && lastSuccessMs > lastQuotaHitMs ->
+            Status.AVAILABLE
         cooldownUntilMs > nowMs -> Status.EXHAUSTED
-        cooldownUntilMs > 0L && lastSuccessMs < cooldownUntilMs ->
+        cooldownUntilMs > 0L && lastSuccessMs < cooldownUntilMs &&
+            nowMs - cooldownUntilMs < RESET_DONE_WINDOW_MS ->
             Status.RESET_DONE
         else -> Status.AVAILABLE
     }
+
+    private const val RESET_DONE_WINDOW_MS = 24 * 60 * 60 * 1000L
 
     private fun untilKey(provider: String) =
         if (provider == "groq") "groq_cooldown_until"
@@ -58,8 +70,12 @@ object ProviderQuotaState {
     }
 
     fun recordSuccess(context: Context, provider: String, nowMs: Long) {
+        // Proven working: clear any cooldown so the voice guard
+        // (which re-reads these prefs) stops skipping a provider
+        // the translator just used successfully.
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putLong(okKey(provider), nowMs)
+            .putLong(untilKey(provider), 0L)
             .apply()
     }
 
@@ -69,7 +85,7 @@ object ProviderQuotaState {
         val ok = prefs.getLong(okKey(provider), 0L)
         return Info(
             provider = provider,
-            status = statusOf(until, ok, nowMs),
+            status = statusOf(until, ok, nowMs, prefs.getLong(hitKey(provider), 0L)),
             cooldownUntilMs = until,
             lastQuotaHitMs = prefs.getLong(hitKey(provider), 0L),
             lastSuccessMs = ok

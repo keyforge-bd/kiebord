@@ -1525,8 +1525,15 @@ class KiebordService : InputMethodService() {
                     onPasteClip = { clipText ->
                         if (translatorOpen) return@KeyboardRootView
                         // Expired OTP must not paste from a stale pill/
-                        // panel row rendered before expiry.
-                        clipboardManager.purgeExpiredClips()
+                        // panel row rendered before expiry: purge
+                        // alone was not enough, the captured clipText
+                        // was then committed unconditionally.
+                        val purged = clipboardManager.purgeExpiredClips()
+                        if (clipText.trim() in purged &&
+                            clipboardManager.clips.none {
+                                it.text.trim() == clipText.trim()
+                            }
+                        ) return@KeyboardRootView
                         captureEdit(showPill = true) {
                             val ic = currentInputConnection
                             finishComposing()
@@ -1840,6 +1847,19 @@ class KiebordService : InputMethodService() {
         // that was already in the editor is never re-checked
         // or sent anywhere (user 2026-12-11: পুরনো গুলো
         // recheck করতে হবে না, voice-টুকুই recheck করবে).
+        // Google mode never populates session segments, so its
+        // snapshot is always null: checking snapshot first made
+        // the Google explanation unreachable and the tap falsely
+        // said "say something first" with text on screen.
+        if (VoicePunctuationMode.fromPreference(
+                preferencesState.voicePunctuationMode
+            ) == VoicePunctuationMode.GOOGLE
+        ) {
+            showVoicePunctuationStatus(
+                "Google mode-এ recheck নেই — KeyForge/Pause/Gemini-Groq নাও"
+            )
+            return
+        }
         val snapshot = voiceSessionTracker.recheckSnapshot()
         if (snapshot == null) {
             // A live partial alone cannot be re-checked (the
@@ -1904,13 +1924,33 @@ class KiebordService : InputMethodService() {
                     // the model instead of silently falling back
                     // to the pause rule (same result as before =
                     // "recheck does nothing" on device).
-                    if (mode != VoicePunctuationMode.PAUSE &&
-                        banglaPunctuationModel.isPackInstalled() &&
-                        !banglaPunctuationModel.isReady()
-                    ) {
-                        banglaPunctuationModel.preload()
+                    if (mode != VoicePunctuationMode.PAUSE) {
+                        // Wait for the model the dictated script
+                        // actually uses: Bangla-only waiting left
+                        // English re-check silently on the pause
+                        // rule while its pack loaded. A failed
+                        // (corrupt) load stops the wait at once.
+                        val dictated = snapshot.rawSegments
+                            .joinToString(" ")
+                        val waits = listOf(
+                            Triple(
+                                dictated.any { it in '\u0980'..'\u09FF' } &&
+                                    banglaPunctuationModel.isPackInstalled(),
+                                { banglaPunctuationModel.isReady() ||
+                                    banglaPunctuationModel.isLoadFailed() },
+                                { banglaPunctuationModel.preload() }
+                            ),
+                            Triple(
+                                dictated.any { it in 'a'..'z' || it in 'A'..'Z' } &&
+                                    englishPunctuationModel.isPackInstalled(),
+                                { englishPunctuationModel.isReady() ||
+                                    englishPunctuationModel.isLoadFailed() },
+                                { englishPunctuationModel.preload() }
+                            )
+                        ).filter { it.first }
+                        waits.forEach { it.third() }
                         var waitedMs = 0
-                        while (!banglaPunctuationModel.isReady() &&
+                        while (waits.any { !it.second() } &&
                             waitedMs < 3000
                         ) {
                             Thread.sleep(100)
@@ -2083,67 +2123,108 @@ class KiebordService : InputMethodService() {
             return false
         }
         // Whole session when it fits the punctuator cap (the
-        // normal case: first/last marks re-read together);
-        // longer sessions send from the last checkpoint, trimmed
-        // to the newest segments that fit.
-        var start = 0
-        if (voiceSessionTracker.sessionRawText().length >
+        // normal case: first/last marks re-read together).
+        // A forced icon re-check of a longer session chunks the
+        // WHOLE session into cap-sized ranges, run in order:
+        // sending only from the last checkpoint re-checked just
+        // the tail while the status claimed the whole session
+        // was done. A normal flush of a long session still
+        // sends from the last checkpoint, trimmed to fit.
+        val ranges = mutableListOf<Pair<Int, Int>>()
+        if (force && voiceSessionTracker.sessionRawText().length >
             GeminiVoicePunctuator.MAX_CHARS
         ) {
-            start = geminiCheckpointSegment.coerceIn(0, end - 1)
-            while (start < end - 1 &&
-                voiceSessionTracker.sessionRawText(start, end).length >
+            var chunkStart = 0
+            while (chunkStart < end) {
+                var chunkEnd = chunkStart + 1
+                while (chunkEnd < end &&
+                    voiceSessionTracker.sessionRawText(
+                        chunkStart, chunkEnd + 1
+                    ).length <= GeminiVoicePunctuator.MAX_CHARS
+                ) chunkEnd++
+                ranges += chunkStart to chunkEnd
+                chunkStart = chunkEnd
+            }
+        } else {
+            var start = 0
+            if (voiceSessionTracker.sessionRawText().length >
                 GeminiVoicePunctuator.MAX_CHARS
-            ) start++
+            ) {
+                start = geminiCheckpointSegment.coerceIn(0, end - 1)
+                while (start < end - 1 &&
+                    voiceSessionTracker.sessionRawText(start, end).length >
+                    GeminiVoicePunctuator.MAX_CHARS
+                ) start++
+            }
+            ranges += start to end
         }
-        val raw = voiceSessionTracker.sessionRawText(start, end)
         geminiPendingSegments = 0
         geminiPendingWords = 0
         geminiCheckpointSegment = end
-        maybeGeminiPunctuate(
-            raw,
-            forceRefresh = force,
-            onFallback = if (force && recheckSnapshot != null) {
-                {
-                    // Quota/no key/error: the tap still fixes
-                    // what the on-device model/rules can, whole
-                    // session, keeping the quota status line up.
-                    onDeviceVoiceRecheck(
-                        recheckSnapshot,
-                        VoicePunctuationMode.GEMINI,
-                        keepStatus = true
-                    )
-                }
-            } else {
-                null
-            }
-        ) { candidate ->
-            val edit = voiceSessionTracker.reviseFinalRange(
-                start, end, candidate, ::readTextBeforeCursorForVoice
-            )
-            if (edit == null) {
-                if (recheckSnapshot != null) {
-                    setVoicePunctuationState(
-                        "error", resetAfterMs = 5000
-                    )
-                    showVoicePunctuationStatus(
-                        "Recheck করা যায়নি — লেখা আগেরটাই আছে"
-                    )
-                }
-            } else {
-                applyVoiceEdit(edit)
-                updateSuggestions()
+        fun runRange(index: Int, anyChanged: Boolean) {
+            if (index >= ranges.size) {
                 if (recheckSnapshot != null) {
                     showVoicePunctuationStatus(
-                        if (edit.isNoOp) {
-                            "Recheck done — punctuation ঠিক আছে"
-                        } else {
+                        if (anyChanged) {
                             "Recheck done — punctuation ঠিক করা হয়েছে"
+                        } else {
+                            "Recheck done — punctuation ঠিক আছে"
                         }
                     )
                 }
+                return
+            }
+            val (rangeStart, rangeEnd) = ranges[index]
+            if (voiceSessionTracker.sessionRawText(rangeStart, rangeEnd)
+                    .isBlank()
+            ) {
+                runRange(index + 1, anyChanged)
+                return
+            }
+            maybeGeminiPunctuate(
+                voiceSessionTracker.sessionRawText(rangeStart, rangeEnd),
+                forceRefresh = force,
+                onFallback = {
+                    // Failed/quota range must not be skipped by
+                    // the next flush: checkpoint was advanced
+                    // before the async call, restore it to this
+                    // range (unless a newer flush moved it).
+                    if (geminiCheckpointSegment == end) {
+                        geminiCheckpointSegment = rangeStart
+                    }
+                    if (force && recheckSnapshot != null) {
+                        // Quota/no key/error: the tap still fixes
+                        // what the on-device model/rules can,
+                        // whole session, keeping quota status up.
+                        onDeviceVoiceRecheck(
+                            recheckSnapshot,
+                            VoicePunctuationMode.GEMINI,
+                            keepStatus = true
+                        )
+                    }
+                }
+            ) { candidate ->
+                val edit = voiceSessionTracker.reviseFinalRange(
+                    rangeStart, rangeEnd, candidate,
+                    ::readTextBeforeCursorForVoice
+                )
+                if (edit == null) {
+                    if (recheckSnapshot != null) {
+                        setVoicePunctuationState(
+                            "error", resetAfterMs = 5000
+                        )
+                        showVoicePunctuationStatus(
+                            "Recheck করা যায়নি — লেখা আগেরটাই আছে"
+                        )
+                    }
+                } else {
+                    applyVoiceEdit(edit)
+                    updateSuggestions()
+                    runRange(index + 1, anyChanged || !edit.isNoOp)
+                }
             }
         }
+        runRange(0, false)
         return true
     }
 
@@ -2663,6 +2744,13 @@ class KiebordService : InputMethodService() {
                 clearUndoPill()
                 publishHistory()
             }
+        } else {
+            // Record rejected (huge replace/paste): redo stack was
+            // cleared inside record(), but canRedo/pill state was
+            // never republished, so a stale Redo pill stayed up
+            // and tapping it ran the editor's own redo.
+            clearUndoPill()
+            publishHistory()
         }
         return result
     }
@@ -5744,7 +5832,15 @@ class KiebordService : InputMethodService() {
                 lastGestureCommittedWord = ""
                 // Expired OTP still on the system clipboard must be
                 // purged BEFORE paste reads it (sync clears it).
-                clipboardManager.purgeExpiredClips()
+                val sysTextBeforePurge =
+                    (getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
+                        ?.primaryClip?.let { data ->
+                            (0 until data.itemCount).firstNotNullOfOrNull { i ->
+                                data.getItemAt(i)?.text?.toString()
+                                    ?.takeIf { it.isNotEmpty() }
+                            }
+                        }
+                val purgedTexts = clipboardManager.purgeExpiredClips()
                 clipboardManager.syncFromSystemClipboard(this)
                 // Text items only: coerceToText turned an image/screenshot
                 // clip into a literal "content://..." paste. No text item
@@ -5758,9 +5854,19 @@ class KiebordService : InputMethodService() {
                 }
                 // History fallback only when there is no system clip at
                 // all; an image clip must reach the editor's own paste.
-                val textToPaste = sysClip ?: if (sysClipData == null || sysClipData.itemCount == 0)
-                    clipboardManager.clips.firstOrNull()?.text else null
-                if (!textToPaste.isNullOrEmpty()) {
+                // The system clip was an expired OTP/auto-delete
+                // clip and purge just cleared it: paste NOTHING.
+                // Falling back pasted the previous history clip,
+                // and the editor's own paste is equally wrong.
+                val purgedSystemClip = sysTextBeforePurge != null &&
+                    sysTextBeforePurge.trim() in purgedTexts &&
+                    sysClip == null
+                val textToPaste = sysClip ?: if (!purgedSystemClip &&
+                    (sysClipData == null || sysClipData.itemCount == 0)
+                ) clipboardManager.clips.firstOrNull()?.text else null
+                if (purgedSystemClip) {
+                    finishComposing()
+                } else if (!textToPaste.isNullOrEmpty()) {
                     ic.commitText(textToPaste, 1)
                     finishComposing()
                 } else {

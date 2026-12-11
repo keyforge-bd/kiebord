@@ -231,6 +231,22 @@ fun TranslateHeaderView(
     // detection must never flip it back (e.g. choosing Bangla while the
     // empty-input assumption is Bangla flipped the pill to English).
     var targetExplicit by remember { mutableStateOf(initialTargetExplicit) }
+    // Persisted pair can arrive AFTER first composition (panel opened
+    // before DataStore's first emission right after IME process start):
+    // remember{} captured Auto->BN defaults and the real saved pair was
+    // ignored for that whole composition. Re-sync from the initial
+    // props until the user picks/swaps in this composition; after that
+    // the user's pick is authoritative (its own prefs echo must not
+    // stomp a newer pick).
+    var pairTouchedByUser by remember { mutableStateOf(false) }
+    LaunchedEffect(initialSourceCode, initialTargetCode, initialTargetExplicit) {
+        if (!pairTouchedByUser) {
+            source = if (initialSourceCode == AUTO_LANGUAGE.code) AUTO_LANGUAGE
+                else LANGUAGES.firstOrNull { it.code == initialSourceCode } ?: AUTO_LANGUAGE
+            target = LANGUAGES.firstOrNull { it.code == initialTargetCode } ?: LANGUAGES[0]
+            targetExplicit = initialTargetExplicit
+        }
+    }
     var pickerForSource by remember { mutableStateOf<Boolean?>(null) }
     // Toggle guard: tapping the chip while the popup is open fires BOTH
     // popup outside-dismiss and the chip click; without this the click
@@ -295,6 +311,7 @@ fun TranslateHeaderView(
     // that target with the detected language, or BN when nothing is
     // detected yet (never same-language).
     fun swapLanguages() {
+        pairTouchedByUser = true
         if (isAutoSource) {
             // Reverse the pair actually on screen: with Auto + Bangla
             // typed, raw target is BN but effective target flipped to EN,
@@ -840,6 +857,7 @@ fun TranslateHeaderView(
                 translationMode = translationMode,
                 onDismiss = { popupDismissedAt = System.currentTimeMillis(); pickerForSource = null },
                 onSelectLanguage = { lang, sectionForSource ->
+                    pairTouchedByUser = true
                     if (sectionForSource) {
                         source = lang
                         onLanguagesChange(lang.code, target.code, targetExplicit)

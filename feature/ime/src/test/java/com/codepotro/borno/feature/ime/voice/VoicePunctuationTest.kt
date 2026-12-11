@@ -1613,4 +1613,65 @@ class VoicePunctuationTest {
             )
         )
     }
+
+    // Bug hunt 2026-12-11: re-check strip/validator mismatch and
+    // Pause-mode pause-comma loss.
+    @Test
+    fun providerIconRecheckKeepsNonEngineMarksAndPauseCommas() {
+        // ; : numeric comma and abbreviation dots are not engine
+        // marks: keeping them must validate, introducing new
+        // ones must not.
+        assertTrue(
+            VoiceSessionTracker.isPunctuationOnlyRevision(
+                "আমি যাব; তারপর 10:30 এ 1,000 টাকা নিয়ে আসব",
+                "আমি যাব; তারপর 10:30 এ 1,000 টাকা নিয়ে আসব।"
+            )
+        )
+        assertTrue(
+            !VoiceSessionTracker.isPunctuationOnlyRevision(
+                "আমি যাব তারপর আসব",
+                "আমি যাব; তারপর আসব।"
+            )
+        )
+        // Pause mode: the editor comma came from speech timing;
+        // grammar re-derive alone cannot re-add it, so the
+        // re-check must keep it instead of "fixing" it away.
+        val tracker = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.PAUSE }
+        )
+        var editor = ""
+        fun apply(edit: VoiceTextEdit?) {
+            if (edit == null || edit.isNoOp) return
+            editor = editor.dropLast(edit.deleteBeforeCursor) +
+                edit.textToInsert
+        }
+        apply(tracker.onFinalResult(
+            "আমি আমার ছোট ভাইয়ের সাথে, কাল বাজারে গিয়েছিলাম",
+            { editor.takeLast(it) }
+        ))
+        val snapshot = tracker.recheckSnapshot()!!
+        val candidate = tracker.onDeviceRecheckCandidate(
+            snapshot, VoicePunctuationMode.PAUSE
+        )
+        assertTrue(candidate != null)
+        assertTrue(candidate!!.contains("সাথে,"))
+        // Abbreviation dot survives a model-mode re-check.
+        val enTracker = VoiceSessionTracker(
+            modelPunctuator = { raw -> raw },
+            punctuationModeProvider = { VoicePunctuationMode.YELLOW }
+        )
+        var enEditor = ""
+        val enEdit = enTracker.onFinalResult(
+            "Mr. Smith went home", { enEditor.takeLast(it) }
+        )
+        if (!enEdit.isNoOp) {
+            enEditor = enEditor.dropLast(enEdit.deleteBeforeCursor) +
+                enEdit.textToInsert
+        }
+        val enCandidate = enTracker.onDeviceRecheckCandidate(
+            enTracker.recheckSnapshot()!!, VoicePunctuationMode.YELLOW
+        )
+        assertTrue(enCandidate != null)
+        assertTrue(enCandidate!!.contains("Mr. Smith"))
+    }
 }

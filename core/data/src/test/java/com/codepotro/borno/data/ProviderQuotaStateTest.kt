@@ -36,4 +36,32 @@ class ProviderQuotaStateTest {
             ProviderQuotaState.statusOf(2_000L, 2_500L, 3_000L)
         )
     }
+
+    @Test
+    fun `success after quota hit inside cooldown is available`() {
+        // Translator ignores the voice cooldown and can succeed
+        // inside it: proven working must not stay exhausted.
+        assertEquals(
+            ProviderQuotaState.Status.AVAILABLE,
+            ProviderQuotaState.statusOf(
+                cooldownUntilMs = 10_000L,
+                lastSuccessMs = 5_000L,
+                nowMs = 6_000L,
+                lastQuotaHitMs = 4_000L
+            )
+        )
+    }
+
+    @Test
+    fun `stale reset done from days ago is just available`() {
+        assertEquals(
+            ProviderQuotaState.Status.AVAILABLE,
+            ProviderQuotaState.statusOf(
+                cooldownUntilMs = 2_000L,
+                lastSuccessMs = 500L,
+                nowMs = 2_000L + 48L * 60 * 60 * 1000,
+                lastQuotaHitMs = 1_000L
+            )
+        )
+    }
 }

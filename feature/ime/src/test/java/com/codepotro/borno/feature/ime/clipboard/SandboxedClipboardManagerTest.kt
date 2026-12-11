@@ -360,4 +360,43 @@ class SandboxedClipboardManagerTest {
         assertTrue(recopied.isSensitive)
         assertFalse(manager.clips.first { it.id == recopied.id }.isPinned)
     }
+
+    @Test
+    fun testLabelledAndSpacedOtpAreSessionOnlyAndUnpinnable() {
+        // Whole SMS line / spaced code used to sit unmasked in
+        // plaintext history + backup with no expiry, and a pure
+        // OTP could be pinned yet vanished on restart.
+        val manager = SandboxedClipboardManager(filesDir = tempFolder.root)
+        val labelled = manager.addClip(
+            "482913 is your OTP", notifyQuickPaste = false
+        )!!
+        assertTrue(labelled.isOtp)
+        manager.togglePin(labelled)
+        assertFalse(manager.clips.first { it.id == labelled.id }.isPinned)
+        val spaced = manager.addClip("123 456", notifyQuickPaste = false)!!
+        assertTrue(spaced.isOtp)
+        // Keyword-less numbers stay normal clips.
+        val order = manager.addClip(
+            "Order 482913 confirmed", notifyQuickPaste = false
+        )!!
+        assertFalse(order.isOtp)
+        kotlinx.coroutines.runBlocking { manager.saveClipsToDiskAwait() }
+        val file = java.io.File(tempFolder.root, "kiebord_clipboard_v1.json")
+        assertFalse(file.readText().contains("482913 is your OTP"))
+        assertFalse(file.readText().contains("123 456"))
+    }
+
+    @Test
+    fun testPurgeExpiredClipsReportsPurgedTexts() {
+        // Paste paths refuse a purged text instead of pasting
+        // the expired OTP or the previous history clip.
+        val manager = SandboxedClipboardManager(filesDir = tempFolder.root)
+        val sixMinAgo = System.currentTimeMillis() - 6 * 60_000L
+        manager.addClip("482913", notifyQuickPaste = false, timestamp = sixMinAgo)
+        manager.addClip("keep me", notifyQuickPaste = false)
+        val purged = manager.purgeExpiredClips()
+        assertTrue("482913" in purged)
+        assertTrue(manager.clips.none { it.text == "482913" })
+        assertTrue(manager.clips.any { it.text == "keep me" })
+    }
 }

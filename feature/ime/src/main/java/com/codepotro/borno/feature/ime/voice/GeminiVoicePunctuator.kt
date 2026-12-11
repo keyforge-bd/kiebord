@@ -159,8 +159,23 @@ class GeminiVoicePunctuator(private val context: Context) {
     // mutated from several IO threads at once.
     private val mutex = Mutex()
 
+    /** Translator and voice share ProviderQuotaState prefs, but
+     *  the guard only restored them at construction: a translator
+     *  429 (or success clearing the cooldown) never reached the
+     *  voice logo/calls until process restart. Re-read before
+     *  every decision; voice's own hits write the same prefs. */
+    private fun refreshCooldownsFromPrefs() {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        guard.restoreCooldowns(
+            prefs.getLong(KEY_GEMINI_UNTIL, 0L),
+            prefs.getLong(KEY_GROQ_UNTIL, 0L)
+        )
+    }
+
     /** Logo to show before the next call starts (quota-aware). */
-    fun expectedProvider(): String = guard.expectedProvider(
+    fun expectedProvider(): String {
+        refreshCooldownsFromPrefs()
+        return guard.expectedProvider(
         System.currentTimeMillis(),
         geminiKeyPresent = !try {
             GeminiKeyStore.load(context)
@@ -168,7 +183,8 @@ class GeminiVoicePunctuator(private val context: Context) {
         groqKeyPresent = !try {
             GroqKeyStore.load(context)
         } catch (_: Throwable) { null }.isNullOrBlank()
-    )
+        )
+    }
 
     suspend fun punctuate(
         raw: String,
@@ -190,6 +206,7 @@ class GeminiVoicePunctuator(private val context: Context) {
         if (text.isEmpty() || text.length > MAX_CHARS) {
             return@withContext Result(null, "", "ondevice")
         }
+        refreshCooldownsFromPrefs()
         val now = System.currentTimeMillis()
         val (hit, cachedCandidate, cachedProvider) = guard.cached(text, now)
         if (hit && !forceRefresh) {
@@ -247,7 +264,16 @@ class GeminiVoicePunctuator(private val context: Context) {
                         if (candidate != null) "OK ${System.currentTimeMillis() - t0}ms"
                         else "FAIL $error ${System.currentTimeMillis() - t0}ms"
                 )
-                if (candidate != null) { provider = "groq"; ProviderQuotaState.recordSuccess(context, "groq", System.currentTimeMillis()) }
+                if (candidate != null) {
+                    provider = "groq"
+                    ProviderQuotaState.recordSuccess(context, "groq", System.currentTimeMillis())
+                    // Gemini failed for a non-quota reason (network/
+                    // invalid candidate): the initial STATUS_FALLBACK
+                    // ("Gemini quota sesh, Pause/Yellow cholche") is
+                    // false once Groq landed the revision. Quota /
+                    // no-key statuses stay: they are still true.
+                    if (status == STATUS_FALLBACK) status = ""
+                }
                 if (error.contains("429")) {
                     guard.groqQuotaHit(System.currentTimeMillis())
                     ProviderQuotaState.recordQuotaHit(context, "groq", System.currentTimeMillis())

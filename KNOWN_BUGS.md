@@ -39,17 +39,8 @@ import preview mutating live themes, path-traversal / oversized imports).
 
 - Panel height jump: full panels vs keyboard branch with emoji row /
   translator / emoji-search can shrink the IME on open.
-- Translator: persisted languages can be ignored if the panel composes before
-  DataStore's first emission; Enter/swap/close can consume stale output.
-- Clipboard: password/incognito fields should gate clipboard capture/history;
-  quick-paste pill timer runs while hidden.
-- Emoji: horizontal emoji pager has no search button (search unreachable).
 - Dictionary/clipboard import: atomicity, write locks, ID collisions,
   unbounded import size (zip bomb / OOM) guards.
-- Updater: verify APK package/version/certificate, cap download size.
-- Gesture typing: async commit needs session/cursor validation so a word
-  cannot land in a different field/app.
-- Settings: photo-permission state can go stale (no recheck on resume).
 
 ## Reporting a new bug
 

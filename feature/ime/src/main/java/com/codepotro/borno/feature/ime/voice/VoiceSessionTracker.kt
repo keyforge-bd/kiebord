@@ -268,7 +268,17 @@ class VoiceSessionTracker(
                 punctuateFinalHybrid(it, emptyList())
             }
         }
-        val candidate = analyzeSession(fresh, isFinal = true)
+        var candidate = analyzeSession(fresh, isFinal = true)
+        if (mode == VoicePunctuationMode.PAUSE) {
+            // Pause commas came from real speech timing, stored
+            // nowhere in the raw segments: stripping + grammar
+            // re-derive deleted correct pause commas the grammar
+            // cannot re-add. Merge the editor's commas back
+            // (fresh terminal still wins). Model modes keep
+            // fresh-wins so a wrong recognizer comma can go.
+            candidate = mergeRecheckMarks(snapshot.currentText, candidate)
+                ?: candidate
+        }
         return candidate.takeIf {
             isPunctuationOnlyRevision(
                 snapshot.rawSegments.joinToString(" "), it
@@ -277,11 +287,21 @@ class VoiceSessionTracker(
     }
 
     /** Bare words for a re-check: drop the marks the engine owns
-     *  (। , ? ! ; : and a sentence-final period; a decimal dot
-     *  between digits stays) so they are decided afresh. */
+     *  (। , ? ! and a sentence-final period) so they are decided
+     *  afresh. Marks the engine does NOT own stay: ; and :
+     *  (10:30), a comma between digits (1,000), a decimal dot,
+     *  and abbreviation/initial periods (Mr. / A.) — stripping
+     *  those made the punctuation-only validator reject every
+     *  re-check, or silently ate the abbreviation dot. */
     private fun stripRecheckMarks(text: String): String = text
-        .replace(Regex("[।,?!;:]+"), "")
-        .replace(Regex("(?<=\\S)\\.(?=\\s|$)"), "")
+        .replace(Regex("[।?!]+"), "")
+        .replace(Regex("(?<!\\d),|,(?!\\d)"), "")
+        .replace(Regex("(\\S+)\\.(?=\\s|$)")) { m ->
+            val word = m.groupValues[1]
+            if (word.length == 1 ||
+                word.lowercase() in ABBREVIATIONS
+            ) m.value else word
+        }
         .replace(Regex("\\s+"), " ")
         .trim()
 
@@ -757,6 +777,10 @@ class VoiceSessionTracker(
             "কি", "কী", "কেন", "কখন", "কোথায়", "কোথায়", "কিভাবে", "কীভাবে",
             "কে", "কারা", "কার", "কাকে", "কোন", "কোনটা", "কত", "কয়টা", "কয়টা", "কেমন"
         )
+        private val ABBREVIATIONS = setOf(
+            "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs",
+            "etc", "e.g", "i.e", "approx", "dept", "fig", "no"
+        )
         private val BANGLA_QUESTION_ENDINGS = listOf(
             "কি", "কী", "নাকি", "তাই না", "ঠিক না", "কেমন আছো", "কেমন আছেন", "কেমন আছিস",
             "হবে তো", "ঠিক আছে তো", "আছো তো", "আছেন তো"
@@ -794,9 +818,14 @@ class VoiceSessionTracker(
             candidate: String
         ): Boolean {
             if (candidate.isBlank()) return false
-            if (candidate.any { it in ";:()[]{}<>\"“”«»" }) return false
+            // ; : brackets quotes are not marks we add: a candidate
+            // may keep ones already in the original (10:30, a
+            // dictated semicolon), never introduce new ones.
+            if (candidate.any { it in ";:()[]{}<>\"“”«»" && it !in original }) {
+                return false
+            }
             fun words(s: String) = s
-                .replace(Regex("[।,?!…]"), " ")
+                .replace(Regex("[।,?!…;:]"), " ")
                 .replace(Regex("(?<=\\S)\\.(?=\\s|$)"), " ")
                 .split(Regex("\\s+"))
                 .filter { it.isNotBlank() }

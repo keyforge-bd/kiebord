@@ -48,6 +48,16 @@ class EnglishPunctuationModel(context: Context) {
     @Volatile
     private var loading = false
 
+    fun isPackInstalled(): Boolean =
+        EnglishPunctuationPack.isInstalled(appContext)
+
+    /** Session + vocab loaded: inference will actually run. */
+    fun isReady(): Boolean = session != null && vocab != null
+
+    /** Load attempted and failed (corrupt pack): a re-check
+     *  must not burn its whole wait on every tap. */
+    fun isLoadFailed(): Boolean = loadFailed && !loading
+
     fun preload() {
         if (session != null || loading) return
         if (loadFailed) {

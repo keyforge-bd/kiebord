@@ -57,6 +57,10 @@ class BanglaPunctuationModel(context: Context) {
      *  nothing" on device). */
     fun isReady(): Boolean = session != null && vocab != null
 
+    /** Load attempted and failed (corrupt pack): a re-check
+     *  must not burn its whole 3s wait on every tap. */
+    fun isLoadFailed(): Boolean = loadFailed && !loading
+
     /** Loads the model on a background thread; safe to call repeatedly. */
     fun preload() {
         if (session != null || loading) return

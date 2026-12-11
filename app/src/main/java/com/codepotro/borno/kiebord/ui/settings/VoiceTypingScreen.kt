@@ -664,7 +664,12 @@ private fun ProviderCreditRow(
             "$label — Reset done ✓",
             "Limit reset about " +
                 "${timeFmt.format(java.util.Date(info.cooldownUntilMs))} — " +
-                "$label is available again and will be used first.",
+                if (label == "Gemini") {
+                    "$label is available again and will be used first."
+                } else {
+                    // Groq is the fallback, never used first.
+                    "$label is available again as the fallback."
+                },
             colors.activeCardText
         )
         ProviderQuotaState.Status.AVAILABLE -> Triple(

@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -440,6 +441,32 @@ fun EmojiPanelView(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold
                 )
+            }
+
+            // Search key: horizontal pager has no picker header (the
+            // vertical branch's back/search row lives inside
+            // EmojiPickerView), so without this emoji search was
+            // unreachable in horizontal mode. Same bottom-key style,
+            // horizontal only — vertical layout unchanged.
+            if (pagerMode == "horizontal") {
+                EmojiBottomKey(
+                    onClick = onOpenSearch,
+                    baseBackground = abcVisual.backgroundColor,
+                    keyShape = abcShape,
+                    verticalPadding = if (showKeyBorders) 3.dp else 6.dp,
+                    showShadow = showKeyBorders,
+                    colorScheme = colorScheme,
+                    borderColor = abcVisual.strokeColor,
+                    borderWidth = abcVisual.strokeWidthDp,
+                    modifier = Modifier.width(52.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_emoji_search),
+                        contentDescription = "Search emojis",
+                        tint = abcFg,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
 
             // Spacebar keycap (center)

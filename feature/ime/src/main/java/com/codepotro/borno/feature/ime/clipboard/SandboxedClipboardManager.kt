@@ -78,6 +78,11 @@ class SandboxedClipboardManager internal constructor(
     }
 
     private val otpPattern = Regex("^\\b\\d{4,8}\\b$")
+    private val otpKeywordPattern = Regex(
+        "(?i)\\b(otp|one[- ]time (password|code|pin)|verification code|" +
+            "security code|auth(entication)? code|login code|passcode)\\b|ওটিপি"
+    )
+    private val otpCodePattern = Regex("\\b\\d{4,8}\\b")
     // API keys copied in a browser are not marked sensitive, but must
     // never land in plaintext clipboard history / quick-paste pill.
     private val apiKeyPattern = Regex("(AIza[0-9A-Za-z_-]{20,}|gsk_[0-9A-Za-z]{20,})")
@@ -284,7 +289,7 @@ class SandboxedClipboardManager internal constructor(
             // Becoming sensitive must drop any pin: togglePin refuses
             // sensitive entries, so a pinned-then-sensitive entry
             // could never be unpinned or trimmed away.
-            val updated = existing.copy(id = java.util.UUID.randomUUID().toString(), timestamp = timestamp, isSensitive = nowSensitive, isOtp = existing.isOtp || isPotentialOtp(trimmed), isPinned = existing.isPinned && !nowSensitive)
+            val updated = existing.copy(id = java.util.UUID.randomUUID().toString(), timestamp = timestamp, isSensitive = nowSensitive, isOtp = existing.isOtp || isPotentialOtp(trimmed), isPinned = existing.isPinned && !nowSensitive && !(existing.isOtp || isPotentialOtp(trimmed)))
             clips.add(0, updated)
             updated
         } else {
@@ -315,7 +320,10 @@ class SandboxedClipboardManager internal constructor(
     }
 
     fun togglePin(entry: ClipboardEntry) {
-        if (entry.isSensitive) return // session-only, cannot pin forever
+        // Session-only entries cannot pin forever: OTP/sensitive
+        // are never written to disk or backup, so a pinned OTP
+        // silently vanished on restart (and never expired).
+        if (entry.isSensitive || entry.isOtp) return
         val index = clips.indexOfFirst { it.id == entry.id }
         if (index >= 0) {
             // Import caps pinned at MAX_PINNED_CLIPS and load keeps
@@ -403,7 +411,7 @@ class SandboxedClipboardManager internal constructor(
                 importTotalChars <= MAX_IMPORT_TOTAL_CHARS
             }
             .filter { !looksLikeApiKey(it.text.trim()) }
-            .filter { it.isPinned || !isPotentialOtp(it.text.trim()) }
+            .filter { !isPotentialOtp(it.text.trim()) } // OTP session-only, pinned or not
         if (replaceExisting) {
             clips.clear()
             quickPasteClip = null
@@ -414,7 +422,7 @@ class SandboxedClipboardManager internal constructor(
             for (item in cappedItems) {
                 val trimmed = item.text.trim()
                 if (trimmed.isEmpty()) continue
-                val pin = item.isPinned && pinnedCount < MAX_PINNED_CLIPS
+                val pin = item.isPinned && !isPotentialOtp(trimmed) && pinnedCount < MAX_PINNED_CLIPS
                 if (seenTexts.add(trimmed)) {
                     if (pin) pinnedCount++
                     deduplicated.add(
@@ -483,7 +491,7 @@ class SandboxedClipboardManager internal constructor(
                         skippedDuplicates++
                     }
                 } else {
-                    val pin = item.isPinned && pinnedTotal < MAX_PINNED_CLIPS
+                    val pin = item.isPinned && !isPotentialOtp(trimmed) && pinnedTotal < MAX_PINNED_CLIPS
                     if (pin) pinnedTotal++
                     toAdd.add(
                         ClipboardEntry(
@@ -551,7 +559,10 @@ class SandboxedClipboardManager internal constructor(
         saveClipsToDisk()
     }
 
-    private fun purgeExpiredOtps() {
+    /** Returns trimmed texts actually purged, so paste paths can
+     *  refuse the expired clip instead of pasting it (or the
+     *  next history clip) from a stale pill/system clip. */
+    private fun purgeExpiredOtps(): Set<String> {
         val now = System.currentTimeMillis()
         val fiveMinutes = 5 * 60 * 1000L
         val expiredOtps = clips.filter { it.isOtp && !it.isPinned && (now - it.timestamp > fiveMinutes) }
@@ -568,7 +579,9 @@ class SandboxedClipboardManager internal constructor(
                 expiredOtps.any { it.text.trim() == text && (clipTs == 0L || clipTs <= it.timestamp) }
             }
             saveClipsToDisk()
+            return expiredOtps.map { it.text.trim() }.toSet()
         }
+        return emptySet()
     }
 
     // Same device-protected storage the preferences repo uses: the
@@ -621,12 +634,10 @@ class SandboxedClipboardManager internal constructor(
         }
     }
 
-    fun purgeExpiredClips() {
-        purgeExpiredOtps()
-        purgeExpiredRecentClipsFromPrefs()
-    }
+    fun purgeExpiredClips(): Set<String> =
+        purgeExpiredOtps() + purgeExpiredRecentClipsFromPrefs()
 
-    fun purgeExpiredRecentClips(durationHours: Int) {
+    fun purgeExpiredRecentClips(durationHours: Int): Set<String> {
         val now = System.currentTimeMillis()
         val cutoff = now - (durationHours.coerceIn(1, 48) * 3600_000L)
         val expired = clips.filter { !it.isPinned && it.timestamp < cutoff }
@@ -640,7 +651,9 @@ class SandboxedClipboardManager internal constructor(
                 expired.any { it.text.trim() == text && (clipTs == 0L || clipTs <= it.timestamp) }
             }
             saveClipsToDisk()
+            return expired.map { it.text.trim() }.toSet()
         }
+        return emptySet()
     }
 
     private fun loadAutoDeletePolicyFromPrefs() {
@@ -653,15 +666,29 @@ class SandboxedClipboardManager internal constructor(
         } catch (_: Exception) {}
     }
 
-    private fun purgeExpiredRecentClipsFromPrefs() {
+    private fun purgeExpiredRecentClipsFromPrefs(): Set<String> {
         loadAutoDeletePolicyFromPrefs()
-        if (autoDeleteRecentClipsEnabled) {
+        return if (autoDeleteRecentClipsEnabled) {
             purgeExpiredRecentClips(autoDeleteRecentClipsDurationHours)
-        }
+        } else emptySet()
     }
 
     private fun isPotentialOtp(text: String): Boolean {
-        return otpPattern.matches(text) || (text.length in 4..8 && text.all { it.isDigit() })
+        if (otpPattern.matches(text) ||
+            (text.length in 4..8 && text.all { it.isDigit() })
+        ) return true
+        // Spaced/hyphenated code only ("123 456", "123-456").
+        if (text.all { it.isDigit() || it == ' ' || it == '-' } &&
+            text.count { it.isDigit() } in 4..8 &&
+            text.any { it == ' ' || it == '-' }
+        ) return true
+        // Labelled code copied as a whole SMS line ("482913 is
+        // your OTP", "OTP: 482913"): keyword + standalone code.
+        // Keyword required so order/amount numbers stay normal
+        // clips; without this the code sat unmasked in plaintext
+        // history + backup with no expiry.
+        return otpKeywordPattern.containsMatchIn(text) &&
+            otpCodePattern.containsMatchIn(text)
     }
 
     private fun writeClipsToFileDirect(snapshotIn: List<ClipboardEntry>) {
