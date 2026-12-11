@@ -195,7 +195,6 @@ class LanguagePackRepository internal constructor(
         return charFoldingCache[base]
     }
 
-    @Synchronized
     /** What a .bornolang file claims to be, for the install
      *  confirmation dialog (nothing is installed by peeking). */
     data class PackPreview(
@@ -238,7 +237,7 @@ class LanguagePackRepository internal constructor(
     }
 
     /**
-     * Every layouts/*.json in the pack: filename stem must equal
+     * Every layout json file in the pack: filename stem must equal
      * the internal layout id, ids must be safe, declared in
      * pack.json, and reserved ids (bn_unijoy/tr_q/ar_arabic/
      * borno_math/symbols/num...) require explicit confirmation.
@@ -299,6 +298,7 @@ class LanguagePackRepository internal constructor(
         }
     }
 
+    @Synchronized
     fun installPack(
         inputStream: InputStream,
         expectedId: String? = null,
