@@ -97,6 +97,7 @@ import com.codepotro.borno.theme.ResolvedKeyVisual
 import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
@@ -431,6 +432,7 @@ fun KeyboardRootView(
     onTranslateCancel: () -> Unit = {},
     onTranslateOpenChange: (Boolean) -> Unit = {},
     onTranslatorVoiceSinkChange: (((String, Boolean, Boolean) -> Unit)?) -> Unit = {},
+    onHardwareIsolatedKeySinkChange: (((String, String) -> Boolean)?) -> Unit = {},
     onOpenClipboardSettings: () -> Unit = {},
     historyCanUndo: Boolean = false,
     historyCanRedo: Boolean = false,
@@ -465,6 +467,7 @@ fun KeyboardRootView(
     onEmojiRowToggle: ((Boolean) -> Unit)? = null,
     onRecordRecentEmoji: ((String) -> Unit)? = null,
     defaultTraditionalMode: Boolean = false,
+    alphaLayoutId: String = "",
     onTraditionalModeToggle: ((Boolean) -> Unit)? = null,
     onKeyPress: (KeyDef) -> Unit = {},
     onDeleteSwipeMove: (Float) -> Unit = {},
@@ -1011,6 +1014,57 @@ fun KeyboardRootView(
         refreshTranslateInput()
     }
 
+    // Hardware keyboard isolation: while translator/emoji-search/a
+    // panel owns input, physical keys route here instead of the
+    // editor behind the surface. Panels without a text target
+    // swallow keys (consumed, no editor edit).
+    val hardwareIsolated = isTranslateOpen || isEmojiSearchOpen ||
+        isClipboardOpen || isTextEditOpen || isEmojiOpen ||
+        isToolsDrawerOpen || isResizerOpen || isLanguagePickerOpen
+    LaunchedEffect(hardwareIsolated, isTranslateOpen, isEmojiSearchOpen, inputSessionId, layout.id) {
+        if (!hardwareIsolated) {
+            onHardwareIsolatedKeySinkChange(null)
+        } else {
+            onHardwareIsolatedKeySinkChange { action, text ->
+                when {
+                    isTranslateOpen -> when (action) {
+                        "CHAR" -> {
+                            if (!isStaleCrossScriptKey(layout.id, text)) {
+                                insertTranslateSource(text)
+                            }
+                            true
+                        }
+                        "SPACE" -> { insertTranslateSource(" "); true }
+                        "DELETE" -> { deleteTranslateSourceChar(); true }
+                        "ENTER" -> { translateConfirmRequest++; true }
+                        else -> true
+                    }
+                    isEmojiSearchOpen -> when (action) {
+                        "CHAR" -> {
+                            if (!isStaleCrossScriptKey(layout.id, text)) {
+                                emojiSearchQuery += text
+                            }
+                            true
+                        }
+                        "SPACE" -> { emojiSearchQuery += " "; true }
+                        "DELETE" -> {
+                            if (emojiSearchQuery.isNotEmpty()) {
+                                val q = emojiSearchQuery
+                                emojiSearchQuery =
+                                    q.substring(0, q.offsetByCodePoints(q.length, -1))
+                            }
+                            true
+                        }
+                        else -> true
+                    }
+                    else -> true // panel open: swallow, never editor
+                }
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { onHardwareIsolatedKeySinkChange(null) }
+    }
     val handleKeyTapUnified: (KeyDef) -> Unit = { key ->
         if (gestureTrail.isNotEmpty() || fadingTrail.isNotEmpty() || liveGestureCandidate != null) {
             livePredictJob?.cancel()
@@ -1105,12 +1159,35 @@ fun KeyboardRootView(
         emojiSearchQuery = if (cut >= 0) trimmed.substring(0, cut + 1) else ""
     }
     val handleKeyLongPressUnified: (KeyDef) -> Unit = { key ->
+        // Long-press shortcut character (more-key/flick) belongs to
+        // the isolated surface: translator CHARACTER previously fell
+        // through to the service and inserted into the editor behind
+        // the translator; emoji-search appended the plain label.
+        fun longPressChar(): String {
+            val more = key.moreKeys(shiftState)
+            return when {
+                more.isNotEmpty() -> more.first()
+                !key.flickUp(shiftState).isNullOrEmpty() -> key.flickUp(shiftState)!!
+                else -> key.textToCommit(shiftState)
+            }
+        }
         when {
             isEmojiSearchOpen && key.type == KeyType.DELETE ->
                 emojiSearchQuery = emojiSearchQuery.dropLast(1)
             isTranslateOpen && key.type == KeyType.DELETE -> deleteTranslateSourceChar()
-            isEmojiSearchOpen && key.type == KeyType.CHARACTER ->
-                emojiSearchQuery += key.commitText ?: key.label
+            isEmojiSearchOpen && key.type == KeyType.CHARACTER -> {
+                val text = longPressChar()
+                if (!text.startsWith("ACTION_") && !text.startsWith("action:") &&
+                    !isStaleCrossScriptKey(layout.id, text)
+                ) emojiSearchQuery += text
+            }
+            isTranslateOpen && key.type == KeyType.CHARACTER -> {
+                val text = longPressChar()
+                if (!text.startsWith("ACTION_") && !text.startsWith("action:") &&
+                    !isStaleCrossScriptKey(layout.id, text)
+                ) insertTranslateSource(text)
+            }
+            isTranslateOpen || isEmojiSearchOpen -> Unit // never editor
             else -> onKeyLongPress(key)
         }
     }
@@ -1156,7 +1233,11 @@ fun KeyboardRootView(
     var showEmojiRow by remember(defaultShowEmojiRow) { mutableStateOf(defaultShowEmojiRow) }
     var showSecondaryKeys by remember(defaultShowSecondaryKeys) { mutableStateOf(defaultShowSecondaryKeys) }
     var showKeyPopups by remember(defaultShowKeyPopups) { mutableStateOf(defaultShowKeyPopups) }
-    var traditionalMode by remember(defaultTraditionalMode) { mutableStateOf(defaultTraditionalMode) }
+    // Keyed by alpha layout too: two layouts with the same default
+    // must not share a toggled value across a switch.
+    var traditionalMode by remember(alphaLayoutId, defaultTraditionalMode) {
+        mutableStateOf(defaultTraditionalMode)
+    }
 
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -1528,7 +1609,16 @@ fun KeyboardRootView(
             // Keyboard hidden/finished: default translator must not come
             // back (fresh normal keyboard). With "Keep Translator Open"
             // on, translator + its text return as they were.
-            if (!translatorKeepOpen) {
+            if (isPasswordField || isIncognitoMode) {
+                // New editor is sensitive: translator must not stay
+                // open over it or re-send composing text into it.
+                // Close WITHOUT committing; source state is kept so
+                // reopening in a normal field restores it.
+                if (isTranslateOpen) {
+                    onTranslateCancel()
+                    isTranslateOpen = false
+                }
+            } else if (!translatorKeepOpen) {
                 isTranslateOpen = false
                 translateInput = ""
                 translateRawInput = ""
@@ -1545,6 +1635,8 @@ fun KeyboardRootView(
             isResizerOpen = false
             isSuggestionsExpanded = false
             isLanguagePickerOpen = false
+            longPressedCandidateTarget = null
+            moreKeysState = null
             livePredictJob?.cancel()
             livePredictJob = null
             fadingTrailJob?.cancel()
@@ -2355,6 +2447,7 @@ fun KeyboardRootView(
                             Spacer(modifier = Modifier.width(trailingBalanceWidth))
                         }
                     } else if (!isGesturing && !isToolbarOptionsVisible && !isToolsDrawerOpen &&
+                        !isTranslateOpen && !isEmojiSearchOpen &&
                         !isPasswordField && !isIncognitoMode &&
                         recentScreenshotManager?.pendingScreenshot != null
                     ) {
@@ -2483,6 +2576,7 @@ fun KeyboardRootView(
                             Spacer(modifier = Modifier.width(trailingBalanceWidth))
                         }
                     } else if (!isGesturing && !isToolbarOptionsVisible && !isToolsDrawerOpen &&
+                        !isTranslateOpen && !isEmojiSearchOpen &&
                         !isPasswordField && !isIncognitoMode &&
                         showHistoryPill && undoPillAction != null
                     ) {
@@ -2580,7 +2674,7 @@ fun KeyboardRootView(
                                 }
                             },
                             onCandidateLongClick = { candidate ->
-                                if (!isEmojiSearchOpen && candidate.text.isNotBlank()) {
+                                if (!isEmojiSearchOpen && !isTranslateOpen && candidate.text.isNotBlank()) {
                                     isEditingExistingMapping = hasPersonalMapping(candidate.text)
                                     longPressedCandidateTarget = candidate
                                 }
@@ -2608,7 +2702,7 @@ fun KeyboardRootView(
                                 .weight(1f)
                                 .fillMaxHeight()
                         )
-                    } else if (!isGesturing && !isToolbarOptionsVisible && !isToolsDrawerOpen && !isPasswordField && !isIncognitoMode && quickPasteClip != null) {
+                    } else if (!isGesturing && !isToolbarOptionsVisible && !isToolsDrawerOpen && !isTranslateOpen && !isEmojiSearchOpen && !isPasswordField && !isIncognitoMode && quickPasteClip != null) {
                         val pillHeight = (35 * scaleFactor).coerceIn(24f, 40f).dp
                         val pillFontSize = (14 * scaleFactor).coerceIn(10f, 15f).sp
                         val pillIconSize = (18 * scaleFactor).coerceIn(12f, 20f).dp
@@ -3086,7 +3180,20 @@ fun KeyboardRootView(
                             val selectedChar = state.items.getOrNull(selectedMoreKeyIndex)
                                 ?: state.items.firstOrNull()
                             if (!selectedChar.isNullOrEmpty()) {
-                                when (selectedChar) {
+                                // Editor ACTION shortcuts (paste/undo/cut/
+                                // newline/select) must not act on the
+                                // editor behind translator/emoji-search.
+                                val isolatedAction = (isTranslateOpen || isEmojiSearchOpen) &&
+                                    selectedChar in setOf(
+                                        "ACTION_NEW_LINE", "ACTION_NEWLINE", "action:newline", "NEWLINE",
+                                        "ACTION_SELECT_ALL", "action:select_all", "SELECT_ALL",
+                                        "ACTION_CUT", "action:cut", "CUT",
+                                        "ACTION_COPY", "action:copy", "COPY",
+                                        "ACTION_PASTE", "action:paste", "PASTE",
+                                        "ACTION_UNDO", "action:undo", "UNDO",
+                                        "ACTION_REDO", "action:redo", "REDO"
+                                    )
+                                if (!isolatedAction) when (selectedChar) {
                                     "ACTION_EMOJI", "action:emoji", "EMOJI" -> {
                                         closeOtherSurfaces(KeyboardSurface.EMOJI)
                                         isEmojiOpen = true
@@ -3712,7 +3819,7 @@ fun KeyboardRootView(
                         if (isTranslateOpen) insertTranslateSource(candidate.text + " ") else onCandidateSelect(candidate)
                     },
                     onCandidateLongClick = { candidate ->
-                        if (candidate.text.isNotBlank()) {
+                        if (!isEmojiSearchOpen && !isTranslateOpen && candidate.text.isNotBlank()) {
                             isEditingExistingMapping = hasPersonalMapping(candidate.text)
                             longPressedCandidateTarget = candidate
                         }

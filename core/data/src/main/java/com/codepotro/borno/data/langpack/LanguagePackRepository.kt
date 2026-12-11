@@ -1,7 +1,9 @@
 package com.codepotro.borno.data.langpack
 
 import android.content.Context
+import com.codepotro.borno.common.model.KeyboardLayoutDef
 import com.codepotro.borno.data.layout.LayoutRepository
+import com.codepotro.borno.data.layout.ReservedLayoutIds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -194,10 +196,114 @@ class LanguagePackRepository internal constructor(
     }
 
     @Synchronized
+    /** What a .bornolang file claims to be, for the install
+     *  confirmation dialog (nothing is installed by peeking). */
+    data class PackPreview(
+        val metadata: LanguagePackMetadata,
+        val layoutIds: List<String>,
+        val reservedLayoutIds: List<String>
+    )
+
+    fun peekPack(inputStream: InputStream): Result<PackPreview> = runCatching {
+        var meta: LanguagePackMetadata? = null
+        val layoutIds = mutableListOf<String>()
+        ZipInputStream(BufferedInputStream(inputStream)).use { zipIn ->
+            var entry = zipIn.nextEntry
+            while (entry != null) {
+                when {
+                    entry.name == "pack.json" -> {
+                        meta = json.decodeFromString<LanguagePackMetadata>(
+                            zipIn.bufferedReader(Charsets.UTF_8).readText()
+                        )
+                    }
+                    entry.name.startsWith("layouts/") &&
+                        entry.name.endsWith(".json") &&
+                        !entry.name.removePrefix("layouts/").contains("/") -> {
+                        val layout = json.decodeFromString<KeyboardLayoutDef>(
+                            zipIn.bufferedReader(Charsets.UTF_8).readText()
+                        )
+                        layoutIds.add(layout.id)
+                    }
+                }
+                zipIn.closeEntry()
+                entry = zipIn.nextEntry
+            }
+        }
+        val metadata = requireNotNull(meta) { "Invalid .bornolang pack: pack.json is missing" }
+        PackPreview(
+            metadata = metadata,
+            layoutIds = layoutIds,
+            reservedLayoutIds = layoutIds.filter { ReservedLayoutIds.isReserved(it) }
+        )
+    }
+
+    /**
+     * Every layouts/*.json in the pack: filename stem must equal
+     * the internal layout id, ids must be safe, declared in
+     * pack.json, and reserved ids (bn_unijoy/tr_q/ar_arabic/
+     * borno_math/symbols/num...) require explicit confirmation.
+     * Symbols companions follow the same rule as custom import.
+     */
+    private fun validatePackLayouts(
+        packDir: File,
+        meta: LanguagePackMetadata,
+        allowReservedLayoutIds: Boolean
+    ) {
+        val layoutsDir = File(packDir, "layouts")
+        val files = if (layoutsDir.isDirectory) {
+            layoutsDir.listFiles { f -> f.isFile && f.extension == "json" } ?: emptyArray()
+        } else emptyArray()
+        for (file in files) {
+            val layout = json.decodeFromString<KeyboardLayoutDef>(
+                file.readText(Charsets.UTF_8)
+            )
+            val stem = file.name.removeSuffix(".json")
+            require(layout.id == stem) {
+                "Layout file ${file.name} declares id ${layout.id}; filename must match id"
+            }
+            require(ReservedLayoutIds.isSafeLayoutId(layout.id)) {
+                "Invalid layout id: ${layout.id}"
+            }
+            if (meta.layouts.isNotEmpty()) {
+                require(layout.id in meta.layouts) {
+                    "Layout ${layout.id} is not declared in pack.json"
+                }
+            }
+            require(allowReservedLayoutIds || !ReservedLayoutIds.isReserved(layout.id)) {
+                "Pack claims reserved layout id ${layout.id}; confirmation required"
+            }
+            layout.effectiveSymbolsLayout()?.let { sym ->
+                require(ReservedLayoutIds.isSafeLayoutId(sym.id) &&
+                    (sym.id == "${layout.id}_symbols" ||
+                        allowReservedLayoutIds ||
+                        !ReservedLayoutIds.isReserved(sym.id))) {
+                    "Symbols layout id is reserved: ${sym.id}"
+                }
+            }
+            layout.effectiveMoreSymbolsLayout()?.let { sym ->
+                require(ReservedLayoutIds.isSafeLayoutId(sym.id) &&
+                    (sym.id == "${layout.id}_symbols_more" ||
+                        allowReservedLayoutIds ||
+                        !ReservedLayoutIds.isReserved(sym.id))) {
+                    "Symbols layout id is reserved: ${sym.id}"
+                }
+            }
+        }
+        for (declared in meta.layouts) {
+            require(ReservedLayoutIds.isSafeLayoutId(declared)) {
+                "Invalid declared layout id: $declared"
+            }
+            require(allowReservedLayoutIds || !ReservedLayoutIds.isReserved(declared)) {
+                "Pack claims reserved layout id $declared; confirmation required"
+            }
+        }
+    }
+
     fun installPack(
         inputStream: InputStream,
         expectedId: String? = null,
-        expectedVersion: Int? = null
+        expectedVersion: Int? = null,
+        allowReservedLayoutIds: Boolean = false
     ): Result<LanguagePackMetadata> {
         return runCatching {
             val tempDir = File(langpacksDir, ".tmp_install_${UUID.randomUUID()}").apply { mkdirs() }
@@ -237,6 +343,9 @@ class LanguagePackRepository internal constructor(
                     }
                 }
                 require(safeId.matches(meta.language)) { "Invalid pack language: ${meta.language}" }
+                // Validate layout files BEFORE anything is swapped
+                // in or copied over shared layout files.
+                validatePackLayouts(tempDir, meta, allowReservedLayoutIds)
 
                 val target = requireNotNull(childInside(langpacksDir, meta.id)) {
                     "Invalid pack id: ${meta.id}"
@@ -476,7 +585,7 @@ class LanguagePackRepository internal constructor(
                 }
 
                 tempDownloadFile.inputStream().use { stream ->
-                    installPack(stream, entry.id, entry.version).getOrThrow()
+                    installPack(stream, entry.id, entry.version, allowReservedLayoutIds = true).getOrThrow()
                 }
             } finally {
                 if (tempDownloadFile.exists()) {
@@ -498,7 +607,7 @@ class LanguagePackRepository internal constructor(
         val installed = metadataCache[packId]
         if (installed == null || installed.version < version) {
             return openStream().use { stream ->
-                installPack(stream).isSuccess
+                installPack(stream, allowReservedLayoutIds = true).isSuccess
             }
         }
         return false

@@ -1,5 +1,8 @@
 package com.codepotro.borno.feature.ime.ui
 
+import com.codepotro.borno.common.model.KeyDef
+import com.codepotro.borno.common.model.ShiftState
+
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -93,5 +96,52 @@ class CapturedKeyLayoutGuardTest {
         assertFalse(isStaleCrossScriptKey("symbols_1", "ক"))
         assertFalse(isStaleCrossScriptKey("borno_math", "α"))
         assertFalse(isStaleCrossScriptKey("custom_layout_1", "ক"))
+    }
+
+    // Audit 2026-12-11: learned/personal candidates had an isLearned
+    // bypass and tr/ar/math/symbols were unguarded.
+    @Test
+    fun crossScriptCandidatesDroppedOnAllLayouts() {
+        // Turkish-specific letters into English/Bangla/Arabic/math.
+        assertTrue(isCrossScriptCandidate("en_qwerty", "a\u011fa\u00e7"))
+        assertTrue(isCrossScriptCandidate("bn_national", "\u015feker"))
+        assertTrue(isCrossScriptCandidate("ar_arabic", "hello"))
+        assertTrue(isCrossScriptCandidate("ar_arabic", "\u015feker"))
+        assertTrue(isCrossScriptCandidate("tr_q", "\u0995\u09cd\u09b7"))
+        assertTrue(isCrossScriptCandidate("tr_q", "\u0628"))
+        assertTrue(isCrossScriptCandidate("borno_math", "\u0995"))
+        assertTrue(isCrossScriptCandidate("borno_math", "\u0628"))
+        assertTrue(isCrossScriptCandidate("borno_math", "a\u011f"))
+        assertTrue(isCrossScriptCandidate("symbols_1", "hello"))
+        assertTrue(isCrossScriptCandidate("num_phone", "\u0995"))
+        assertTrue(isCrossScriptCandidate("bn_borno_symbols", "hello"))
+    }
+
+    @Test
+    fun legitimateCandidatesKept() {
+        assertFalse(isCrossScriptCandidate("en_qwerty", "hello"))
+        assertFalse(isCrossScriptCandidate("en_qwerty", "caf\u00e9"))
+        assertFalse(isCrossScriptCandidate("tr_q", "a\u011fa\u00e7"))
+        assertFalse(isCrossScriptCandidate("ar_arabic", "\u0633\u0644\u0627\u0645"))
+        assertFalse(isCrossScriptCandidate("borno_math", "alpha"))
+        assertFalse(isCrossScriptCandidate("borno_math", "\u03b1"))
+        assertFalse(isCrossScriptCandidate("bn_borno", "\u0986\u09ae\u09bf"))
+        assertFalse(isCrossScriptCandidate("symbols_1", "123"))
+    }
+
+    @Test
+    fun capturedKeyContentFreezesShiftAtTouchDown() {
+        val key = KeyDef(
+            label = "a", shiftedLabel = "A",
+            commitText = "a", shiftedCommitText = "A",
+            moreKeys = listOf("\u00e0"), shiftedMoreKeys = listOf("\u00c0")
+        )
+        val captured = capturedKeyContent(key, ShiftState.ONE_SHOT)
+        // Whatever shift is at release, content is what was pressed.
+        assertTrue(captured.textToCommit(ShiftState.UNSHIFTED) == "A")
+        assertTrue(captured.textToCommit(ShiftState.CAPS_LOCK) == "A")
+        assertTrue(captured.moreKeys(ShiftState.UNSHIFTED) == listOf("\u00c0"))
+        val capturedLower = capturedKeyContent(key, ShiftState.UNSHIFTED)
+        assertTrue(capturedLower.textToCommit(ShiftState.CAPS_LOCK) == "a")
     }
 }

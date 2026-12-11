@@ -86,7 +86,10 @@ class LayoutRepository private constructor(private val context: Context) {
     // Layout ids become filenames (custom layouts, pack layouts): only a
     // single safe segment may ever reach File()/assets paths.
     private fun isSafeLayoutId(id: String): Boolean =
-        Regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$").matches(id)
+        ReservedLayoutIds.isSafeLayoutId(id)
+
+    private fun isReservedId(id: String): Boolean =
+        id in predefinedIds || ReservedLayoutIds.isReserved(id)
 
     private fun cacheIfNotPredefined(key: String, layout: KeyboardLayoutDef) {
         if (key !in predefinedIds) cache[key] = layout
@@ -107,6 +110,10 @@ class LayoutRepository private constructor(private val context: Context) {
             if (customFile.exists()) {
                 try {
                     val layout = json.decodeFromString<KeyboardLayoutDef>(customFile.readText(Charsets.UTF_8))
+                    // Filename must equal the internal id: a file
+                    // anything.json claiming id bn_unijoy/tr_q must
+                    // not be served under either name.
+                    if (layout.id != name) continue
                     // A custom/pack file must not hijack a predefined
                     // layout in cache via a mismatched internal id
                     // (file anything.json with id "en_qwerty").
@@ -235,7 +242,25 @@ class LayoutRepository private constructor(private val context: Context) {
         return runCatching {
             val layout = json.decodeFromString<KeyboardLayoutDef>(jsonContent)
             require(isSafeLayoutId(layout.id)) { "Invalid layout id: ${layout.id}" }
-            require(layout.id !in predefinedIds) { "Layout id is reserved: ${layout.id}" }
+            require(!isReservedId(layout.id)) { "Layout id is reserved: ${layout.id}" }
+            // Symbols companions must not claim reserved ids either
+            // (a custom layout whose symbolsLayout.id is symbols_1
+            // hijacked the real symbols layout in cache).
+            // The layout's own "<id>_symbols" companion is the
+            // legitimate form; any other reserved companion id
+            // (symbols_1, bn_unijoy_symbols, ...) is a hijack.
+            layout.effectiveSymbolsLayout()?.let { sym ->
+                require(isSafeLayoutId(sym.id) &&
+                    (sym.id == "${layout.id}_symbols" || !isReservedId(sym.id))) {
+                    "Symbols layout id is reserved: ${sym.id}"
+                }
+            }
+            layout.effectiveMoreSymbolsLayout()?.let { sym ->
+                require(isSafeLayoutId(sym.id) &&
+                    (sym.id == "${layout.id}_symbols_more" || !isReservedId(sym.id))) {
+                    "Symbols layout id is reserved: ${sym.id}"
+                }
+            }
             require(layout.rows.isNotEmpty()) { "Layout must contain at least one row" }
             val file = File(customLayoutsDir, "${layout.id}.json")
             file.writeText(jsonContent, Charsets.UTF_8)

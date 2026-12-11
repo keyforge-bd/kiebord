@@ -89,6 +89,7 @@ import com.codepotro.borno.feature.ime.action.InputModeResolver
 import com.codepotro.borno.feature.ime.action.SymbolModeAutoReturnState
 import com.codepotro.borno.feature.ime.ui.KeyboardRootView
 import com.codepotro.borno.feature.ime.ui.isStaleBanglaKeyForEnglishLayout
+import com.codepotro.borno.feature.ime.ui.isCrossScriptCandidate
 import com.codepotro.borno.feature.ime.ui.isStaleCrossScriptKey
 import com.codepotro.borno.feature.ime.ui.shouldReturnToAlphaOnBack
 import com.codepotro.borno.feature.ime.ui.suggestion.SuggestionCandidate
@@ -150,6 +151,24 @@ class KiebordService : InputMethodService() {
     // recompose must not fight translator tap-cursor + backspace.
     private var translatorOpen: Boolean = false
     private var translatorVoiceSink: ((String, Boolean, Boolean) -> Unit)? = null
+    // Editor identity (package|field|inputType) the live voice /
+    // translator session started in. Async results (recognizer,
+    // Gemini revision, ML Kit/cloud translation) must never land in
+    // a different editor than the one they started in — switching
+    // field mid-dictation duplicated/deleted text in the new field,
+    // and a kept translator re-sent its composing text into a
+    // password field (audit 2026-12-11).
+    private var voiceEditorKey: String? = null
+    private var voiceSessionInputId: Int = -1
+    // Hardware keys while an isolated surface (translator / emoji
+    // search / clipboard / text-edit / emoji / tools) is open are
+    // routed to that surface by KeyboardRootView, never the editor.
+    private var hardwareIsolatedKeySink: ((String, String) -> Boolean)? = null
+    // Shift state saved on entering symbols/number-pad, restored on
+    // return: typing a symbol consumed the one-shot/caps meant for
+    // the next letter.
+    private var shiftBeforeSymbols: ShiftState? = null
+    private var manualShiftBeforeSymbols: Boolean = false
     private lateinit var geminiVoicePunctuator: GeminiVoicePunctuator
     private var voicePunctuationStatus by mutableStateOf("")
     private var voicePunctuationProvider by mutableStateOf("")
@@ -540,7 +559,13 @@ class KiebordService : InputMethodService() {
             get() = preferencesState.hardwareDoubleSpacePeriod
         override val isHardwareCandidateUiVisible: Boolean
             get() = isInputViewShown && preferencesState.suggestionsEnabled &&
-                !translatorOpen
+                !translatorOpen && hardwareIsolatedKeySink == null
+
+        override val isHardwareInputIsolated: Boolean
+            get() = translatorOpen || hardwareIsolatedKeySink != null
+
+        override fun handleHardwareIsolatedKey(action: String, text: String): Boolean =
+            hardwareIsolatedKeySink?.invoke(action, text) ?: false
 
         override fun isPasswordOrNullInput(): Boolean {
             val info = currentEditorInfoState ?: currentInputEditorInfo
@@ -748,7 +773,8 @@ class KiebordService : InputMethodService() {
             }
         )
         voiceInputManager = VoiceInputManager(this).apply {
-            onPartialResult = { text ->
+            onPartialResult = partial@{ text ->
+                if (!voiceResultBelongsToCurrentEditor()) return@partial
                 val sink = translatorVoiceSink
                 // Translator voice gets the same dari/koma/prosno as
                 // normal voice typing; raw transcript bypassed it.
@@ -760,7 +786,8 @@ class KiebordService : InputMethodService() {
                     voiceSessionTracker.reset()
                 } else applyVoiceEdit(voiceSessionTracker.onPartialResult(text, ::readTextBeforeCursorForVoice))
             }
-            onFinalResult = { text ->
+            onFinalResult = final@{ text ->
+                if (!voiceResultBelongsToCurrentEditor()) return@final
                 // On-device modes punctuate synchronously here:
                 // flash the device icon green (done), like the
                 // translator. Gemini mode goes working instead
@@ -774,8 +801,15 @@ class KiebordService : InputMethodService() {
                 val sink = translatorVoiceSink
                 if (sink != null) {
                     sink(translatorVoiceTracker.punctuateSegment(text, true), true, false)
+                    // Revision applies only to the SAME translator
+                    // session/editor that dictated it, never to a
+                    // sink registered by a later editor/session.
+                    val revisionSession = inputSessionId
                     maybeGeminiPunctuate(text) { candidate ->
-                        translatorVoiceSink?.invoke(candidate, true, true)
+                        if (translatorOpen && translatorVoiceSink === sink &&
+                            revisionSession == inputSessionId &&
+                            !isSensitiveOrNumberEditor()
+                        ) sink.invoke(candidate, true, true)
                     }
                 } else if (currentInputConnection == null) {
                     voiceSessionTracker.reset()
@@ -935,17 +969,22 @@ class KiebordService : InputMethodService() {
 
                 val targetPrimary = layoutRepo.getLayout(targetPrimaryId)
                 if (primaryAlphaLayout.id != targetPrimary.id || !enabledIds.contains(primaryAlphaLayout.id)) {
-                    // Same rule as switchToLayout: never carry a
-                    // composing word from the old layout into the new
-                    // one (Settings change / late prefs emission).
-                    finishComposing()
-                    clearLayoutBoundSuggestionState()
-                    shiftState = ShiftState.UNSHIFTED
-                    lastShiftTapTime = 0L
+                    // Same protections as switchToLayout (Settings
+                    // change / late prefs emission): voice stop,
+                    // gesture + delayed-recompose cancel, composing
+                    // finish, suggestion/space-timing reset. The
+                    // prefs path previously skipped voice/gesture,
+                    // so dictation in the old layout's language
+                    // kept inserting into the new layout.
+                    applyLayoutSwitchProtections()
                     primaryAlphaLayout = targetPrimary
                     ensureLayoutProcessorInitialized(targetPrimary)
-                    if (!isSymbolsMode) {
-                        activeLayout = targetPrimary
+                    activeLayout = when {
+                        isSymbolsMode ->
+                            PredefinedLayouts.resolveSymbolsLayout(targetPrimary)
+                        PredefinedLayouts.isNumberLayout(activeLayout.id) ->
+                            activeLayout
+                        else -> targetPrimary
                     }
                     updateAutoCapitalizationState()
                 }
@@ -1255,11 +1294,16 @@ class KiebordService : InputMethodService() {
                     onToggleNumberPad = {
                         finishComposing()
                         clearLayoutBoundSuggestionState()
+                        cancelDelayedRecomposeJobs()
+                        resetSpaceTiming()
+                        gestureCommitJob?.cancel()
                         isSymbolsMode = false
                         symbolModeAutoReturn.reset()
                         if (activeLayout.id == PredefinedLayouts.NumberPadExtended.id) {
                             activeLayout = alphaLayoutForCurrentEditor()
+                            restoreShiftAfterSymbols()
                         } else {
+                            saveShiftBeforeSymbols()
                             activeLayout = PredefinedLayouts.NumberPadExtended
                         }
                     },
@@ -1275,9 +1319,15 @@ class KiebordService : InputMethodService() {
                     voicePunctuationProvider = voicePunctuationProvider,
                     voicePunctuationState = voicePunctuationState,
                     onStartVoiceTyping = {
-                        // Password/incognito: dictation would send audio to
-                        // the recognizer and commit into a sensitive field.
-                        if (isPasswordField || isIncognitoMode) return@KeyboardRootView
+                        // Password/incognito/number-PIN: dictation would
+                        // send audio to the recognizer and commit into a
+                        // sensitive field.
+                        if (isPasswordField || isIncognitoMode ||
+                            isSensitiveOrNumberEditor()
+                        ) return@KeyboardRootView
+                        voiceEditorKey =
+                            editorKeyOf(currentEditorInfoState ?: currentInputEditorInfo)
+                        voiceSessionInputId = inputSessionId
                         if (!translatorOpen) finishComposing()
                         lastGestureCommittedWord = ""
                         isGestureAlternativeActive = false
@@ -1313,7 +1363,8 @@ class KiebordService : InputMethodService() {
                         voicePunctuationGeneration++
                         voiceInputManager.stop()
                     },
-                    voiceTypingEnabled = preferencesState.voiceTypingEnabled && !isPasswordField && !isIncognitoMode,
+                    voiceTypingEnabled = preferencesState.voiceTypingEnabled && !isPasswordField && !isIncognitoMode &&
+                        !PredefinedLayouts.isNumberLayout(activeLayout.id),
                     onKeyPress = { keyDef ->
                         if (keyDef.type == KeyType.DELETE) {
                             deleteRecomposeJob?.cancel()
@@ -1349,8 +1400,12 @@ class KiebordService : InputMethodService() {
                     },
                     clipboardManager = clipboardManager,
                     recentScreenshotManager = recentScreenshotManager,
-                    onScreenshotTap = ::insertRecentScreenshot,
-                    onScreenshotItemTap = { shot -> insertScreenshot(shot) },
+                    onScreenshotTap = {
+                        if (!translatorOpen) insertRecentScreenshot()
+                    },
+                    onScreenshotItemTap = { shot ->
+                        if (!translatorOpen) insertScreenshot(shot)
+                    },
                     showRecentScreenshot = preferencesState.showRecentScreenshot,
                     clipboardScreenshotCount = preferencesState.clipboardScreenshotCount,
                     copyPreviewDurationSec = preferencesState.copyPreviewDurationSec,
@@ -1392,13 +1447,21 @@ class KiebordService : InputMethodService() {
                         try { currentInputConnection?.getTextBeforeCursor(500, 0)?.toString() ?: "" } catch (_: Exception) { "" }
                     },
                     onInsertText = { text ->
-                        captureEdit {
+                        // Translator insert must never land in a
+                        // password/incognito/number editor the user
+                        // switched to while it was open.
+                        if (!isSensitiveOrNumberEditor()) captureEdit {
                             finishComposing()
                             currentInputConnection?.commitText(text, 1)
                             updateSuggestions()
                         }
                     },
                     onTranslateComposing = { text ->
+                        if (isSensitiveOrNumberEditor()) {
+                            translatorComposingActive = false
+                            lastTranslatorComposingText = ""
+                            return@KeyboardRootView
+                        }
                         // Gboard-style live translation in the send box.
                         // REPLACE the composing region, never append: skip
                         // re-sends of the same text, and skip when the
@@ -1423,6 +1486,11 @@ class KiebordService : InputMethodService() {
                         }
                     },
                     onTranslateCommit = {
+                        if (isSensitiveOrNumberEditor()) {
+                            translatorComposingActive = false
+                            lastTranslatorComposingText = ""
+                            return@KeyboardRootView
+                        }
                         captureEdit {
                             translatorComposingActive = false
                             lastTranslatorComposingText = ""
@@ -1444,7 +1512,14 @@ class KiebordService : InputMethodService() {
                         if (open) freezeHistoryBaseline()
                     },
                     onTranslatorVoiceSinkChange = { sink -> translatorVoiceSink = sink },
+                    onHardwareIsolatedKeySinkChange = { sink ->
+                        hardwareIsolatedKeySink = sink
+                    },
                     onPasteClip = { clipText ->
+                        if (translatorOpen) return@KeyboardRootView
+                        // Expired OTP must not paste from a stale pill/
+                        // panel row rendered before expiry.
+                        clipboardManager.purgeExpiredClips()
                         captureEdit(showPill = true) {
                             val ic = currentInputConnection
                             finishComposing()
@@ -1459,8 +1534,8 @@ class KiebordService : InputMethodService() {
                     historyCanRedo = historyCanRedo,
                     undoPillUntilMs = undoPillUntilMs,
                     undoPillAction = undoPillAction,
-                    onHistoryUndo = { performHistoryUndo() },
-                    onHistoryRedo = { performHistoryRedo() },
+                    onHistoryUndo = { if (!translatorOpen) performHistoryUndo() },
+                    onHistoryRedo = { if (!translatorOpen) performHistoryRedo() },
                     onGestureCommit = ::handleGestureCommit,
                     onGestureLivePredict = ::predictLiveGestureCandidate,
                     suggestionsEnabled = preferencesState.suggestionsEnabled,
@@ -1506,9 +1581,16 @@ class KiebordService : InputMethodService() {
                     onRecordRecentEmoji = { emoji ->
                         serviceScope.launch { preferencesRepo.recordRecentEmoji(emoji) }
                     },
-                    defaultTraditionalMode = preferencesState.traditionalModeFor(activeLayout.id),
+                    defaultTraditionalMode = preferencesState.traditionalModeFor(primaryAlphaLayout.id),
+                    alphaLayoutId = primaryAlphaLayout.id,
                     onTraditionalModeToggle = { enabled ->
-                        serviceScope.launch { preferencesRepo.updateTraditionalMode(activeLayout.id, enabled) }
+                        // Alpha layout id, never symbols/number: toggling
+                        // while symbols were up wrote the override for
+                        // the symbols id and the alpha layout kept its
+                        // old mode.
+                        serviceScope.launch {
+                            preferencesRepo.updateTraditionalMode(primaryAlphaLayout.id, enabled)
+                        }
                     },
                     initialPinnedTools = pinnedToolbarActions,
                     initialDrawerTools = drawerToolbarActions,
@@ -1702,6 +1784,17 @@ class KiebordService : InputMethodService() {
 
     /** Returns true when a Gemini call was actually started. */
     private fun flushGeminiSessionRevision(micOff: Boolean): Boolean {
+        // Revision belongs to the editor/session dictation started
+        // in; after a switch it must not apply to the new field
+        // (and never to password/incognito/number).
+        if (isSensitiveOrNumberEditor() ||
+            (voiceEditorKey != null &&
+                voiceEditorKey != editorKeyOf(currentEditorInfoState ?: currentInputEditorInfo))
+        ) {
+            geminiPendingSegments = 0
+            geminiPendingWords = 0
+            return false
+        }
         if (preferencesState.voicePunctuationMode !=
             KiebordPreferences.VOICE_PUNCTUATION_GEMINI
         ) {
@@ -1767,11 +1860,11 @@ class KiebordService : InputMethodService() {
         ) return
         val raw = rawText.trim()
         if (raw.isEmpty()) return
-        if (InputModeResolver.isPasswordField(currentEditorInfoState) ||
-            InputModeResolver.isIncognitoMode(currentEditorInfoState)
-        ) return
+        if (isSensitiveOrNumberEditor()) return
         pendingGeminiRevisions++
         val generation = voicePunctuationGeneration
+        val revisionSession = inputSessionId
+        val revisionEditorKey = editorKeyOf(currentEditorInfoState ?: currentInputEditorInfo)
         // Show the provider this call will actually start with;
         // without this the previous utterance's logo pulses while
         // queued. Quota-aware: during Gemini's cooldown that is
@@ -1848,7 +1941,16 @@ class KiebordService : InputMethodService() {
             // editor failure here must not flip a successful result
             // to the error icon.
             try {
-                candidate?.let(applyCandidate)
+                // Same session + same editor + not sensitive, or the
+                // revision is dropped (fallback text stands).
+                if (generation == voicePunctuationGeneration &&
+                    revisionSession == inputSessionId &&
+                    revisionEditorKey ==
+                        editorKeyOf(currentEditorInfoState ?: currentInputEditorInfo) &&
+                    !isSensitiveOrNumberEditor()
+                ) {
+                    candidate?.let(applyCandidate)
+                }
             } catch (_: Throwable) {
                 // Editor gone; fallback text already stands.
             }
@@ -1867,6 +1969,10 @@ class KiebordService : InputMethodService() {
 
     private fun applyVoiceEdit(edit: VoiceTextEdit) {
         if (edit.isNoOp) return
+        if (isSensitiveOrNumberEditor()) return
+        if (voiceEditorKey != null &&
+            voiceEditorKey != editorKeyOf(currentEditorInfoState ?: currentInputEditorInfo)
+        ) return
         captureEdit { applyVoiceEditInternal(edit) }
     }
 
@@ -1891,19 +1997,104 @@ class KiebordService : InputMethodService() {
         }
     }
 
-    private fun stopVoiceTypingSession() {
+    private fun editorKeyOf(info: EditorInfo?): String? =
+        info?.let { "${it.packageName}|${it.fieldId}|${it.inputType}" }
+
+    /** Password / incognito / number-PIN editor: no translator
+     *  composing, voice, or async revision may land here. */
+    private fun isSensitiveOrNumberEditor(
+        info: EditorInfo? = currentEditorInfoState ?: currentInputEditorInfo
+    ): Boolean =
+        InputModeResolver.isPasswordField(info) ||
+            InputModeResolver.isIncognitoMode(info) ||
+            PredefinedLayouts.isNumberLayout(activeLayout.id) ||
+            (info != null &&
+                (info.inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_NUMBER) ||
+            (info != null &&
+                (info.inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_PHONE) ||
+            (info != null &&
+                (info.inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_DATETIME)
+
+    /**
+     * A recognizer result belongs only to the editor/session voice
+     * started in. On mismatch (field switched mid-dictation, incl.
+     * into number/PIN/password) stop the session and drop the
+     * result: applying it deleted/inserted the tracked segment in
+     * the new field (duplicate text).
+     */
+    private fun voiceResultBelongsToCurrentEditor(): Boolean {
+        val startedKey = voiceEditorKey ?: return !isSensitiveOrNumberEditor()
+        val nowKey = editorKeyOf(currentEditorInfoState ?: currentInputEditorInfo)
+        if (startedKey == nowKey && !isSensitiveOrNumberEditor()) return true
+        stopVoiceTypingSession(flushRevision = false)
+        return false
+    }
+
+    private fun cancelDelayedRecomposeJobs() {
+        cursorMoveRecomposeJob?.cancel()
+        cursorMoveRecomposeJob = null
+        deleteRecomposeJob?.cancel()
+        deleteRecomposeJob = null
+        suppressRecomposeUntilMs = 0L
+    }
+
+    private fun resetSpaceTiming() {
+        lastSpaceTapTime = 0L
+        lastAutoSpacePunctuationTime = 0L
+    }
+
+    /**
+     * Everything a layout change must tear down, shared by
+     * switchToLayout and the preferences-driven primary change:
+     * pending gesture decode, live voice (old language), composing
+     * word, layout-bound suggestions, delayed recompose jobs (they
+     * recomposed the old layout's word in the new layout), space
+     * timing (double-space/auto-space counted across the switch),
+     * shift and BornoEasy kar state.
+     */
+    private fun applyLayoutSwitchProtections() {
+        gestureCommitJob?.cancel()
+        if (::voiceInputManager.isInitialized && voiceInputManager.isListening) {
+            voicePunctuationGeneration++
+            stopVoiceTypingSession()
+        }
+        finishComposing()
+        clearLayoutBoundSuggestionState()
+        cancelDelayedRecomposeJobs()
+        resetSpaceTiming()
+        returnNumberLayout = null
+        isBornoEasyKarMode = false
+        bornoEasyTypedCluster = ""
+        shiftState = ShiftState.UNSHIFTED
+        manualShiftOneShot = false
+        lastShiftTapTime = 0L
+        shiftBeforeSymbols = null
+    }
+
+    private fun stopVoiceTypingSession(flushRevision: Boolean = true) {
         if (::voiceInputManager.isInitialized) {
             // stop() also cancels a pending mic-permission start, which
             // isListening alone would miss (keyboard hidden, not yet listening).
             voiceInputManager.stop()
         }
-        // Keyboard hiding / editor switch is also mic off: flush
-        // the batched session revision; editor verification in
-        // the tracker makes a late revision safe (it no-ops if
-        // the editor moved). Reset only when nothing is pending;
-        // the next voice start resets regardless.
-        flushGeminiSessionRevision(micOff = true)
-        if (pendingGeminiRevisions == 0) voiceSessionTracker.reset()
+        // Keyboard hiding is mic off: flush the batched session
+        // revision. An EDITOR SWITCH must not flush: the revision
+        // would apply to the new field. Invalidate the generation
+        // so any in-flight Gemini call drops its result, and reset
+        // tracking so no segment is replayed into the next field.
+        if (flushRevision) {
+            flushGeminiSessionRevision(micOff = true)
+            if (pendingGeminiRevisions == 0) voiceSessionTracker.reset()
+        } else {
+            voicePunctuationGeneration++
+            geminiPendingSegments = 0
+            geminiPendingWords = 0
+            geminiCheckpointSegment = 0
+            voiceSessionTracker.reset()
+            translatorVoiceTracker.reset()
+        }
+        voiceEditorKey = null
+        voiceSessionInputId = -1
     }
 
     // ---- Autofill: classic dropdown (Borno style) ----
@@ -2017,11 +2208,26 @@ class KiebordService : InputMethodService() {
         // Autofill chips belong to the field being left; never carry
         // a credential chip into the next app/field.
         clearInlineAutofill()
+        // Undo history belongs to the editor being left. Clearing
+        // only on editor-key change kept it across two same-type
+        // fields with fieldId -1 (WebView forms), where undo could
+        // delete matching text in the wrong field. Hide/show in
+        // one field goes through onFinishInputView, not here.
+        editHistory.clear()
+        historyBaseline = null
+        historyEditorKey = null
+        clearUndoPill()
+        publishHistory()
+        // Translator composing belongs to the left editor too.
+        translatorComposingActive = false
+        lastTranslatorComposingText = ""
+        cancelDelayedRecomposeJobs()
+        resetSpaceTiming()
         // Leaving a password/incognito field: capture gate must not
         // stay armed, or the next normal copy is hash-marked
         // suppressed and permanently blocked from history.
         if (::clipboardManager.isInitialized) clipboardManager.captureSuppressed = false
-        stopVoiceTypingSession()
+        stopVoiceTypingSession(flushRevision = false)
         resetSwipeDeleteState()
         rawNextWordPredictions = emptyList()
         nextWordManualShiftActive = false
@@ -2155,24 +2361,6 @@ class KiebordService : InputMethodService() {
         return result
     }
 
-    private fun textBeforeCursorEndsWith(text: String): Boolean {
-        if (text.isEmpty()) return true
-        val ic = currentInputConnection ?: return false
-        return try {
-            ic.getTextBeforeCursor(text.length, 0)?.toString() == text
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    private fun contextMatches(context: String): Boolean {
-        if (context.isEmpty()) {
-            // Edit was at the very start of the snapshot window; only
-            // trust it when the cursor really is at the document start.
-            return (currentInputConnection?.getTextBeforeCursor(1, 0)?.length ?: 0) == 0
-        }
-        return textBeforeCursorEndsWith(context)
-    }
 
     private fun performHistoryUndo(): Boolean {
         val ic = currentInputConnection ?: return false
@@ -2181,12 +2369,19 @@ class KiebordService : InputMethodService() {
         applyingHistory = true
         try {
             while (true) {
-                val op = editHistory.peekUndo() ?: return false
-                val ok = if (op.inserted.isNotEmpty()) {
-                    textBeforeCursorEndsWith(op.inserted)
-                } else {
-                    contextMatches(op.contextBefore)
+                val op = editHistory.peekUndo() ?: run {
+                    publishHistory()
+                    return false
                 }
+                // Full context: inserted text alone matching is not
+                // enough (same word elsewhere / raw edit since) —
+                // the text before it must match the recorded context.
+                val ok = EditHistory.contextValidForUndo(
+                    op,
+                    currentInputConnection?.getTextBeforeCursor(
+                        op.contextBefore.length + op.inserted.length + 1, 0
+                    )?.toString()
+                ) && currentInputConnection?.getSelectedText(0).isNullOrEmpty()
                 if (!ok) {
                     // Cursor moved away from this edit; drop the stale
                     // op instead of deleting/inserting at the wrong place.
@@ -2222,12 +2417,16 @@ class KiebordService : InputMethodService() {
         applyingHistory = true
         try {
             while (true) {
-                val op = editHistory.peekRedo() ?: return false
-                val ok = if (op.deleted.isNotEmpty()) {
-                    textBeforeCursorEndsWith(op.deleted)
-                } else {
-                    contextMatches(op.contextBefore)
+                val op = editHistory.peekRedo() ?: run {
+                    publishHistory()
+                    return false
                 }
+                val ok = EditHistory.contextValidForRedo(
+                    op,
+                    currentInputConnection?.getTextBeforeCursor(
+                        op.contextBefore.length + op.deleted.length + 1, 0
+                    )?.toString()
+                ) && currentInputConnection?.getSelectedText(0).isNullOrEmpty()
                 if (!ok) {
                     editHistory.discardTopRedo()
                     continue
@@ -2255,6 +2454,17 @@ class KiebordService : InputMethodService() {
     }
 
     private fun initializeInputSession(info: EditorInfo?, restarting: Boolean) {
+        // Editor switch while dictating (incl. into number/PIN):
+        // stop + reset BEFORE the new session is set up, or the
+        // recognizer kept inserting the old field's segment into
+        // the new field. Same-editor restart keeps dictation.
+        val newEditorKey = editorKeyOf(info)
+        if (::voiceInputManager.isInitialized && voiceInputManager.isListening &&
+            (voiceEditorKey != null && voiceEditorKey != newEditorKey ||
+                isSensitiveOrNumberEditor(info))
+        ) {
+            stopVoiceTypingSession(flushRevision = false)
+        }
         currentEditorInfoState = info
         updateClipboardCaptureGate(info)
         // Undo history belongs to one editor field (Gboard keeps it
@@ -2471,8 +2681,9 @@ class KiebordService : InputMethodService() {
         if (isPass) {
             // restartInput into a password/incognito field while
             // dictating (or with a pending mic-permission start) must
-            // not keep listening/committing into the sensitive field.
-            stopVoiceTypingSession()
+            // not keep listening/committing into the sensitive field,
+            // and no pending Gemini revision may flush into it.
+            stopVoiceTypingSession(flushRevision = false)
         }
         if (!isPass) {
             clipboardManager.syncFromSystemClipboard(this)
@@ -2510,6 +2721,18 @@ class KiebordService : InputMethodService() {
         candidatesEnd: Int
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        // Tap-to-place cursor elsewhere: space timing from the old
+        // position must not turn the next space into a period or
+        // swallow it as auto-space. Our own typing moves the
+        // selection forward in small steps with a composing span.
+        if (candidatesStart < 0 && candidatesEnd < 0 &&
+            composingBuffer.isEmpty() &&
+            (newSelStart < oldSelStart || newSelStart - oldSelStart > 2 ||
+                newSelStart != newSelEnd)
+        ) {
+            resetSpaceTiming()
+            editHistory.breakBurst()
+        }
         lastKnownSelStart = newSelStart
         lastKnownSelEnd = newSelEnd
         // A collapsed selection that is not our own anchor==cursor point
@@ -2821,9 +3044,13 @@ class KiebordService : InputMethodService() {
             )
         ) {
             finishComposing()
+            clearLayoutBoundSuggestionState()
+            cancelDelayedRecomposeJobs()
+            resetSpaceTiming()
             isSymbolsMode = false
             symbolModeAutoReturn.reset()
             activeLayout = alphaLayoutForCurrentEditor()
+            restoreShiftAfterSymbols()
             return true
         }
         if (isInputViewShown && preferencesState.volumeKeyGesturesEnabled) {
@@ -2878,6 +3105,15 @@ class KiebordService : InputMethodService() {
                 hardwareRawPassthroughUntilMs = SystemClock.uptimeMillis() + 300L
                 hardwareCandidateIndex = -1
                 if (activeSuggestions.isNotEmpty()) activeSuggestions = emptyList()
+                // Raw edit bypasses captureEdit: tracked undo ops no
+                // longer describe the editor, drop them.
+                if (editHistory.canUndo || editHistory.canRedo) {
+                    editHistory.clear()
+                    historyBaseline = null
+                    clearUndoPill()
+                    publishHistory()
+                }
+                resetSpaceTiming()
             }
         }
         return super.onKeyDown(keyCode, event)
@@ -2898,10 +3134,31 @@ class KiebordService : InputMethodService() {
         return super.onKeyUp(keyCode, event)
     }
 
+    private fun saveShiftBeforeSymbols() {
+        if (shiftBeforeSymbols == null) {
+            shiftBeforeSymbols = shiftState
+            manualShiftBeforeSymbols = manualShiftOneShot
+        }
+    }
+
+    private fun restoreShiftAfterSymbols() {
+        val saved = shiftBeforeSymbols ?: return
+        shiftBeforeSymbols = null
+        // Caps/one-shot meant for the next LETTER survives a symbols
+        // round-trip; auto-cap may still raise one-shot after.
+        shiftState = saved
+        manualShiftOneShot = manualShiftBeforeSymbols && saved == ShiftState.ONE_SHOT
+        // Auto-cap only raises from unshifted; it must not clear a
+        // restored manual one-shot/caps.
+        if (saved == ShiftState.UNSHIFTED) updateAutoCapitalizationState()
+    }
+
     private fun exitSymbolsModeToPrimaryLayout() {
         if (!isSymbolsMode) return
         isSymbolsMode = false
         symbolModeAutoReturn.onExitSymbolsMode()
+        cancelDelayedRecomposeJobs()
+        resetSpaceTiming()
         val targetNumberLayout = returnNumberLayout
         returnNumberLayout = null
         if (targetNumberLayout != null) {
@@ -2911,7 +3168,7 @@ class KiebordService : InputMethodService() {
             return
         }
         activeLayout = alphaLayoutForCurrentEditor()
-        updateAutoCapitalizationState()
+        restoreShiftAfterSymbols()
         val editorInfo = currentEditorInfoState ?: currentInputEditorInfo
         if (InputModeResolver.isPasswordField(editorInfo)) {
             activeSuggestions = emptyList()
@@ -2936,23 +3193,10 @@ class KiebordService : InputMethodService() {
     }
 
     fun switchToLayout(layoutId: String) {
-        // A pending gesture decode belongs to the old layout; switching
-        // changes neither session nor selection, so cancel it here.
-        gestureCommitJob?.cancel()
         // Spacebar-swipe/volume switch bypasses the tap path that
-        // stops voice: without this the recognizer kept the old
-        // layout's language and inserted it into the new layout.
-        if (::voiceInputManager.isInitialized && voiceInputManager.isListening) {
-            voicePunctuationGeneration++
-            stopVoiceTypingSession()
-        }
-        finishComposing()
-        clearLayoutBoundSuggestionState()
-        returnNumberLayout = null
-        isBornoEasyKarMode = false
-        bornoEasyTypedCluster = ""
-        shiftState = ShiftState.UNSHIFTED
-        lastShiftTapTime = 0L
+        // stops voice etc.: full shared teardown (gesture, voice,
+        // composing, suggestions, delayed recompose, space timing).
+        applyLayoutSwitchProtections()
         primaryAlphaLayout = layoutRepo.getLayout(layoutId)
         ensureLayoutProcessorInitialized(primaryAlphaLayout)
         activeLayout = if (!isSymbolsMode) {
@@ -3682,9 +3926,14 @@ class KiebordService : InputMethodService() {
                     activeSuggestions = emptyList()
                     suppressRecomposeUntilMs = nowMs + 180L
                     deleteRecomposeJob?.cancel()
+                    val recomposeSession = inputSessionId
+                    val recomposeLayout = activeLayout.id
                     deleteRecomposeJob = serviceScope.launch {
                         kotlinx.coroutines.delay(180L)
                         if (isDeleteLongPressActive) return@launch
+                        if (recomposeSession != inputSessionId ||
+                            recomposeLayout != activeLayout.id
+                        ) return@launch
                         suppressRecomposeUntilMs = 0L
                         val currentIc = currentInputConnection ?: return@launch
                         if (PredefinedLayouts.isBornoEasy(activeLayout.id)) {
@@ -3829,7 +4078,9 @@ class KiebordService : InputMethodService() {
                         val textBefore = ic.getTextBeforeCursor(2, 0)
                         if (textBefore != null && textBefore.endsWith(" ")) {
                             lastAutoSpacePunctuationTime = 0L
-                            lastSpaceTapTime = now
+                            // Swallowed tap does not count either: the
+                            // NEXT tap is the first manual space.
+                            lastSpaceTapTime = 0L
                             if (shouldExitSymbolsOnSpace) {
                                 exitSymbolsModeToPrimaryLayout()
                             } else {
@@ -3893,6 +4144,9 @@ class KiebordService : InputMethodService() {
             KeyType.SYMBOLS -> {
                 finishComposing()
                 clearLayoutBoundSuggestionState()
+                cancelDelayedRecomposeJobs()
+                resetSpaceTiming()
+                gestureCommitJob?.cancel()
                 // Kar cluster belongs to the alpha composing session;
                 // it must not survive a symbols round-trip.
                 isBornoEasyKarMode = false
@@ -3912,6 +4166,7 @@ class KiebordService : InputMethodService() {
                                 returnNumberLayout = null
                                 if (!activeIsForcedLayout) primaryAlphaLayout = activeLayout
                             }
+                            saveShiftBeforeSymbols()
                             isSymbolsMode = true
                             symbolModeAutoReturn.onEnterSymbolsMode()
                         }
@@ -3921,6 +4176,7 @@ class KiebordService : InputMethodService() {
                     }
                     "=\\<", "=<" -> {
                         if (!isSymbolsMode) {
+                            saveShiftBeforeSymbols()
                             symbolModeAutoReturn.onEnterSymbolsMode()
                         }
                         isSymbolsMode = true
@@ -3936,7 +4192,7 @@ class KiebordService : InputMethodService() {
                             shiftState = ShiftState.UNSHIFTED
                         } else {
                             activeLayout = alphaLayoutForCurrentEditor()
-                            updateAutoCapitalizationState()
+                            restoreShiftAfterSymbols()
                         }
                     }
                     else -> {
@@ -3945,10 +4201,11 @@ class KiebordService : InputMethodService() {
                             returnNumberLayout = null
                             symbolModeAutoReturn.onExitSymbolsMode()
                             activeLayout = alphaLayoutForCurrentEditor()
-                            updateAutoCapitalizationState()
+                            restoreShiftAfterSymbols()
                         } else {
                             returnNumberLayout = null
                             if (!activeIsForcedLayout) primaryAlphaLayout = activeLayout
+                            saveShiftBeforeSymbols()
                             isSymbolsMode = true
                             symbolModeAutoReturn.onEnterSymbolsMode()
                             activeLayout = PredefinedLayouts.resolveSymbolsLayout(
@@ -4307,9 +4564,14 @@ class KiebordService : InputMethodService() {
         captureEdit(showPill = true) { }
         suppressRecomposeUntilMs = SystemClock.uptimeMillis() + 250L
         deleteRecomposeJob?.cancel()
+        val recomposeSession = inputSessionId
+        val recomposeLayout = activeLayout.id
         deleteRecomposeJob = serviceScope.launch {
             kotlinx.coroutines.delay(250L)
             if (isDeleteLongPressActive) return@launch
+            if (recomposeSession != inputSessionId ||
+                recomposeLayout != activeLayout.id
+            ) return@launch
             suppressRecomposeUntilMs = 0L
             val ic = currentInputConnection ?: return@launch
             ic.finishComposingText()
@@ -4454,7 +4716,9 @@ class KiebordService : InputMethodService() {
                 if (canAutoSpace && shouldAutoSpaceAfterPunctuation(nonSpacePrefix, text)) {
                     ic.commitText(text + " ", 1)
                     val now = SystemClock.uptimeMillis()
-                    lastSpaceTapTime = now
+                    // Auto-inserted space is NOT a manual tap: it must
+                    // not arm double-space-period for the next tap.
+                    lastSpaceTapTime = 0L
                     lastAutoSpacePunctuationTime = now
                     if (isSentenceTerminator(text) && shouldAutoCapitalize() && shiftState == ShiftState.UNSHIFTED) {
                         shiftState = ShiftState.ONE_SHOT; manualShiftOneShot = false
@@ -4469,7 +4733,7 @@ class KiebordService : InputMethodService() {
                 // Space before punctuation was not removed, but auto-space is enabled
                 ic.commitText(text + " ", 1)
                 val now = SystemClock.uptimeMillis()
-                lastSpaceTapTime = now
+                lastSpaceTapTime = 0L
                 lastAutoSpacePunctuationTime = now
                 if (isSentenceTerminator(text) && shouldAutoCapitalize() && shiftState == ShiftState.UNSHIFTED) {
                     shiftState = ShiftState.ONE_SHOT; manualShiftOneShot = false
@@ -4482,7 +4746,9 @@ class KiebordService : InputMethodService() {
                 if (shouldAutoSpaceAfterPunctuation(textBefore, text)) {
                     ic.commitText(text + " ", 1)
                     val now = SystemClock.uptimeMillis()
-                    lastSpaceTapTime = now
+                    // Auto-inserted space is NOT a manual tap: it must
+                    // not arm double-space-period for the next tap.
+                    lastSpaceTapTime = 0L
                     lastAutoSpacePunctuationTime = now
                     if (isSentenceTerminator(text) && shouldAutoCapitalize() && shiftState == ShiftState.UNSHIFTED) {
                         shiftState = ShiftState.ONE_SHOT; manualShiftOneShot = false
@@ -4618,6 +4884,9 @@ class KiebordService : InputMethodService() {
     }
 
     private fun handleTextAction(action: TextAction, isSelecting: Boolean): Boolean {
+        // Cursor moves / edits via text-edit panel invalidate
+        // double-space + auto-space timing from the old position.
+        resetSpaceTiming()
         val mutating = action == TextAction.CUT || action == TextAction.PASTE ||
             action == TextAction.DELETE_BACKWARD || action == TextAction.DELETE_FORWARD ||
             action == TextAction.NEW_LINE
@@ -5167,6 +5436,10 @@ class KiebordService : InputMethodService() {
                 selectionCursor = null
                 finishComposing()
                 lastGestureCommittedWord = ""
+                // Expired OTP still on the system clipboard must be
+                // purged BEFORE paste reads it (sync clears it).
+                clipboardManager.purgeExpiredClips()
+                clipboardManager.syncFromSystemClipboard(this)
                 // Text items only: coerceToText turned an image/screenshot
                 // clip into a literal "content://..." paste. No text item
                 // falls through to the editor's own paste below.
@@ -5269,8 +5542,14 @@ class KiebordService : InputMethodService() {
         }
         if (isCursorMoveOnly) {
             if (moved && !isSpacebarTrackpadActive) {
+                val recomposeSession = inputSessionId
+                val recomposeLayout = activeLayout.id
+                cursorMoveRecomposeJob?.cancel()
                 cursorMoveRecomposeJob = serviceScope.launch {
                     delay(300L)
+                    if (recomposeSession != inputSessionId ||
+                        recomposeLayout != activeLayout.id
+                    ) return@launch
                     suppressRecomposeUntilMs = 0L
                     val currentIc = currentInputConnection ?: return@launch
                     val info = currentEditorInfoState ?: currentInputEditorInfo
@@ -5377,10 +5656,12 @@ class KiebordService : InputMethodService() {
             return
         }
         // A candidate produced by the previous layout must not
-        // commit cross-script after a switch. Learned/personal and
-        // raw-input candidates are the user's own, keep them.
-        if (!candidate.isLearned && candidate.text.trim() != candidate.rawInput &&
-            isStaleCrossScriptKey(activeLayout.id, candidate.text.trim())
+        // commit cross-script after a switch. Learned/personal get
+        // no bypass: a word learned on Bangla/Turkish/Arabic stayed
+        // tappable on English/math/symbols and committed there.
+        // Only the exact raw input the user just typed is exempt.
+        if (candidate.text.trim() != candidate.rawInput &&
+            isCrossScriptCandidate(activeLayout.id, candidate.text.trim())
         ) {
             clearLayoutBoundSuggestionState()
             updateSuggestions()
@@ -5429,7 +5710,8 @@ class KiebordService : InputMethodService() {
                 shiftState = ShiftState.UNSHIFTED
             }
             if (shouldInsertSpace) {
-                lastSpaceTapTime = SystemClock.uptimeMillis()
+                lastSpaceTapTime = 0L
+                lastAutoSpacePunctuationTime = SystemClock.uptimeMillis()
             }
             updateSuggestions()
             return
@@ -5446,7 +5728,10 @@ class KiebordService : InputMethodService() {
             // stale state just commits the alternative at the cursor.
             deleteGestureWordIfStillBeforeCursor(ic)
             ic.commitText(textToCommit, 1)
-            if (shouldInsertSpace) lastSpaceTapTime = SystemClock.uptimeMillis()
+            if (shouldInsertSpace) {
+                lastSpaceTapTime = 0L
+                lastAutoSpacePunctuationTime = SystemClock.uptimeMillis()
+            }
             updateSuggestions()
             return
         }
@@ -5496,7 +5781,8 @@ class KiebordService : InputMethodService() {
             shiftState = ShiftState.UNSHIFTED
         }
         if (shouldInsertSpace) {
-            lastSpaceTapTime = SystemClock.uptimeMillis()
+            lastSpaceTapTime = 0L
+            lastAutoSpacePunctuationTime = SystemClock.uptimeMillis()
         }
         updateSuggestions()
     }
@@ -5574,7 +5860,11 @@ class KiebordService : InputMethodService() {
             else -> LanguageSuggestionConfig(
                 dictLang = lang,
                 cleanPrefix = { it },
-                isValidCandidate = { true }
+                // tr/ar/math/custom: dictionary words from another
+                // script are stale, not candidates for this layout.
+                isValidCandidate = {
+                    !isCrossScriptCandidate(layout.id, it.trim())
+                }
             )
         }
     }
@@ -5585,10 +5875,15 @@ class KiebordService : InputMethodService() {
         val isEnglish = isEnglishLayout()
         return candidates.filter { cand ->
             val text = cand.text
-            if (cand.isLearned) {
+            // Learned/personal candidates are filtered like any
+            // other (all layouts incl. tr/ar/math/symbols): the
+            // isLearned bypass let cross-script words through.
+            if (cand.rawInput != null && cand.text == cand.rawInput &&
+                !isCrossScriptCandidate(activeLayout.id, text.trim())
+            ) {
                 true
-            } else if (cand.rawInput != null && cand.text == cand.rawInput) {
-                true
+            } else if (isCrossScriptCandidate(activeLayout.id, text.trim())) {
+                false
             } else {
                 when {
                     isBangla -> !containsLatinText(text)
@@ -5704,7 +5999,8 @@ class KiebordService : InputMethodService() {
                         shiftState = ShiftState.UNSHIFTED
                     }
                     if (shouldInsertSpace) {
-                        lastSpaceTapTime = SystemClock.uptimeMillis()
+                        lastSpaceTapTime = 0L
+                        lastAutoSpacePunctuationTime = SystemClock.uptimeMillis()
                     }
 
                     // Suggestion strip off: commit the word only, do

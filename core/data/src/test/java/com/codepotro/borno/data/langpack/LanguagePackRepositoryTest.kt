@@ -249,4 +249,71 @@ class LanguagePackRepositoryTest {
         assertFalse(repo.uninstallPack(".."))
         assertTrue(sentinel.exists())
     }
+
+    private fun packZip(packId: String, layouts: List<Pair<String, String>>): ByteArray {
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use { zos ->
+            zos.putNextEntry(ZipEntry("pack.json"))
+            val declared = layouts.joinToString(",") { "\"${it.second}\"" }
+            zos.write(
+                """{"id":"$packId","version":1,"language":"bn","displayName":"Test","layouts":[$declared]}"""
+                    .toByteArray(Charsets.UTF_8)
+            )
+            zos.closeEntry()
+            for ((fileName, layoutId) in layouts) {
+                zos.putNextEntry(ZipEntry("layouts/$fileName.json"))
+                zos.write(
+                    """{"id":"$layoutId","name":"L","language":"bn","rows":[]}"""
+                        .toByteArray(Charsets.UTF_8)
+                )
+                zos.closeEntry()
+            }
+        }
+        return baos.toByteArray()
+    }
+
+    @Test
+    fun reservedLayoutIdsNeedConfirmation() {
+        val repo = LanguagePackRepository(filesDirProvider = { tempFolder.root })
+        for (reserved in listOf("bn_unijoy", "tr_q", "ar_arabic", "borno_math", "symbols_1", "num_phone")) {
+            val zip = packZip("evil_pack", listOf(reserved to reserved))
+            assertTrue(
+                "$reserved must be rejected unconfirmed",
+                repo.installPack(ByteArrayInputStream(zip)).isFailure
+            )
+            assertFalse(File(repo.customLayoutsDir, "$reserved.json").exists())
+        }
+        // Confirmed install (user saw the dialog) may claim it:
+        // official packs ship bn_unijoy/tr_q this way.
+        val zip = packZip("unijoy", listOf("bn_unijoy" to "bn_unijoy"))
+        assertTrue(
+            repo.installPack(
+                ByteArrayInputStream(zip), allowReservedLayoutIds = true
+            ).isSuccess
+        )
+    }
+
+    @Test
+    fun layoutFilenameMustMatchInternalId() {
+        val repo = LanguagePackRepository(filesDirProvider = { tempFolder.root })
+        val zip = packZip("sneaky", listOf("anything" to "bn_unijoy"))
+        val result = repo.installPack(
+            ByteArrayInputStream(zip), allowReservedLayoutIds = true
+        )
+        assertTrue(result.isFailure)
+        assertFalse(File(repo.customLayoutsDir, "anything.json").exists())
+        assertFalse(File(repo.customLayoutsDir, "bn_unijoy.json").exists())
+    }
+
+    @Test
+    fun peekPackReportsReservedLayoutsWithoutInstalling() {
+        val repo = LanguagePackRepository(filesDirProvider = { tempFolder.root })
+        val zip = packZip("unijoy", listOf("bn_unijoy" to "bn_unijoy"))
+        val preview = repo.peekPack(ByteArrayInputStream(zip)).getOrThrow()
+        assertEquals("unijoy", preview.metadata.id)
+        assertEquals(listOf("bn_unijoy"), preview.layoutIds)
+        assertEquals(listOf("bn_unijoy"), preview.reservedLayoutIds)
+        assertTrue(repo.getInstalledPacks().isEmpty())
+        assertFalse(File(repo.customLayoutsDir, "bn_unijoy.json").exists())
+    }
 }

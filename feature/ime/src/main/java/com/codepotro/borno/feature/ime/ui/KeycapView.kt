@@ -131,18 +131,89 @@ internal fun isStaleCrossScriptKey(activeLayoutId: String, text: String): Boolea
     val hasArabicLetter = text.any { c ->
         (c in '\u0621'..'\u064A' || c in '\u066E'..'\u06D3') && c != '\uFDFa'
     }
-    val hasLatinLetter = text.any { c -> c in 'a'..'z' || c in 'A'..'Z' }
+    // Turkish-specific letters are Latin Extended, not a-z: a stale
+    // Turkish candidate/key (\u011f/\u015f/\u0131/\u0130) slipped
+    // past the a-z check into English/Bangla/Arabic/math layouts.
+    // \u00e7/\u00f6/\u00fc stay allowed on English (loanwords).
+    val hasTurkishLetter = text.any { c ->
+        c == '\u011F' || c == '\u011E' || c == '\u015F' || c == '\u015E' ||
+            c == '\u0131' || c == '\u0130'
+    }
+    val hasLatinLetter = text.any { c -> c in 'a'..'z' || c in 'A'..'Z' } || hasTurkishLetter
     return when {
-        activeLayoutId == "en_qwerty" || activeLayoutId.startsWith("tr_") ->
+        activeLayoutId == "en_qwerty" ->
+            hasBengaliLetter || hasArabicLetter || hasTurkishLetter
+        activeLayoutId.startsWith("tr_") ->
             hasBengaliLetter || hasArabicLetter
-        activeLayoutId == "ar_arabic" -> hasBengaliLetter
+        // Arabic layout has no Latin keys: a stale Latin/Turkish
+        // learned word must not commit there either.
+        activeLayoutId == "ar_arabic" || activeLayoutId.startsWith("ar_") ->
+            hasBengaliLetter || hasLatinLetter
         activeLayoutId in setOf(
             "bn_national", "bn_national_2004", "bn_probhat", "bn_easy",
             "bn_unijoy", "bn_inscript", "bn_inscript_borno", "bn_akkhor"
         ) -> hasLatinLetter || hasArabicLetter
-        activeLayoutId.startsWith("bn_") -> hasArabicLetter
+        activeLayoutId.startsWith("bn_") -> hasArabicLetter || hasTurkishLetter
         else -> false
     }
+}
+
+/**
+ * Candidate (suggestion/learned/personal/next-word/gesture) guard:
+ * stricter than the key guard. Learned/personal words get NO bypass
+ * (a word learned on one layout stayed tappable after switching and
+ * committed cross-script), and layouts with no word candidates of
+ * their own (symbols/number/math) drop letter candidates from the
+ * previous alpha layout. Math keeps Latin/Greek variables, so only
+ * Bengali/Arabic/Turkish-specific letters are stale there. Custom
+ * layouts keep the key guard's verdict (script unknown).
+ */
+internal fun isCrossScriptCandidate(activeLayoutId: String, text: String): Boolean {
+    if (text.isEmpty()) return false
+    if (isStaleCrossScriptKey(activeLayoutId, text)) return true
+    val hasBengaliLetter = text.any { c ->
+        c in '\u0980'..'\u09FF' && c !in '\u09E6'..'\u09EF' && c != '\u09F3' && c != '\u0983'
+    }
+    val hasArabicLetter = text.any { c ->
+        (c in '\u0621'..'\u064A' || c in '\u066E'..'\u06D3') && c != '\uFDFa'
+    }
+    val hasTurkishLetter = text.any { c ->
+        c == '\u011F' || c == '\u011E' || c == '\u015F' || c == '\u015E' ||
+            c == '\u0131' || c == '\u0130'
+    }
+    val hasLetter = text.any { it.isLetter() }
+    return when {
+        activeLayoutId == "borno_math" ->
+            hasBengaliLetter || hasArabicLetter || hasTurkishLetter
+        activeLayoutId.startsWith("symbols") || activeLayoutId.startsWith("num_") ||
+            activeLayoutId.endsWith("_symbols") || activeLayoutId.endsWith("_symbols_more") ->
+            hasLetter
+        else -> false
+    }
+}
+
+/**
+ * Freeze a captured CHARACTER key's content at touch-down: the
+ * service resolves textToCommit with the shift state at RELEASE, so
+ * the other thumb toggling Shift/Caps (or auto-cap firing) while a
+ * finger was down committed a different character than the keycap
+ * showed when pressed. Encoding the captured text/more-keys/flick
+ * into both shift slots makes every downstream resolver (service,
+ * translator source, emoji-search query) commit what was pressed.
+ */
+internal fun capturedKeyContent(key: KeyDef, capturedShift: ShiftState): KeyDef {
+    if (key.type != KeyType.CHARACTER) return key
+    val text = key.textToCommit(capturedShift)
+    val more = key.moreKeys(capturedShift)
+    val flick = key.flickUp(capturedShift)
+    return key.copy(
+        commitText = text,
+        shiftedCommitText = text,
+        moreKeys = more,
+        shiftedMoreKeys = more,
+        flickUp = flick,
+        shiftedFlickUp = flick
+    )
 }
 
 @Composable
@@ -308,6 +379,7 @@ fun KeycapView(
                             down.consume()
                             val initialKey = currentKey.value
                             val initialLayoutId = currentLayoutId.value
+                            val initialShiftState = currentShiftState.value
                             val initialDownPos = down.position
                             isPressed = true
                             isMoreKeysActive = false
@@ -367,9 +439,10 @@ fun KeycapView(
                                 }
                                 val coords = keyCoordinates
                                 isLongPressTriggered = true
-                                val activeShift = currentShiftState.value
+                                // More-keys of the shift state the finger
+                                // pressed under, not a later toggle.
                                 val activeMoreKeys = initialKey.moreKeys(
-                                    activeShift,
+                                    initialShiftState,
                                     includePrimaryShortcuts = currentLongPressPrimaryShortcutsEnabled.value,
                                     primaryShortcutsSecondary = currentLongPressPrimaryShortcutsSecondary.value
                                 )
@@ -393,7 +466,9 @@ fun KeycapView(
                                     isMoreKeysActive = true
                                     currentOnShowMoreKeys.value(initialKey.copy(moreKeys = activeMoreKeys), coords)
                                 } else {
-                                    currentOnLongPress.value(initialKey)
+                                    currentOnLongPress.value(
+                                        capturedKeyContent(initialKey, initialShiftState)
+                                    )
                                 }
                             }
 
@@ -463,7 +538,9 @@ fun KeycapView(
                                     // Handled during long-press, do NOT emit tap on release
                                 } else {
                                     change.consume()
-                                    currentOnTap.value(initialKey)
+                                    currentOnTap.value(
+                                        capturedKeyContent(initialKey, initialShiftState)
+                                    )
                                 }
                                 break
                             }

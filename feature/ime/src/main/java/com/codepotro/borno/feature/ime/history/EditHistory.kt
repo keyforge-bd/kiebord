@@ -181,6 +181,26 @@ class EditHistory(
         internal const val MAX_REPLACE_SIDE = 300
 
         /**
+         * Undo is valid only where the op actually happened: text
+         * before the cursor must end with context + inserted (empty
+         * context = edit at document start, so nothing may precede
+         * the inserted text). Inserted-text-only matching deleted
+         * the same word at a different place after raw/external
+         * edits or an editor switch.
+         */
+        fun contextValidForUndo(op: Op, textBeforeCursor: String?): Boolean {
+            val before = textBeforeCursor ?: return false
+            if (op.contextBefore.isEmpty()) return before == op.inserted
+            return before.endsWith(op.contextBefore + op.inserted)
+        }
+
+        fun contextValidForRedo(op: Op, textBeforeCursor: String?): Boolean {
+            val before = textBeforeCursor ?: return false
+            if (op.contextBefore.isEmpty()) return before == op.deleted
+            return before.endsWith(op.contextBefore + op.deleted)
+        }
+
+        /**
          * Diffs two editor snapshots (text around the cursor, before and
          * after one edit) into an [Op] via common prefix/suffix.
          * Returns null when nothing changed.

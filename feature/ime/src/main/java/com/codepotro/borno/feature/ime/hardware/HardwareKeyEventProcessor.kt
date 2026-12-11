@@ -54,6 +54,12 @@ interface HardwareImeHost {
      *  suggestions off): Tab/Enter/Alt+1-9 must not act on candidates
      *  the user cannot see. */
     val isHardwareCandidateUiVisible: Boolean get() = true
+    /** True while translator/emoji-search/a panel owns input:
+     *  hardware keys route to that surface, never the editor. */
+    val isHardwareInputIsolated: Boolean get() = false
+    /** Route one isolated key ("CHAR"/"SPACE"/"DELETE"/"ENTER",
+     *  text for CHAR). True = consumed by the surface. */
+    fun handleHardwareIsolatedKey(action: String, text: String): Boolean = false
 
     fun isPasswordOrNullInput(): Boolean
     fun isDirectCommitEditor(): Boolean
@@ -141,6 +147,40 @@ class HardwareKeyEventProcessor(
         if (isModifierOrSystemKey(keyCode)) return false
 
         if (host.isPasswordOrNullInput()) return false
+
+        if (host.isHardwareInputIsolated) {
+            // Translator/emoji-search/panel open: hardware typing
+            // must not land in the editor behind the surface.
+            // Layout-switch shortcut above still works; modifier
+            // combos pass through to the app.
+            if (input.isCtrlPressed || input.isAltPressed || input.isMetaPressed) {
+                return false
+            }
+            val action = when (keyCode) {
+                KeyEvent.KEYCODE_DEL -> "DELETE" to ""
+                KeyEvent.KEYCODE_SPACE -> "SPACE" to " "
+                KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "ENTER" to ""
+                KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_TAB,
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> return false
+                else -> {
+                    val mapped = HardwareKeyMapper.mapKey(
+                        layout = host.activeLayout,
+                        input = input,
+                        isTransliterationLayout = host.isTransliterationLayout,
+                        isM17nLayout = host.isM17nLayout,
+                        isPrecededByDigit = host.isPrecededByDigit(),
+                        banglaDigits = host.hardwareBanglaDigits
+                    ) ?: return true // swallow unmapped (BornoEasy Latin)
+                    "CHAR" to mapped
+                }
+            }
+            if (host.handleHardwareIsolatedKey(action.first, action.second)) {
+                consumedKeys.add(keyCode)
+                return true
+            }
+            return true // surface owns input; never fall through
+        }
 
         val candidateSelectionActive = host.hardwareCandidateSelection &&
             host.isHardwareCandidateUiVisible &&
@@ -308,7 +348,19 @@ class HardwareKeyEventProcessor(
             isM17nLayout = host.isM17nLayout,
             isPrecededByDigit = host.isPrecededByDigit(),
             banglaDigits = host.hardwareBanglaDigits
-        ) ?: return false
+        ) ?: run {
+            // BornoEasy has no Latin keys: mapper returns null for
+            // letters, which used to pass the raw Latin key event
+            // to the app. Consume it instead.
+            if (com.codepotro.borno.data.layout.PredefinedLayouts
+                    .isBornoEasy(host.activeLayout.id) &&
+                input.unicodeChar >= 0x20
+            ) {
+                consumedKeys.add(keyCode)
+                return true
+            }
+            return false
+        }
 
         host.clearHardwareCandidateSelection()
         host.handleHardwareCharacter(mapped)

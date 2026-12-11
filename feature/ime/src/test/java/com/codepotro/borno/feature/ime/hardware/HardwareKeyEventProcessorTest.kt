@@ -37,6 +37,12 @@ class HardwareKeyEventProcessorTest {
         override var hardwareCandidateSelection: Boolean = true
         override var hardwareDoubleSpacePeriod: Boolean = true
         override var isHardwareCandidateUiVisible: Boolean = true
+        override var isHardwareInputIsolated: Boolean = false
+        val isolatedKeys = mutableListOf<Pair<String, String>>()
+        override fun handleHardwareIsolatedKey(action: String, text: String): Boolean {
+            isolatedKeys.add(action to text)
+            return true
+        }
 
         var candidateCount = 0
         var candidateIndex = -1
@@ -391,5 +397,39 @@ class HardwareKeyEventProcessorTest {
         val processor = HardwareKeyEventProcessor(host)
         assertFalse(processor.onKeyDown(key(KeyEvent.KEYCODE_DPAD_LEFT)))
         assertEquals(-1, host.candidateIndex)
+    }
+
+    @Test
+    fun isolatedSurfaceRoutesHardwareKeysAwayFromEditor() {
+        val host = FakeHost().apply { isHardwareInputIsolated = true }
+        val processor = HardwareKeyEventProcessor(host)
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_A, 'a')))
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_SPACE, ' ')))
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_DEL)))
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_ENTER)))
+        assertEquals(
+            listOf("CHAR" to "a", "SPACE" to " ", "DELETE" to "", "ENTER" to ""),
+            host.isolatedKeys
+        )
+        assertTrue(host.typedChars.isEmpty())
+        assertEquals(0, host.spacesHandled)
+        assertEquals(0, host.backspacesHandled)
+        // Layout switch still works while isolated.
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_SPACE, ' ', ctrl = true)))
+        assertEquals(1, host.switchLayoutCalls)
+    }
+
+    @Test
+    fun bornoEasyHardwareLatinIsConsumedNotRaw() {
+        val host = FakeHost(
+            activeLayout = PredefinedLayouts.BengaliBornoEasy,
+            isTransliterationLayout = false
+        )
+        val processor = HardwareKeyEventProcessor(host)
+        // Letter keys map to null on BornoEasy; they must be
+        // consumed, not passed raw to the app.
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_A, 'a')))
+        assertTrue(processor.onKeyDown(key(KeyEvent.KEYCODE_Z, 'z')))
+        assertTrue(host.typedChars.isEmpty())
     }
 }

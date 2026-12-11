@@ -140,4 +140,24 @@ class EditHistoryTest {
         assertFalse(h.canUndo)
         assertFalse(h.canRedo)
     }
+
+    @Test
+    fun undoContextMustMatchFullContext() {
+        val op = EditHistory.Op(deleted = "old", inserted = "new", contextBefore = "say ")
+        assertTrue(EditHistory.contextValidForUndo(op, "say new"))
+        // Same inserted word, different place: not this op.
+        assertFalse(EditHistory.contextValidForUndo(op, "other new"))
+        assertFalse(EditHistory.contextValidForUndo(op, "new"))
+        assertFalse(EditHistory.contextValidForUndo(op, null))
+        assertTrue(EditHistory.contextValidForRedo(op, "say old"))
+        assertFalse(EditHistory.contextValidForRedo(op, "other old"))
+    }
+
+    @Test
+    fun undoAtDocumentStartRequiresNothingBefore() {
+        val op = EditHistory.Op(deleted = "", inserted = "hi", contextBefore = "")
+        assertTrue(EditHistory.contextValidForUndo(op, "hi"))
+        assertFalse(EditHistory.contextValidForUndo(op, "xhi"))
+        assertFalse(EditHistory.contextValidForUndo(op, ""))
+    }
 }

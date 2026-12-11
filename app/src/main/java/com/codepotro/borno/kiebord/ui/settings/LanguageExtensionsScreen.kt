@@ -80,6 +80,12 @@ fun LanguageExtensionsScreen(
     var activeDownloadPackId by remember { mutableStateOf<String?>(null) }
     var downloadProgress by remember { mutableFloatStateOf(0f) }
     var packToDelete by remember { mutableStateOf<LanguagePackMetadata?>(null) }
+    // Sideloaded .bornolang: peek first, install only after the
+    // user confirms what it claims (name/id/layouts, incl. any
+    // reserved layout ids it would overwrite).
+    var pendingPackConfirm by remember {
+        mutableStateOf<Pair<Uri, LanguagePackRepository.PackPreview>?>(null)
+    }
     var packForInfo by remember { mutableStateOf<LanguagePackMetadata?>(null) }
     var refreshTrigger by remember { mutableStateOf(0) }
 
@@ -89,24 +95,27 @@ fun LanguageExtensionsScreen(
         }
     }
 
-    LaunchedEffect(pendingImportUri) {
-        val uri = pendingImportUri ?: return@LaunchedEffect
+    fun requestPackInstall(uri: Uri) {
         scope.launch {
-            val installResult = withContext(Dispatchers.IO) {
+            val previewResult = withContext(Dispatchers.IO) {
                 runCatching {
                     context.contentResolver.openInputStream(uri)?.use { stream ->
-                        repository.installPack(stream).getOrThrow()
+                        repository.peekPack(stream).getOrThrow()
                     } ?: error("Failed to open file stream")
                 }
             }
-            installResult.onSuccess { meta ->
-                Toast.makeText(context, "${meta.displayName} installed successfully", Toast.LENGTH_SHORT).show()
-                refreshTrigger++
+            previewResult.onSuccess { preview ->
+                pendingPackConfirm = uri to preview
             }.onFailure { err ->
                 Toast.makeText(context, "Install failed: ${err.message}", Toast.LENGTH_LONG).show()
             }
-            onClearPendingImportUri()
         }
+    }
+
+    LaunchedEffect(pendingImportUri) {
+        val uri = pendingImportUri ?: return@LaunchedEffect
+        requestPackInstall(uri)
+        onClearPendingImportUri()
     }
 
     LaunchedEffect(Unit) {
@@ -119,23 +128,82 @@ fun LanguageExtensionsScreen(
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val installResult = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openInputStream(uri)?.use { stream ->
-                            repository.installPack(stream).getOrThrow()
-                        } ?: error("Failed to open file stream")
+        if (uri != null) requestPackInstall(uri)
+    }
+
+    if (pendingPackConfirm != null) {
+        val (confirmUri, preview) = pendingPackConfirm!!
+        val meta = preview.metadata
+        AlertDialog(
+            onDismissRequest = { pendingPackConfirm = null },
+            containerColor = colors.dialogBackground,
+            title = {
+                Text(
+                    text = "Install ${meta.displayName}?",
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = buildString {
+                        append("Pack id: ${meta.id} (v${meta.version})\n")
+                        append("Language: ${meta.language}\n")
+                        if (meta.author.isNotBlank()) append("Author: ${meta.author}\n")
+                        append("Layouts: ${preview.layoutIds.joinToString(", ").ifEmpty { "none" }}")
+                        if (preview.reservedLayoutIds.isNotEmpty()) {
+                            append(
+                                "\n\nThis pack replaces built-in layout(s): " +
+                                    preview.reservedLayoutIds.joinToString(", ") +
+                                    ". Only install it if you trust where it came from."
+                            )
+                        }
+                    },
+                    color = colors.textSecondary,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingPackConfirm = null
+                        scope.launch {
+                            val installResult = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    context.contentResolver.openInputStream(confirmUri)?.use { stream ->
+                                        repository.installPack(
+                                            stream,
+                                            allowReservedLayoutIds = true
+                                        ).getOrThrow()
+                                    } ?: error("Failed to open file stream")
+                                }
+                            }
+                            installResult.onSuccess { installed ->
+                                Toast.makeText(
+                                    context,
+                                    "${installed.displayName} installed successfully",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                refreshTrigger++
+                            }.onFailure { err ->
+                                Toast.makeText(
+                                    context,
+                                    "Install failed: ${err.message}",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
                     }
+                ) {
+                    Text("Install", color = colors.accent)
                 }
-                installResult.onSuccess { meta ->
-                    Toast.makeText(context, "${meta.displayName} installed successfully", Toast.LENGTH_SHORT).show()
-                    refreshTrigger++
-                }.onFailure { err ->
-                    Toast.makeText(context, "Install failed: ${err.message}", Toast.LENGTH_LONG).show()
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPackConfirm = null }) {
+                    Text("Cancel", color = colors.textSecondary)
                 }
             }
-        }
+        )
     }
 
     if (packToDelete != null) {

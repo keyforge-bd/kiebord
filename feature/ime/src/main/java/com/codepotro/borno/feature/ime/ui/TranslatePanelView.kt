@@ -343,6 +343,13 @@ fun TranslateHeaderView(
     }
     val currentPair by rememberUpdatedState(effectivePair)
     val currentInput by rememberUpdatedState(input)
+    // Async translation (ML Kit callback / cloud coroutine) belongs
+    // to the editor session it started in: a result completing
+    // after switching field must not land in the new editor (incl.
+    // password/incognito, where composing is blocked entirely).
+    val currentSession by rememberUpdatedState(sessionKey)
+    val sensitiveEditor = isPasswordField || isIncognitoMode
+    val currentSensitive by rememberUpdatedState(sensitiveEditor)
     // Keyboard layout must match the source language (Bangla source = Bangla typing).
     // Auto: never force a layout switch — user types Bangla (Avro display
     // is Bangla script) or English on whichever layout they are on.
@@ -423,8 +430,10 @@ fun TranslateHeaderView(
     }
 
     fun mlKitTranslate(text: String, fallbackNote: String = "", appliedKey: String = text) {
+        if (sensitiveEditor) return
         val client = translator
         val pair = effectivePair
+        val requestSession = sessionKey
         if (client == null) {
             output = text; outputFor = appliedKey; status = fallbackNote; busy = false; return
         }
@@ -435,7 +444,8 @@ fun TranslateHeaderView(
                 // pair must not land in the send box after a pair change
                 // with unchanged input. Error status (offline/cloud) is
                 // not erased by the on-device result arriving after it.
-                if (currentInput.trim() == text && currentPair == pair && geminiAppliedFor != appliedKey) {
+                if (currentSession == requestSession && !currentSensitive &&
+                    currentInput.trim() == text && currentPair == pair && geminiAppliedFor != appliedKey) {
                     output = result; outputFor = appliedKey
                     if (fallbackNote.isNotEmpty() || status.isEmpty()) status = fallbackNote
                     busy = false
@@ -444,13 +454,15 @@ fun TranslateHeaderView(
             .addOnFailureListener { e ->
                 // Same guard as success: a slow ML Kit failure must not
                 // stamp "on-device result shown" over a cloud/cache result.
-                if (currentInput.trim() == text && currentPair == pair && geminiAppliedFor != appliedKey) {
+                if (currentSession == requestSession && !currentSensitive &&
+                    currentInput.trim() == text && currentPair == pair && geminiAppliedFor != appliedKey) {
                     status = "No translation found \u2014 on-device result shown"
                     busy = false
                 }
             }
         } catch (_: Throwable) {
-            if (currentInput.trim() == text && currentPair == pair && geminiAppliedFor != appliedKey) {
+            if (currentSession == requestSession && !currentSensitive &&
+                currentInput.trim() == text && currentPair == pair && geminiAppliedFor != appliedKey) {
                 status = "No translation found \u2014 on-device result shown"; busy = false
             }
         }
@@ -480,6 +492,13 @@ fun TranslateHeaderView(
     }
 
     LaunchedEffect(input, effectiveSource, effectiveTarget, engine, appliedMode, regenCounter, isPasswordField, isIncognitoMode) {
+        val requestSession = sessionKey
+        if (sensitiveEditor) {
+            // No translation/composing into password/incognito.
+            output = ""; outputFor = ""; busy = false
+            geminiState = GeminiIndicatorState.Idle
+            return@LaunchedEffect
+        }
         // Only the logo-tap run bypasses cache/debounce; later typing
         // keeps the quota saver.
         val isRegen = regenCounter != consumedRegen
@@ -580,6 +599,7 @@ fun TranslateHeaderView(
         // Logo-tap regenerate: immediate, no debounce.
         if (!isRegen) delay(if (input.lastOrNull() in listOf(' ', '.', '!', '?', '।', ',') || text.lastOrNull() in listOf('.', '!', '?', '।', ',')) 450 else 900)
         if (currentInput.trim() != text) return@LaunchedEffect
+        if (currentSession != requestSession || currentSensitive) return@LaunchedEffect
         busy = true
         val geminiT0 = System.currentTimeMillis()
         var resultCacheKey = providerCacheKey
@@ -602,7 +622,8 @@ fun TranslateHeaderView(
                     if (effectiveEngine == "groq") GeminiKeyStore.load(context)
                     else com.codepotro.borno.data.GroqKeyStore.load(context)
                 }
-                if (!otherKey.isNullOrBlank() && currentInput.trim() == text) {
+                if (!otherKey.isNullOrBlank() && currentInput.trim() == text &&
+                    currentSession == requestSession && !currentSensitive) {
                     activeProvider = if (effectiveEngine == "groq") "gemini" else "groq"
                     geminiState = GeminiIndicatorState.Working
                     val fb = if (effectiveEngine == "groq")
@@ -622,6 +643,10 @@ fun TranslateHeaderView(
             } catch (_: Throwable) {}
         }
         if (currentInput.trim() != text) return@LaunchedEffect
+        if (currentSession != requestSession || currentSensitive) {
+            busy = false
+            return@LaunchedEffect
+        }
         busy = false
         com.codepotro.borno.data.DebugLog.log(context,
             "$effectiveEngine model=$providerModel mode=$appliedMode " +
@@ -668,8 +693,9 @@ fun TranslateHeaderView(
     // (sessionKey, text): the same output must be re-sent once into a
     // NEW editor session, so dedupe is per session, not per text alone.
     var lastComposingSent by remember { mutableStateOf<Pair<Int, String>?>(null) }
-    LaunchedEffect(output, sessionKey) {
+    LaunchedEffect(output, sessionKey, sensitiveEditor) {
         if (composingClosed) return@LaunchedEffect
+        if (sensitiveEditor) return@LaunchedEffect
         // Initial empty output: sending setComposingText("") here erased
         // the editor's uncommitted composing word on translator open.
         // Empty only clears a translation we previously sent.
@@ -680,6 +706,7 @@ fun TranslateHeaderView(
     }
 
     fun confirm() {
+        if (sensitiveEditor) return
         // Enter commits the translated text and clears the source, but the
         // translator STAYS OPEN for the next line. Only X closes it.
         // Stale output (source edited, new translation pending) never
