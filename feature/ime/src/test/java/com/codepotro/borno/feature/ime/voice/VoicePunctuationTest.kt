@@ -1386,7 +1386,7 @@ class VoicePunctuationTest {
         assertEquals(
             "আমি বাজারে গেলাম, তারপর বাড়ি ফিরলাম?",
             VoiceSessionTracker.mergeRecheckMarks(
-                "আমি বাজারে গেলাম, তারপর বাড়ি ফিরলাম।",
+                "আমি আজ, বাজারে গেলাম।",
                 "আমি বাজারে গেলাম তারপর বাড়ি ফিরলাম?"
             )
         )
@@ -1495,6 +1495,74 @@ class VoicePunctuationTest {
             "আগের লেখা, ভুল চিহ্ন? তুমি কোথায় থাকো? ",
             editor
         )
+    }
+
+    // User 2026-12-11: on-device recheck mone hoy kortese na.
+    // Cause: re-running the same model on the same raw text is
+    // a deterministic no-op, and a recognizer-supplied terminal
+    // mark skipped the model entirely both times, so a wrong
+    // recognizer comma could never be removed. Re-check now
+    // strips the marks and re-punctuates the bare words, fresh
+    // marks winning.
+    @Test
+    fun providerIconRecheckStripsRecognizerMarks() {
+        var modelCalls = 0
+        val tracker = VoiceSessionTracker(
+            modelPunctuator = { raw ->
+                modelCalls++
+                raw.replace("গেলাম", "গেলাম!")
+            },
+            punctuationModeProvider = { VoicePunctuationMode.YELLOW }
+        )
+        var editor = ""
+        fun apply(edit: VoiceTextEdit?) {
+            if (edit == null || edit.isNoOp) return
+            editor = editor.dropLast(edit.deleteBeforeCursor) +
+                edit.textToInsert
+        }
+        // Google supplied a wrong comma + dari: the model is
+        // skipped on the final, wrong comma lands in the editor.
+        apply(tracker.onFinalResult(
+            "আমি আজ, বাজারে গেলাম।",
+            { editor.takeLast(it) }
+        ))
+        assertEquals(0, modelCalls)
+        assertEquals(
+            "আমি আজ, বাজারে গেলাম। ", editor
+        )
+        // Icon tap: marks stripped, model decides from bare
+        // words, wrong comma gone, model's mark lands.
+        val snapshot = tracker.recheckSnapshot()!!
+        val candidate = tracker.onDeviceRecheckCandidate(
+            snapshot, VoicePunctuationMode.YELLOW
+        )!!
+        assertTrue(modelCalls > 0)
+        assertEquals(
+            "আমি আজ বাজারে গেলাম!", candidate
+        )
+        apply(tracker.reviseFinalRange(
+            0, snapshot.endIndex, candidate,
+            { editor.takeLast(it) }
+        ))
+        assertEquals(
+            "আমি আজ বাজারে গেলাম! ", editor
+        )
+        // Live partial only: no snapshot yet, but the tracker
+        // knows text is on screen for an honest status line.
+        val partialTracker = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.YELLOW }
+        )
+        var partialEditor = ""
+        val partialEdit = partialTracker.onPartialResult(
+            "আমি বাজারে", { partialEditor.takeLast(it) }
+        )
+        if (!partialEdit.isNoOp) {
+            partialEditor = partialEditor
+                .dropLast(partialEdit.deleteBeforeCursor) +
+                partialEdit.textToInsert
+        }
+        assertEquals(null, partialTracker.recheckSnapshot())
+        assertTrue(partialTracker.hasLivePartial)
     }
 
     @Test

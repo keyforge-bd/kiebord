@@ -46,6 +46,17 @@ class BanglaPunctuationModel(context: Context) {
     @Volatile
     private var loading = false
 
+    /** Pack downloaded (Settings > Voice Typing). */
+    fun isPackInstalled(): Boolean =
+        PunctuationPack.isInstalled(appContext)
+
+    /** Session + vocab loaded: inference will actually run.
+     *  A provider-icon re-check waits briefly for this instead
+     *  of silently falling back to the pause rule while the
+     *  pack is still loading (that read as "recheck does
+     *  nothing" on device). */
+    fun isReady(): Boolean = session != null && vocab != null
+
     /** Loads the model on a background thread; safe to call repeatedly. */
     fun preload() {
         if (session != null || loading) return

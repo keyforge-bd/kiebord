@@ -222,33 +222,50 @@ class VoiceSessionTracker(
         )
     }
 
+    /** A live partial is on screen but no final has landed yet:
+     *  an icon tap then has nothing safe to re-check (the
+     *  recognizer overwrites partials), and the status line must
+     *  say that instead of "say something first". */
+    val hasLivePartial: Boolean
+        get() = sessionPartialText.isNotEmpty() ||
+            activeUtterance.isNotEmpty()
+
     /**
      * On-device re-check candidate for the WHOLE dictated session
-     * (provider-icon tap): Pause re-reads the grammar analysis;
-     * Yellow/KeyForge (and the Gemini-mode fallback) re-runs the
-     * model per raw segment — this also catches marks missed
-     * because the model pack was still loading when the final
-     * landed. Existing correct marks (pause commas) are merged
-     * in, never removed; the fresh terminal mark wins. Pure
-     * snapshot work, no tracker state touched, safe off the main
-     * thread. Null = nothing safe to apply (Google mode has no
-     * punctuation engine of ours to re-check with; quoted or
-     * word-changing candidates are rejected punctuation-only).
+     * (provider-icon tap). The marks already in the editor are
+     * STRIPPED from the raw segments first and the selected
+     * engine re-punctuates the bare words, fresh marks winning:
+     * re-running the same model on the same raw text that
+     * produced the current text is a deterministic no-op, and a
+     * recognizer-supplied terminal mark made
+     * [punctuateFinalHybrid] skip the model entirely both times
+     * — so the tap visibly did nothing on device (user
+     * 2026-12-11: on-device recheck mone hoy kortese na). Now a
+     * wrong recognizer comma/dari can actually be removed and
+     * the KeyForge model decides from the words alone; this
+     * also catches marks missed because the model pack was
+     * still loading when the final landed. Pause mode likewise
+     * re-derives from bare words instead of re-analysing the
+     * already-analysed text. Pure snapshot work, no tracker
+     * state touched, safe off the main thread. Null = nothing
+     * safe to apply (Google mode has no punctuation engine of
+     * ours to re-check with; quoted or word-changing candidates
+     * are rejected punctuation-only).
      */
     fun onDeviceRecheckCandidate(
         snapshot: VoiceRecheckSnapshot,
         mode: VoicePunctuationMode
     ): String? {
         if (mode == VoicePunctuationMode.GOOGLE) return null
+        val bareSegments = snapshot.rawSegments
+            .map { stripRecheckMarks(it) }
+            .filter { it.isNotBlank() }
+        if (bareSegments.isEmpty()) return null
         val fresh = when (mode) {
             VoicePunctuationMode.PAUSE ->
-                analyzeSession(snapshot.currentText, isFinal = true)
-            else -> {
-                val modelText = snapshot.rawSegments.joinToString(" ") {
-                    punctuateFinalHybrid(it, emptyList())
-                }
-                mergeRecheckMarks(snapshot.currentText, modelText)
-                    ?: modelText
+                analyzeSession(bareSegments.joinToString(" "), isFinal = true)
+            else -> bareSegments.joinToString(" ") {
+                punctuateFinalHybrid(it, emptyList())
             }
         }
         val candidate = analyzeSession(fresh, isFinal = true)
@@ -258,6 +275,15 @@ class VoiceSessionTracker(
             )
         }
     }
+
+    /** Bare words for a re-check: drop the marks the engine owns
+     *  (। , ? ! ; : and a sentence-final period; a decimal dot
+     *  between digits stays) so they are decided afresh. */
+    private fun stripRecheckMarks(text: String): String = text
+        .replace(Regex("[।,?!;:]+"), "")
+        .replace(Regex("(?<=\\S)\\.(?=\\s|$)"), "")
+        .replace(Regex("\\s+"), " ")
+        .trim()
 
     /**
      * Async Gemini revision of one already-committed final segment.

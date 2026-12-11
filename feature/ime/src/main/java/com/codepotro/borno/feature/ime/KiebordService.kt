@@ -1842,8 +1842,15 @@ class KiebordService : InputMethodService() {
         // recheck করতে হবে না, voice-টুকুই recheck করবে).
         val snapshot = voiceSessionTracker.recheckSnapshot()
         if (snapshot == null) {
+            // A live partial alone cannot be re-checked (the
+            // recognizer overwrites it); say so honestly instead
+            // of "say something first" while text is on screen.
             showVoicePunctuationStatus(
-                "আগে কিছু বলো — তারপর recheck"
+                if (voiceSessionTracker.hasLivePartial) {
+                    "কথা শেষ হলে recheck করো"
+                } else {
+                    "আগে কিছু বলো — তারপর recheck"
+                }
             )
             return
         }
@@ -1892,6 +1899,24 @@ class KiebordService : InputMethodService() {
         serviceScope.launch {
             try {
                 val candidate = withContext(Dispatchers.IO) {
+                    // KeyForge pack installed but still loading:
+                    // wait briefly so the re-check really runs
+                    // the model instead of silently falling back
+                    // to the pause rule (same result as before =
+                    // "recheck does nothing" on device).
+                    if (mode != VoicePunctuationMode.PAUSE &&
+                        banglaPunctuationModel.isPackInstalled() &&
+                        !banglaPunctuationModel.isReady()
+                    ) {
+                        banglaPunctuationModel.preload()
+                        var waitedMs = 0
+                        while (!banglaPunctuationModel.isReady() &&
+                            waitedMs < 3000
+                        ) {
+                            Thread.sleep(100)
+                            waitedMs += 100
+                        }
+                    }
                     voiceSessionTracker.onDeviceRecheckCandidate(
                         snapshot, mode
                     )
