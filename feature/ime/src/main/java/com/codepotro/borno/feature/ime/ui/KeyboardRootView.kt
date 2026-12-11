@@ -37,6 +37,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -4888,9 +4889,27 @@ private fun VoiceProviderIcon(
             onDismissRequest = { showChoices = false },
             properties = PopupProperties(focusable = true)
         ) {
+            // Slide in beautifully (user 2026-12-12): the two
+            // choice circles rise from the logo button and
+            // settle, one short ease-out, no spring.
+            val slide = remember { Animatable(0f) }
+            LaunchedEffect(Unit) {
+                slide.animateTo(
+                    1f,
+                    tween(200, easing = FastOutSlowInEasing)
+                )
+            }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
+                    .graphicsLayer {
+                        translationY = (1f - slide.value) *
+                            with(density) { 14.dp.toPx() }
+                        val scale = 0.85f + slide.value * 0.15f
+                        scaleX = scale
+                        scaleY = scale
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                    }
                     .shadow(8.dp, RoundedCornerShape(50))
                     .clip(RoundedCornerShape(50))
                     .background(circleBackground)

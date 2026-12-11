@@ -1780,7 +1780,8 @@ class KiebordService : InputMethodService() {
     /** Provider chosen in the long-press popup; persisted in
      *  the same preference Settings uses, so it stays always
      *  (user 2026-12-12). Default with no choice saved is the
-     *  on-device/mobile model (repository default Yellow/Pause). */
+     *  on-device/mobile model (repository default: model if
+     *  downloaded, otherwise Google speech punctuation). */
     private fun voiceProviderChoice(): String = when (
         preferencesState.voicePunctuationMode
     ) {
@@ -1796,10 +1797,13 @@ class KiebordService : InputMethodService() {
         val mode = when (choice) {
             "gemini" -> KiebordPreferences.VOICE_PUNCTUATION_GEMINI
             "groq" -> KiebordPreferences.VOICE_PUNCTUATION_GROQ
+            // On-device choice: the mobile model when downloaded;
+            // if it is not downloaded, Google speech punctuation
+            // runs instead (user 2026-12-12).
             else -> if (banglaPunctuationModel.isPackInstalled()) {
                 KiebordPreferences.VOICE_PUNCTUATION_YELLOW
             } else {
-                KiebordPreferences.VOICE_PUNCTUATION_PAUSE
+                KiebordPreferences.VOICE_PUNCTUATION_GOOGLE
             }
         }
         // Optimistic local state so the icon switches at once;
@@ -1823,7 +1827,9 @@ class KiebordService : InputMethodService() {
                 else -> "On-device model select করা হয়েছে"
             }
         )
-        if (mode != KiebordPreferences.VOICE_PUNCTUATION_PAUSE) {
+        if (mode != KiebordPreferences.VOICE_PUNCTUATION_PAUSE &&
+            mode != KiebordPreferences.VOICE_PUNCTUATION_GOOGLE
+        ) {
             banglaPunctuationModel.preload()
             englishPunctuationModel.preload()
         }

@@ -200,13 +200,14 @@ fun VoiceTypingScreen(
             withContext(Dispatchers.IO) { PunctuationPack.delete(context) }
             punctInstalled = false
             punctError = false
-            // Yellow cannot run without its model: fall back to the
-            // pause rule instead of leaving a dead selection.
+            // Yellow cannot run without its model: fall back to
+            // Google speech punctuation (user 2026-12-12) instead
+            // of leaving a dead selection.
             if (latestPunctuationMode ==
                 KiebordPreferences.VOICE_PUNCTUATION_YELLOW
             ) {
                 onUpdateVoicePunctuationMode(
-                    KiebordPreferences.VOICE_PUNCTUATION_PAUSE
+                    KiebordPreferences.VOICE_PUNCTUATION_GOOGLE
                 )
             }
         }

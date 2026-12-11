@@ -40,10 +40,13 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         val setupCompleted = isSetupCompletedSync()
         return KiebordPreferences(
             setupCompleted = setupCompleted,
+            // Default is the on-device/mobile model; if it is
+            // not downloaded, Google speech punctuation runs
+            // (user 2026-12-12).
             voicePunctuationMode = if (PunctuationPack.isInstalled(context)) {
                 KiebordPreferences.VOICE_PUNCTUATION_YELLOW
             } else {
-                KiebordPreferences.VOICE_PUNCTUATION_PAUSE
+                KiebordPreferences.VOICE_PUNCTUATION_GOOGLE
             },
             // Before the flow loads, an existing install must not flash
             // the fresh-install layouts (English/Avro/Jatiyo).
@@ -312,15 +315,16 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                 },
                 voiceTypingEnabled = prefs[PreferencesKeys.VOICE_TYPING_ENABLED] ?: true,
                 voiceTypingProvider = prefs[PreferencesKeys.VOICE_TYPING_PROVIDER] ?: KiebordPreferences.VOICE_PROVIDER_GOOGLE,
-                // No saved choice yet: keep the behaviour the user
-                // already had (YellowMIST if its pack is downloaded,
-                // otherwise the pause rule) until they select one.
+                // No saved choice yet: default is the on-device/
+                // mobile model (YellowMIST if its pack is
+                // downloaded); if the model is not downloaded,
+                // Google speech punctuation runs (user 2026-12-12).
                 voicePunctuationMode = prefs[PreferencesKeys.VOICE_PUNCTUATION_MODE]
                     ?.takeIf { it in KiebordPreferences.VOICE_PUNCTUATION_MODES }
                     ?: if (PunctuationPack.isInstalled(context)) {
                         KiebordPreferences.VOICE_PUNCTUATION_YELLOW
                     } else {
-                        KiebordPreferences.VOICE_PUNCTUATION_PAUSE
+                        KiebordPreferences.VOICE_PUNCTUATION_GOOGLE
                     },
                 autoDeleteRecentClips = prefs[PreferencesKeys.AUTO_DELETE_RECENT_CLIPS] ?: fastCache.getBoolean("auto_delete_recent_clips", false),
                 autoDeleteRecentClipsDurationHours = prefs[PreferencesKeys.AUTO_DELETE_RECENT_CLIPS_DURATION_HOURS] ?: fastCache.getInt("auto_delete_recent_clips_duration_hours", 24),
