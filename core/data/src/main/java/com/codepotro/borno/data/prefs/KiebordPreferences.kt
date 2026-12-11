@@ -195,10 +195,12 @@ data class KiebordPreferences(
         const val VOICE_PUNCTUATION_GOOGLE = "google"
         const val VOICE_PUNCTUATION_PAUSE = "pause"
         const val VOICE_PUNCTUATION_YELLOW = "yellow"
+        const val VOICE_PUNCTUATION_GEMINI = "gemini"
         val VOICE_PUNCTUATION_MODES = setOf(
             VOICE_PUNCTUATION_GOOGLE,
             VOICE_PUNCTUATION_PAUSE,
-            VOICE_PUNCTUATION_YELLOW
+            VOICE_PUNCTUATION_YELLOW,
+            VOICE_PUNCTUATION_GEMINI
         )
 
         const val THEME_DEFAULT_DARK = "default_dark"

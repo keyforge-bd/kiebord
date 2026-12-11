@@ -429,7 +429,7 @@ fun KeyboardRootView(
     onTranslateCommit: () -> Unit = {},
     onTranslateCancel: () -> Unit = {},
     onTranslateOpenChange: (Boolean) -> Unit = {},
-    onTranslatorVoiceSinkChange: (((String, Boolean) -> Unit)?) -> Unit = {},
+    onTranslatorVoiceSinkChange: (((String, Boolean, Boolean) -> Unit)?) -> Unit = {},
     onOpenClipboardSettings: () -> Unit = {},
     historyCanUndo: Boolean = false,
     historyCanRedo: Boolean = false,
@@ -495,6 +495,7 @@ fun KeyboardRootView(
     actionKeyVisual: ActionKeyVisual = ActionKeyVisual.DefaultEnter,
     vibrationEnabled: Boolean = true,
     voiceInputState: VoiceInputState = VoiceInputState.Idle,
+    voicePunctuationStatus: String = "",
     onStartVoiceTyping: () -> Unit = {},
     onDismissVoiceTyping: () -> Unit = {},
     voiceTypingEnabled: Boolean = true,
@@ -909,13 +910,45 @@ fun KeyboardRootView(
     // never directly into the send box. Translation updates live.
     var voiceSegmentStart by remember { mutableIntStateOf(-1) }
     var voiceSegmentLength by remember { mutableIntStateOf(0) }
+    // Last finalized translator voice segment, so an async Gemini
+    // punctuation revision can replace exactly that segment.
+    var lastVoiceFinalStart by remember { mutableIntStateOf(-1) }
+    var lastVoiceFinalLength by remember { mutableIntStateOf(0) }
     LaunchedEffect(isTranslateOpen, inputSessionId) {
         // New session/open: previous utterance segment is finished,
         // or the next dictation would replace its text.
         voiceSegmentStart = -1; voiceSegmentLength = 0
+        lastVoiceFinalStart = -1; lastVoiceFinalLength = 0
         if (!isTranslateOpen) { onTranslatorVoiceSinkChange(null) }
-        else onTranslatorVoiceSinkChange { text, isFinal ->
+        else onTranslatorVoiceSinkChange { text, isFinal, isRevision ->
             val clean = text.trim()
+            if (isRevision) {
+                // Async Gemini punctuation for the last final
+                // segment: replace only that range, only if it
+                // still holds the same words.
+                val start = lastVoiceFinalStart
+                if (clean.isNotEmpty() && start >= 0) {
+                    val s = start.coerceIn(0, translateRawInput.length)
+                    val e = (s + lastVoiceFinalLength)
+                        .coerceIn(s, translateRawInput.length)
+                    val existing = translateRawInput.substring(s, e)
+                    if (com.codepotro.borno.feature.ime.voice
+                            .VoiceSessionTracker
+                            .isPunctuationOnlyRevision(existing, clean)
+                    ) {
+                        val prefix = translateRawInput.substring(0, s)
+                        val insert = if (prefix.isNotEmpty() &&
+                            !prefix.last().isWhitespace() &&
+                            !existing.startsWith(" ")
+                        ) " $clean" else clean
+                        translateRawInput = prefix + insert +
+                            translateRawInput.substring(e)
+                        lastVoiceFinalLength = insert.length
+                        refreshTranslateInput()
+                    }
+                }
+                return@onTranslatorVoiceSinkChange
+            }
             if (clean.isNotEmpty()) {
                 if (voiceSegmentStart < 0) {
                     // New utterance at cursor; add separating space if needed.
@@ -940,7 +973,11 @@ fun KeyboardRootView(
                 }
                 refreshTranslateInput()
             }
-            if (isFinal) { voiceSegmentStart = -1; voiceSegmentLength = 0 }
+            if (isFinal) {
+                lastVoiceFinalStart = voiceSegmentStart
+                lastVoiceFinalLength = voiceSegmentLength
+                voiceSegmentStart = -1; voiceSegmentLength = 0
+            }
         }
     }
     LaunchedEffect(layout.id) { if (isTranslateOpen) refreshTranslateInput() }
@@ -2262,7 +2299,7 @@ fun KeyboardRootView(
                     // 2. Main content: Voice Typing Status OR Inline Autofill OR Suggestion Strip OR Quick Paste/Undo Pill OR Toolbar Options
                     if (voiceInputState is VoiceInputState.Listening) {
                         VoiceTypingCenterBar(
-                            statusText = voiceInputState.statusText,
+                            statusText = voicePunctuationStatus.ifEmpty { voiceInputState.statusText },
                             scaleFactor = scaleFactor,
                             colorScheme = colorScheme,
                             onClick = onDismissVoiceTyping,
@@ -2708,7 +2745,7 @@ fun KeyboardRootView(
                 }
             PanelAnimatedVisibility(visible = voiceListening) {
                 SpeakNowBar(
-                    statusText = lastVoiceStatus,
+                    statusText = voicePunctuationStatus.ifEmpty { lastVoiceStatus },
                     colorScheme = colorScheme,
                     modifier = Modifier
                         .fillMaxWidth()

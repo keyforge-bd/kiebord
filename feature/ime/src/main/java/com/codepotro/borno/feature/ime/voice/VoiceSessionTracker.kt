@@ -30,12 +30,19 @@ data class VoiceTextEdit(
 enum class VoicePunctuationMode {
     GOOGLE,
     PAUSE,
-    YELLOW;
+    YELLOW,
+    // Gemini (user 2026-12-11, voice-e): only the dictated final
+    // utterance is sent, with the user's own key, when this mode
+    // is explicitly selected. Synchronous fallback below is the
+    // Yellow/Pause hybrid; the async Gemini result revises the
+    // segment afterwards. General typing never goes to cloud.
+    GEMINI;
 
     companion object {
         fun fromPreference(value: String): VoicePunctuationMode = when (value) {
             "google" -> GOOGLE
             "yellow" -> YELLOW
+            "gemini" -> GEMINI
             else -> PAUSE
         }
     }
@@ -97,6 +104,7 @@ class VoiceSessionTracker(
     private var sessionEditorText: String = ""
     private var sessionPrefix: String = ""
     private var sessionStarted: Boolean = false
+    private var sessionPartialText: String = ""
 
     private fun clearUtterance() {
         activeUtterance = ""
@@ -111,6 +119,37 @@ class VoiceSessionTracker(
         sessionEditorText = ""
         sessionPrefix = ""
         sessionStarted = false
+        sessionPartialText = ""
+    }
+
+    val finalSegmentCount: Int get() = sessionFinalSegments.size
+
+    /**
+     * Async Gemini revision of one already-committed final segment.
+     * Accepted only if the candidate is punctuation-only (same word
+     * sequence as the segment); the whole session is then re-read
+     * so list / ki-jeno / question repairs still apply and correct
+     * parts stay untouched. Null = editor moved / invalid, keep
+     * the fallback text already in the editor.
+     */
+    fun reviseFinalSegment(
+        index: Int,
+        candidate: String,
+        textBeforeCursorProvider: (Int) -> String?
+    ): VoiceTextEdit? {
+        if (!sessionStarted || index !in sessionFinalSegments.indices) return null
+        val clean = cleanPunctuation(candidate.trim())
+        if (!isPunctuationOnlyRevision(sessionFinalSegments[index], clean)) return null
+        val previous = sessionFinalSegments[index]
+        sessionFinalSegments[index] = clean
+        val parts = sessionFinalSegments +
+            listOfNotNull(sessionPartialText.takeIf { it.isNotEmpty() })
+        val target = sessionPrefix +
+            analyzeSession(parts.joinToString(" "), isFinal = sessionPartialText.isEmpty()) +
+            if (sessionPartialText.isEmpty()) " " else ""
+        val edit = sessionEdit(target, textBeforeCursorProvider)
+        if (edit == null) sessionFinalSegments[index] = previous
+        return edit
     }
 
     /**
@@ -210,6 +249,7 @@ class VoiceSessionTracker(
             val edit = sessionEdit(target, textBeforeCursorProvider)
             if (edit != null) {
                 activeUtterance = normalized
+                sessionPartialText = normalized
                 return edit
             }
             // Editor moved away: drop session tracking, fall
@@ -261,6 +301,7 @@ class VoiceSessionTracker(
         }
         if (mode != VoicePunctuationMode.GOOGLE) {
             startSessionIfNeeded(textBeforeCursorProvider)
+            sessionPartialText = ""
             sessionFinalSegments += normalized
             // Re-read the whole session from the beginning: a
             // later chunk can turn an earlier pause-dari inside a
@@ -311,7 +352,11 @@ class VoiceSessionTracker(
                 maybeInsertCommaForPause(raw, nowMs)
                 punctuateFinal(applyCommaInsertions(raw))
             }
-            VoicePunctuationMode.YELLOW -> {
+            // Gemini mode: immediate Yellow/Pause fallback so text
+            // and mic never wait on the network; the async Gemini
+            // result revises this segment when it arrives, and on
+            // quota/error the fallback simply stays.
+            VoicePunctuationMode.YELLOW, VoicePunctuationMode.GEMINI -> {
                 maybeInsertCommaForPause(raw, nowMs)
                 punctuateFinalHybrid(raw)
             }
@@ -562,6 +607,26 @@ class VoiceSessionTracker(
          * punctuation (recognizer supplied it) is left untouched.
          */
         /** Grammar cleanup: ?।/!।/।। doubles and space before a mark. */
+        /**
+         * Gemini output guard: same words, same spelling, same
+         * order; only । , ? ! . marks may differ. Anything else
+         * (rewritten/translated/extra words) is rejected and the
+         * on-device fallback stays.
+         */
+        internal fun isPunctuationOnlyRevision(
+            original: String,
+            candidate: String
+        ): Boolean {
+            if (candidate.isBlank()) return false
+            if (candidate.any { it in ";:()[]{}<>\"“”«»" }) return false
+            fun words(s: String) = s
+                .replace(Regex("[।,?!…]"), " ")
+                .replace(Regex("(?<=\\S)\\.(?=\\s|$)"), " ")
+                .split(Regex("\\s+"))
+                .filter { it.isNotBlank() }
+            return words(original) == words(candidate)
+        }
+
         internal fun cleanPunctuation(text: String): String = text
             .replace(Regex("\\s+([।,?!;:])"), "$1")
             .replace("?।", "?").replace("!।", "!")

@@ -93,6 +93,7 @@ import com.codepotro.borno.feature.ime.ui.suggestion.SuggestionCandidate
 import com.codepotro.borno.feature.ime.ui.textedit.TextAction
 import com.codepotro.borno.feature.ime.ui.toolbar.ToolbarAction
 import com.codepotro.borno.feature.ime.voice.BanglaPunctuationModel
+import com.codepotro.borno.feature.ime.voice.GeminiVoicePunctuator
 import com.codepotro.borno.feature.ime.voice.VoiceInputManager
 import com.codepotro.borno.feature.ime.voice.VoicePunctuationMode
 import com.codepotro.borno.feature.ime.voice.VoiceSessionTracker
@@ -136,7 +137,10 @@ class KiebordService : InputMethodService() {
     // Translator panel open (even with empty output): editor selection /
     // recompose must not fight translator tap-cursor + backspace.
     private var translatorOpen: Boolean = false
-    private var translatorVoiceSink: ((String, Boolean) -> Unit)? = null
+    private var translatorVoiceSink: ((String, Boolean, Boolean) -> Unit)? = null
+    private lateinit var geminiVoicePunctuator: GeminiVoicePunctuator
+    private var voicePunctuationStatus by mutableStateOf("")
+    private var pendingGeminiRevisions = 0
     private var lastTranslatorComposingText: String = ""
     private var composingCursorOffset: Int = 0
     private var composingStartOffset: Int = -1
@@ -679,6 +683,7 @@ class KiebordService : InputMethodService() {
         bornoSuggestionChoiceRepo = BornoSuggestionChoiceRepository.getInstance(this)
         personalDictionaryRepo = PersonalDictionaryRepository.getInstance(this)
         banglaPunctuationModel = BanglaPunctuationModel(this)
+        geminiVoicePunctuator = GeminiVoicePunctuator(this)
         voiceSessionTracker = VoiceSessionTracker(
             modelPunctuator = banglaPunctuationModel::punctuateOrNull,
             // Google / Pause / Yellow, selected in Settings > Voice
@@ -702,7 +707,7 @@ class KiebordService : InputMethodService() {
                 val sink = translatorVoiceSink
                 // Translator voice gets the same dari/koma/prosno as
                 // normal voice typing; raw transcript bypassed it.
-                if (sink != null) sink(translatorVoiceTracker.punctuateSegment(text, false), false)
+                if (sink != null) sink(translatorVoiceTracker.punctuateSegment(text, false), false, false)
                 else if (currentInputConnection == null) {
                     // No editor: tracker state must not advance for
                     // an edit that cannot land, or the next field
@@ -712,20 +717,41 @@ class KiebordService : InputMethodService() {
             }
             onFinalResult = { text ->
                 val sink = translatorVoiceSink
-                if (sink != null) sink(translatorVoiceTracker.punctuateSegment(text, true), true)
-                else if (currentInputConnection == null) {
+                if (sink != null) {
+                    sink(translatorVoiceTracker.punctuateSegment(text, true), true, false)
+                    maybeGeminiPunctuate(text) { candidate ->
+                        translatorVoiceSink?.invoke(candidate, true, true)
+                    }
+                } else if (currentInputConnection == null) {
                     voiceSessionTracker.reset()
                 } else {
                     applyVoiceEdit(voiceSessionTracker.onFinalResult(text, ::readTextBeforeCursorForVoice))
                     updateSuggestions()
+                    // Async Gemini revision of exactly this segment;
+                    // fallback text is already in the editor and
+                    // the mic keeps listening meanwhile.
+                    val segmentIndex = voiceSessionTracker.finalSegmentCount - 1
+                    if (segmentIndex >= 0) {
+                        maybeGeminiPunctuate(text) { candidate ->
+                            voiceSessionTracker.reviseFinalSegment(
+                                segmentIndex, candidate,
+                                ::readTextBeforeCursorForVoice
+                            )?.let { edit ->
+                                applyVoiceEdit(edit)
+                                updateSuggestions()
+                            }
+                        }
+                    }
                 }
             }
             onSpeechDismissed = {
-                voiceSessionTracker.reset()
+                // A pending Gemini revision still needs the session
+                // tracking; the next voice start resets it anyway.
+                if (pendingGeminiRevisions == 0) voiceSessionTracker.reset()
                 translatorVoiceTracker.reset()
                 // End the translator voice segment too, or the next
                 // utterance replaces the previously dictated text.
-                translatorVoiceSink?.invoke("", true)
+                translatorVoiceSink?.invoke("", true, false)
                 // Translator owns composing; finishing it here would
                 // commit the translation unexpectedly.
                 if (!translatorOpen) currentInputConnection?.finishComposingText()
@@ -1193,6 +1219,7 @@ class KiebordService : InputMethodService() {
                     navBarBottomInset = navBarBottomDp,
                     vibrationEnabled = preferencesState.vibrateOnKeypress,
                     voiceInputState = voiceInputState,
+                    voicePunctuationStatus = voicePunctuationStatus,
                     onStartVoiceTyping = {
                         // Password/incognito: dictation would send audio to
                         // the recognizer and commit into a sensitive field.
@@ -1558,6 +1585,50 @@ class KiebordService : InputMethodService() {
             }
         } else {
             clipboardManager.purgeExpiredClips()
+        }
+    }
+
+    /**
+     * Gemini voice punctuation: only in Gemini mode, only the
+     * dictated final utterance, one request (quota guard inside
+     * the punctuator caches/cools down). Status shows in the
+     * voice bar; mic is never touched here.
+     */
+    private fun maybeGeminiPunctuate(
+        rawText: String,
+        applyCandidate: (String) -> Unit
+    ) {
+        if (preferencesState.voicePunctuationMode !=
+            KiebordPreferences.VOICE_PUNCTUATION_GEMINI
+        ) return
+        val raw = rawText.trim()
+        if (raw.isEmpty()) return
+        if (InputModeResolver.isPasswordField(currentEditorInfoState) ||
+            InputModeResolver.isIncognitoMode(currentEditorInfoState)
+        ) return
+        pendingGeminiRevisions++
+        serviceScope.launch {
+            try {
+                val result = geminiVoicePunctuator.punctuate(
+                    raw,
+                    preferencesState.translatorGeminiModel,
+                    preferencesState.translatorGroqModel
+                )
+                if (result.status.isNotEmpty()) {
+                    voicePunctuationStatus = result.status
+                    launch {
+                        delay(5000)
+                        if (voicePunctuationStatus == result.status) {
+                            voicePunctuationStatus = ""
+                        }
+                    }
+                }
+                result.candidate?.let(applyCandidate)
+            } catch (_: Throwable) {
+                // Fallback punctuation already stands.
+            } finally {
+                pendingGeminiRevisions--
+            }
         }
     }
 

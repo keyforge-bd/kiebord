@@ -240,7 +240,7 @@ fun VoiceTypingScreen(
                 },
                 selected = preferences.voicePunctuationMode ==
                     KiebordPreferences.VOICE_PUNCTUATION_YELLOW,
-                position = GroupPosition.BOTTOM,
+                position = GroupPosition.MIDDLE,
                 onSelect = {
                     if (punctInstalled) {
                         onUpdateVoicePunctuationMode(
@@ -249,6 +249,21 @@ fun VoiceTypingScreen(
                     } else {
                         downloadPunctuationModel()
                     }
+                }
+            )
+            SettingsRadioOption(
+                title = "Gemini",
+                subtitle = "Dictated text is sent to Gemini with your " +
+                    "API key (Settings > Translator). One request per " +
+                    "sentence; if Gemini quota ends, Groq or the " +
+                    "Pause/Yellow rules continue and the mic stays on.",
+                selected = preferences.voicePunctuationMode ==
+                    KiebordPreferences.VOICE_PUNCTUATION_GEMINI,
+                position = GroupPosition.BOTTOM,
+                onSelect = {
+                    onUpdateVoicePunctuationMode(
+                        KiebordPreferences.VOICE_PUNCTUATION_GEMINI
+                    )
                 }
             )
         }

@@ -1068,4 +1068,73 @@ class VoicePunctuationTest {
             )
         )
     }
+
+    // Gemini voice mode (2026-12-11): fallback first, async
+    // punctuation-only revision, quota guard.
+    @Test
+    fun geminiModeFallsBackAndRevisionApplies() {
+        val tracker = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.GEMINI }
+        )
+        var editor = ""
+        fun apply(edit: VoiceTextEdit?) {
+            if (edit == null || edit.isNoOp) return
+            editor = editor.dropLast(edit.deleteBeforeCursor) + edit.textToInsert
+        }
+        apply(tracker.onFinalResult("বাজার থেকে আনতে হবে চাল ডাল নুন এলাচ", { editor.takeLast(it) }))
+        assertTrue(editor.contains("নুন"))
+        val edit = tracker.reviseFinalSegment(
+            0,
+            "বাজার থেকে আনতে হবে চাল, ডাল, নুন, এলাচ।",
+            { editor.takeLast(it) }
+        )
+        apply(edit)
+        assertEquals(
+            "বাজার থেকে আনতে হবে চাল, ডাল, নুন, এলাচ। ",
+            editor
+        )
+    }
+
+    @Test
+    fun geminiRevisionRejectsWordChanges() {
+        assertTrue(
+            VoiceSessionTracker.isPunctuationOnlyRevision(
+                "তুমি এখানে দাঁড়িয়ে কি যেন করছো",
+                "তুমি এখানে দাঁড়িয়ে কি যেন করছো।"
+            )
+        )
+        assertTrue(
+            VoiceSessionTracker.isPunctuationOnlyRevision(
+                "কি বললা এটা", "কি বললা এটা?"
+            )
+        )
+        assertEquals(
+            false,
+            VoiceSessionTracker.isPunctuationOnlyRevision(
+                "কি বললা এটা", "তুমি কি বললে এটা?"
+            )
+        )
+        assertEquals(
+            false,
+            VoiceSessionTracker.isPunctuationOnlyRevision(
+                "আমি ঢাকায় থাকি", "I live in Dhaka."
+            )
+        )
+    }
+
+    @Test
+    fun geminiQuotaGuardCacheAndCooldown() {
+        val guard = VoicePunctuationQuotaGuard(
+            cooldownMs = 1000, cacheTtlMs = 500, maxCache = 2
+        )
+        assertTrue(guard.geminiAllowed(0))
+        guard.geminiQuotaHit(0)
+        assertEquals(false, guard.geminiAllowed(999))
+        assertTrue(guard.geminiAllowed(1000))
+        guard.remember("একই বাক্য", "একই বাক্য।", 0)
+        assertEquals(true to "একই বাক্য।", guard.cached("একই বাক্য", 100))
+        assertEquals(false to null, guard.cached("একই বাক্য", 600))
+        guard.groqQuotaHit(0)
+        assertEquals(false, guard.groqAllowed(10))
+    }
 }
