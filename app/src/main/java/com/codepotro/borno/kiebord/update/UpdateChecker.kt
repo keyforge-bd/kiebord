@@ -2,9 +2,12 @@ package com.codepotro.borno.kiebord.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
+import java.security.MessageDigest
 import androidx.core.content.FileProvider
 import java.io.File
 import java.net.HttpURLConnection
@@ -114,7 +117,10 @@ object UpdateChecker {
         fun stringField(key: String): String? =
             Regex("\"" + key + "\"\\s*:\\s*\"([^\"]*)\"").find(json)
                 ?.groupValues?.get(1)?.trim()
-        val code = intField("versionCode")?.toInt() ?: return null
+        // Range-check before toInt(): 4294970295 wrapped to 999.
+        val codeLong = intField("versionCode") ?: return null
+        if (codeLong !in 1..Int.MAX_VALUE.toLong()) return null
+        val code = codeLong.toInt()
         val name = stringField("versionName") ?: return null
         val apkName = stringField("apkName") ?: return null
         if (code <= 0 || name.isBlank()) return null
@@ -390,6 +396,15 @@ object UpdateChecker {
         }
         if (target.exists()) target.delete()
         check(temp.renameTo(target)) { "Could not finalize downloaded APK" }
+        // Verify before offering install: package, exact versionCode
+        // from the release/manifest, and signing certificate must all
+        // match this app. Android blocks a same-package signature
+        // mismatch itself, but a wrong-package asset would otherwise
+        // be presented as a fresh install under the update flow.
+        if (!verifyApk(context, target, expectedVersionCode = release.versionCode)) {
+            target.delete()
+            throw IllegalStateException("Downloaded APK did not verify as a Kiebord update")
+        }
         onProgress(100)
         return target
     }
@@ -407,8 +422,59 @@ object UpdateChecker {
         context.startActivity(intent)
     }
 
-    /** Hands the downloaded APK to the system installer. */
+    /**
+     * True only if [apkFile] is this package, signed with this app's
+     * certificate, and newer than the installed build (and exactly
+     * [expectedVersionCode] when given).
+     */
+    fun verifyApk(context: Context, apkFile: File, expectedVersionCode: Int? = null): Boolean {
+        return try {
+            val pm = context.packageManager
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
+            }
+            val archive = pm.getPackageArchiveInfo(apkFile.absolutePath, flags) ?: return false
+            if (archive.packageName != context.packageName) return false
+            val archiveCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                archive.longVersionCode
+            } else {
+                @Suppress("DEPRECATION") archive.versionCode.toLong()
+            }
+            if (archiveCode <= currentVersionCode(context).toLong()) return false
+            if (expectedVersionCode != null && archiveCode != expectedVersionCode.toLong()) {
+                return false
+            }
+            val installed = pm.getPackageInfo(context.packageName, flags)
+            fun certDigests(info: android.content.pm.PackageInfo): Set<String> {
+                val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    info.signingInfo?.apkContentsSigners?.toList().orEmpty()
+                } else {
+                    @Suppress("DEPRECATION") info.signatures?.toList().orEmpty()
+                }
+                return signatures.map { sig ->
+                    MessageDigest.getInstance("SHA-256").digest(sig.toByteArray())
+                        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                }.toSet()
+            }
+            val archiveCerts = certDigests(archive)
+            archiveCerts.isNotEmpty() && archiveCerts == certDigests(installed)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Hands the downloaded APK to the system installer, after verifying it. */
     fun installApk(context: Context, apkFile: File) {
+        if (!verifyApk(context, apkFile)) {
+            Toast.makeText(
+                context,
+                "Update file did not verify — download it again",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
         val uri = FileProvider.getUriForFile(
             context, "${context.packageName}.fileprovider", apkFile
         )

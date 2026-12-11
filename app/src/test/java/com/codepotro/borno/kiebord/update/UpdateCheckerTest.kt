@@ -80,6 +80,13 @@ class UpdateCheckerTest {
     }
 
     @Test
+    fun parseTestChannelJson_rejectsOverflowingVersionCode() {
+        // 4294970295 wrapped to 999 via Long.toInt() before the fix.
+        assertNull(UpdateChecker.parseTestChannelJson(
+            """{"versionCode":4294970295,"versionName":"0.3.30","apkName":"Kiebord-0-3-30.apk"}"""))
+    }
+
+    @Test
     fun pickNewer_testOnlyWhenStrictlyNewer() {
         fun rel(code: Int, test: Boolean) = UpdateChecker.ReleaseInfo(
             code, "0.3.$code", "https://example.invalid/x.apk",

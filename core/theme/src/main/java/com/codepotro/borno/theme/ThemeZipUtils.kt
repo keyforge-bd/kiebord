@@ -71,7 +71,21 @@ object ThemeZipUtils {
                 val isHiddenOrMeta = entry.name.startsWith("__MACOSX") ||
                     entry.name.split("/").any { it.startsWith(".") && it != "." && it != ".." }
 
-                if (!isHiddenOrMeta) {
+                if (isHiddenOrMeta && !entry.isDirectory) {
+                    // Hidden entries are skipped, but closeEntry() still
+                    // inflates them whole: a __MACOSX/ bomb decompressed
+                    // unbounded (CPU/time) outside the byte cap. Drain
+                    // through the same counter instead.
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = zis.read(buffer)
+                        if (read < 0) break
+                        totalBytes += read
+                        if (totalBytes > MAX_ZIP_TOTAL_BYTES) {
+                            throw SecurityException("Theme pack expands beyond size limit")
+                        }
+                    }
+                } else if (!isHiddenOrMeta) {
                     if (entry.isDirectory) {
                         targetFile.mkdirs()
                     } else {
@@ -139,15 +153,25 @@ object ThemeZipUtils {
             jsonElement.containsKey("perKeyOverrides") ||
             (jsonElement.containsKey("background") && jsonElement["background"] is JsonObject)
 
-        var spec: KeyboardThemeSpec = if (schemaVersion == 2 || hasV2Keys) {
+        val hasV1Keys = listOf(
+            "backgroundType", "keyColor", "backgroundColor", "builder",
+            "enterColor", "labelKeyColor", "functionalKeyColor",
+            "gradStart", "gradEnd", "keyRadius", "stripColor",
+            "backgroundImageBase64", "themeName"
+        ).any { jsonElement.containsKey(it) }
+        var spec: KeyboardThemeSpec = if (schemaVersion == 2 || (schemaVersion == null && hasV2Keys)) {
             json.decodeFromJsonElement<KeyboardThemeSpec>(jsonElement)
-        } else {
+        } else if (schemaVersion == 1 || (schemaVersion == null && hasV1Keys)) {
             val v1Exported = json.decodeFromJsonElement<BornoExportedTheme>(jsonElement)
             val fallbackId = v1Exported.name?.lowercase()?.replace(" ", "_")?.ifBlank { null }
                 ?: "custom_${System.currentTimeMillis()}"
             with(ThemeColorUtils) {
                 v1Exported.toKeyboardThemeSpec(customId = fallbackId)
             }
+        } else {
+            // {} / wrong-file / future schemaVersion: every v1 field
+            // has a default, so decoding would invent a default theme.
+            throw IllegalArgumentException("Not a recognisable theme file: ${specFile.name}")
         }
 
         // Ensure schemaVersion is 2

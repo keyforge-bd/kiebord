@@ -322,4 +322,23 @@ class PersonalDictionaryRepositoryTest {
         assertTrue(repo.getShortcutMatches("huge", "en").isEmpty())
         assertEquals(1, repo.getShortcutMatches("hi", "en").size)
     }
+
+    @Test
+    fun testImportSkipsOverlongLanguage() = runBlocking {
+        val repo = PersonalDictionaryRepository(tempFolder.root)
+        val hugeLang = "x".repeat(5000)
+        val tsv = "hello\thi\t$hugeLang\nworld\two\ten\n"
+        val result = repo.importFromJson(ByteArrayInputStream(tsv.toByteArray(StandardCharsets.UTF_8)))
+        assertTrue(result.isSuccess)
+        assertEquals(1, result.getOrThrow().importedCount)
+        assertEquals(1, repo.getShortcutMatches("wo", "en").size)
+    }
+
+    @Test
+    fun testImportRejectsTooManyEntries() = runBlocking {
+        val repo = PersonalDictionaryRepository(tempFolder.root)
+        val tsv = (1..20_001).joinToString("\n") { "word$it\ts$it\ten" }
+        val result = repo.importFromJson(ByteArrayInputStream(tsv.toByteArray(StandardCharsets.UTF_8)))
+        assertTrue(result.isFailure)
+    }
 }

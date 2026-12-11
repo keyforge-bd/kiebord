@@ -103,6 +103,7 @@ import com.codepotro.borno.theme.GradientType
 import com.codepotro.borno.theme.KeyboardColorScheme
 import com.codepotro.borno.theme.KiebordTheme
 import com.codepotro.borno.theme.ThemeColorUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -153,6 +154,9 @@ class KiebordService : InputMethodService() {
     private var voicePunctuationState by mutableStateOf("idle")
     private var voicePunctuationStateSeq = 0
     private var pendingGeminiRevisions = 0
+    // Bumped on voice start/dismiss so a slow punctuation call from a
+    // previous session cannot overwrite the new session's icon/status.
+    private var voicePunctuationGeneration = 0
     private var lastTranslatorComposingText: String = ""
     private var composingCursorOffset: Int = 0
     private var composingStartOffset: Int = -1
@@ -1269,6 +1273,7 @@ class KiebordService : InputMethodService() {
                         lastGestureCommittedWord = ""
                         isGestureAlternativeActive = false
                         voiceSessionTracker.reset()
+                        voicePunctuationGeneration++
                         voicePunctuationProvider =
                             if (preferencesState.voicePunctuationMode ==
                                 KiebordPreferences.VOICE_PUNCTUATION_GEMINI
@@ -1291,7 +1296,10 @@ class KiebordService : InputMethodService() {
                         }
                         voiceInputManager.start(primaryAlphaLayout.language)
                     },
-                    onDismissVoiceTyping = { voiceInputManager.stop() },
+                    onDismissVoiceTyping = {
+                        voicePunctuationGeneration++
+                        voiceInputManager.stop()
+                    },
                     voiceTypingEnabled = preferencesState.voiceTypingEnabled && !isPasswordField && !isIncognitoMode,
                     onKeyPress = { keyDef ->
                         if (keyDef.type == KeyType.DELETE) {
@@ -1673,41 +1681,83 @@ class KiebordService : InputMethodService() {
             InputModeResolver.isIncognitoMode(currentEditorInfoState)
         ) return
         pendingGeminiRevisions++
+        val generation = voicePunctuationGeneration
+        // Gemini is tried first; without this the previous utterance's
+        // fallback logo (Groq/on-device) pulses while this call queues.
+        voicePunctuationProvider = "gemini"
         setVoicePunctuationState("working")
         serviceScope.launch {
+            var candidate: String? = null
             try {
                 val result = geminiVoicePunctuator.punctuate(
                     raw,
                     preferencesState.translatorGeminiModel,
                     preferencesState.translatorGroqModel,
-                    onProvider = { voicePunctuationProvider = it }
+                    onProvider = {
+                        if (generation == voicePunctuationGeneration) {
+                            voicePunctuationProvider = it
+                            // A queued call starting now must restore
+                            // the pulse an earlier completion may have
+                            // ended.
+                            setVoicePunctuationState("working")
+                        }
+                    }
                 )
-                voicePunctuationProvider = result.provider
-                if (result.candidate != null) {
-                    // Done: icon itself flashes green, then idle.
-                    setVoicePunctuationState("done", resetAfterMs = 1200)
-                } else if (result.status.isNotEmpty()) {
-                    // Error: amber icon + "!" while the status
-                    // line below shows (5s), then idle.
-                    setVoicePunctuationState("error", resetAfterMs = 5000)
-                } else {
-                    setVoicePunctuationState("idle")
-                }
-                if (result.status.isNotEmpty()) {
-                    voicePunctuationStatus = result.status
-                    launch {
-                        delay(5000)
-                        if (voicePunctuationStatus == result.status) {
+                candidate = result.candidate
+                // Only the last queued revision publishes a terminal
+                // state; an earlier completion must not stop the
+                // pulse while the next call is still queued/running.
+                // A stale session publishes nothing at all.
+                if (generation == voicePunctuationGeneration) {
+                    if (pendingGeminiRevisions > 1) {
+                        setVoicePunctuationState("working")
+                    } else {
+                        voicePunctuationProvider = result.provider
+                        if (result.candidate != null) {
+                            setVoicePunctuationState("done", resetAfterMs = 1200)
+                        } else if (result.status.isNotEmpty()) {
+                            // Error: amber "!" while the status
+                            // line below shows (5s), then idle.
+                            setVoicePunctuationState("error", resetAfterMs = 5000)
+                        } else {
+                            setVoicePunctuationState("idle")
+                        }
+                        if (result.status.isNotEmpty()) {
+                            voicePunctuationStatus = result.status
+                            launch {
+                                delay(5000)
+                                if (voicePunctuationStatus == result.status) {
+                                    voicePunctuationStatus = ""
+                                }
+                            }
+                        } else {
+                            // Success must not leave the previous
+                            // utterance's fallback status line up.
                             voicePunctuationStatus = ""
                         }
                     }
                 }
-                result.candidate?.let(applyCandidate)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) {
                 // Fallback punctuation already stands.
-                setVoicePunctuationState("error", resetAfterMs = 5000)
+                if (generation == voicePunctuationGeneration) {
+                    if (pendingGeminiRevisions > 1) {
+                        setVoicePunctuationState("working")
+                    } else {
+                        setVoicePunctuationState("error", resetAfterMs = 5000)
+                    }
+                }
             } finally {
                 pendingGeminiRevisions--
+            }
+            // Applying the revision is outside the network try: an
+            // editor failure here must not flip a successful result
+            // to the error icon.
+            try {
+                candidate?.let(applyCandidate)
+            } catch (_: Throwable) {
+                // Editor gone; fallback text already stands.
             }
         }
     }

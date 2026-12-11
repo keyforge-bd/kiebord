@@ -482,11 +482,12 @@ class ThemeRepository private constructor(private val context: Context) {
                     jsonElement.containsKey("perKeyOverrides") ||
                     (jsonElement.containsKey("background") && jsonElement["background"] is JsonObject)
 
-                val hasV1Keys = jsonElement.containsKey("backgroundType") ||
-                    jsonElement.containsKey("keyColor") ||
-                    jsonElement.containsKey("backgroundColor") ||
-                    jsonElement.containsKey("builder") ||
-                    jsonElement.containsKey("enterColor")
+                val hasV1Keys = listOf(
+                    "backgroundType", "keyColor", "backgroundColor", "builder",
+                    "enterColor", "labelKeyColor", "functionalKeyColor",
+                    "gradStart", "gradEnd", "keyRadius", "stripColor",
+                    "backgroundImageBase64", "themeName"
+                ).any { jsonElement.containsKey(it) }
 
                 // If schemaVersion is explicitly 2 or contains V2 specific structure:
                 if (schemaVersion == 2 || (schemaVersion == null && hasV2Keys && !hasV1Keys)) {
@@ -522,8 +523,14 @@ class ThemeRepository private constructor(private val context: Context) {
                     } catch (_: Exception) {}
                 }
 
-                // Try V2 again if V1 didn't match or failed
-                try {
+                // Try V2 again if V1 didn't match or failed. Guarded:
+                // every field of both models has a default, so an
+                // unguarded fallback imported ANY JSON object ({} or a
+                // dictionary/clipboard backup picked by mistake) as a
+                // default "Imported Theme" instead of failing. An
+                // unknown future schemaVersion also lands here and
+                // must fail rather than decode as v1/v2 defaults.
+                if (schemaVersion == 2 || (schemaVersion == null && hasV2Keys)) try {
                     var spec = json.decodeFromJsonElement<KeyboardThemeSpec>(jsonElement)
                     if (!spec.backgroundImageBase64.isNullOrBlank()) {
                         val savedImagePath = saveBackgroundImage(context, spec.backgroundImageBase64)
@@ -540,8 +547,8 @@ class ThemeRepository private constructor(private val context: Context) {
                     return@runCatching listOf(spec.toCustomThemeDef())
                 } catch (_: Exception) {}
 
-                // Try BornoExportedTheme again as fallback
-                try {
+                // Try BornoExportedTheme again as fallback (guarded, see above)
+                if (schemaVersion == 1 || (schemaVersion == null && hasV1Keys)) try {
                     val exported = json.decodeFromJsonElement<BornoExportedTheme>(jsonElement)
                     val imagePath = if (!exported.backgroundImageBase64.isNullOrBlank()) {
                         saveBackgroundImage(context, exported.backgroundImageBase64)

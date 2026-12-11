@@ -409,6 +409,11 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
 
                 val cleanShortcut = PersonalDictionaryEntry.normalizeShortcut(candidate.shortcut)
                     ?.takeIf { it.length <= MAX_SHORTCUT_CHARS }
+                // Language was uncapped (and excluded from totalChars):
+                // one entry with a ~19MB language passed import, save
+                // wrote it twice past MAX_STORE_BYTES, and next start
+                // quarantined the whole dictionary as oversized.
+                if (candidate.language.length > MAX_LANGUAGE_CHARS) continue
                 val cleanLang = candidate.language.lowercase().trim().ifEmpty { PersonalDictionaryEntry.LANG_ALL }
 
                 val key = dupKey(cleanWord, cleanShortcut, cleanLang)
@@ -465,6 +470,17 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
         val list = mutableListOf<PersonalDictionaryEntry>()
 
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            // Typed decode materialises every entry before the
+            // post-parse cap can run (~1M tiny objects in 20MB).
+            // Each real entry carries a "word" key; count first.
+            var wordKeys = 0
+            var scan = trimmed.indexOf("\"word\"")
+            while (scan >= 0) {
+                if (++wordKeys > MAX_ENTRIES) {
+                    throw IllegalArgumentException("Too many dictionary entries")
+                }
+                scan = trimmed.indexOf("\"word\"", scan + 6)
+            }
             try {
                 // Try decoding as PersonalDictionaryBackup
                 if (trimmed.startsWith("{")) {
@@ -493,6 +509,12 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
                 val element = json.parseToJsonElement(trimmed)
                 extractEntriesFromJsonElement(element, list)
             } catch (_: Exception) {}
+            // The extract cap throws inside the try above and is
+            // swallowed there; re-raise so an over-cap file fails
+            // instead of silently importing a truncated dictionary.
+            if (list.size >= MAX_ENTRIES) {
+                throw IllegalArgumentException("Too many dictionary entries")
+            }
             // JSON input must never fall through to the TSV/CSV parser:
             // a valid EMPTY backup (last word deleted) otherwise re-parses
             // every pretty-printed JSON line as a dictionary word on the
@@ -520,6 +542,11 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
                 val lang = parts.getOrNull(2)?.trim()?.ifEmpty { PersonalDictionaryEntry.LANG_ALL }
                     ?: PersonalDictionaryEntry.LANG_ALL
 
+                // Cap while building: the post-parse size check ran
+                // only after ~10M tiny-line entries were materialised.
+                if (list.size >= MAX_ENTRIES) {
+                    throw IllegalArgumentException("Too many dictionary entries")
+                }
                 list.add(PersonalDictionaryEntry(word = word, shortcut = shortcut, language = lang))
             }
         }
@@ -532,6 +559,9 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
             is JsonArray -> {
                 for (item in element) {
                     if (item is JsonObject) {
+                        if (list.size >= MAX_ENTRIES) {
+                            throw IllegalArgumentException("Too many dictionary entries")
+                        }
                         parseJsonObjectEntry(item)?.let { list.add(it) }
                     }
                 }
@@ -673,6 +703,7 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
                     if (generation != loadGeneration) return@launch
                     val cleanWord = PersonalDictionaryEntry.normalizeWord(entry.word)
                     val cleanShortcut = PersonalDictionaryEntry.normalizeShortcut(entry.shortcut)
+                    if (entry.language.length > MAX_LANGUAGE_CHARS) continue
                     val cleanLang = entry.language.lowercase().trim().ifEmpty { PersonalDictionaryEntry.LANG_ALL }
 
                     val validEntry = entry.copy(
@@ -700,6 +731,7 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
         private const val MAX_ENTRIES = 20_000
         private const val MAX_WORD_CHARS = 2_000
         private const val MAX_SHORTCUT_CHARS = 128
+        private const val MAX_LANGUAGE_CHARS = 32
         private const val MAX_TOTAL_CHARS = 4_000_000
 
         @Volatile

@@ -204,5 +204,23 @@ class ThemeZipTest {
             tempDir.deleteRecursively()
         }
     }
-}
 
+    @Test
+    fun testEmptyObjectSpecRejected() {
+        // {} decoded as a default v1 theme before the guard (every
+        // field has a default); a wrong file must fail instead.
+        val tempDir = Files.createTempDirectory("kiebord-theme-empty").toFile()
+        try {
+            File(tempDir, "theme.json").writeText("{}")
+            var rejected = false
+            try {
+                ThemeZipUtils.discoverAndNormalizeThemePackage(tempDir, json)
+            } catch (_: IllegalArgumentException) {
+                rejected = true
+            }
+            assertTrue(rejected)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+}
