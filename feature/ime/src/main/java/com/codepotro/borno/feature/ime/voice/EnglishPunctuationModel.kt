@@ -214,7 +214,7 @@ class EnglishPunctuationModel(context: Context) {
                                 }
                                 // Existing recognizer mark wins.
                                 if (best in 1..3 &&
-                                    words[i].lastOrNull() !in ",.?!"
+                                    words[i].lastOrNull()?.let { it !in ",.?!" } ?: true
                                 ) {
                                     out.append(GLYPHS[best])
                                 }
