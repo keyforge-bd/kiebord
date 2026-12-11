@@ -852,7 +852,6 @@ class VoicePunctuationTest {
         assertFalse(VoiceRestartPolicy.countsTowardCap(VoiceRestartPolicy.ERROR_RECOGNIZER_BUSY))
         assertFalse(VoiceRestartPolicy.countsTowardCap(VoiceRestartPolicy.ERROR_CLIENT))
         assertTrue(VoiceRestartPolicy.countsTowardCap(VoiceRestartPolicy.ERROR_NETWORK))
-        assertTrue(VoiceRestartPolicy.isTerminal(VoiceRestartPolicy.ERROR_TOO_MANY_REQUESTS))
         assertFalse(VoiceRestartPolicy.dismissOnEmptyUtterance(restarting = true))
         assertTrue(VoiceRestartPolicy.dismissOnEmptyUtterance(restarting = false))
         assertTrue(VoiceRestartPolicy.restartDelayMs(null, 0) >= 250L)
@@ -860,6 +859,79 @@ class VoicePunctuationTest {
             VoiceRestartPolicy.restartDelayMs(
                 VoiceRestartPolicy.ERROR_RECOGNIZER_BUSY, 0
             ) >= 500L
+        )
+    }
+
+    @Test
+    fun micStaysOnAfterSilenceOnlyUserStopOrPermissionTurnsItOff() {
+        // User 2026-12-11: kotha bola bondho korle mic bondho
+        // hoye jay. Silence ends the recognizer session and the
+        // restart could earn AUDIO / TOO_MANY_REQUESTS, which
+        // were terminal and stop()ed dictation. State machine:
+        // silence and every recoverable error restart with the
+        // mic still Listening; only user stop (listeningActive
+        // false) or missing permission turns it off.
+        val restart = VoiceRestartPolicy.ErrorAction.RESTART
+        for (error in listOf(
+            VoiceRestartPolicy.ERROR_NO_MATCH,
+            VoiceRestartPolicy.ERROR_SPEECH_TIMEOUT,
+            VoiceRestartPolicy.ERROR_AUDIO,
+            VoiceRestartPolicy.ERROR_TOO_MANY_REQUESTS,
+            VoiceRestartPolicy.ERROR_SERVER,
+            VoiceRestartPolicy.ERROR_NETWORK,
+            VoiceRestartPolicy.ERROR_NETWORK_TIMEOUT,
+            VoiceRestartPolicy.ERROR_RECOGNIZER_BUSY,
+            VoiceRestartPolicy.ERROR_CLIENT,
+            VoiceRestartPolicy.ERROR_LANGUAGE_NOT_SUPPORTED,
+            VoiceRestartPolicy.ERROR_LANGUAGE_UNAVAILABLE
+        )) {
+            assertEquals(
+                "error=$error must restart, mic stays on",
+                restart,
+                VoiceRestartPolicy.actionForError(error, listeningActive = true)
+            )
+            assertFalse(
+                "error=$error must not be terminal",
+                VoiceRestartPolicy.isTerminal(error)
+            )
+            // User stop wins over every error: stay off.
+            assertEquals(
+                VoiceRestartPolicy.ErrorAction.STOP_USER,
+                VoiceRestartPolicy.actionForError(error, listeningActive = false)
+            )
+        }
+        assertEquals(
+            VoiceRestartPolicy.ErrorAction.STOP_PERMISSION,
+            VoiceRestartPolicy.actionForError(
+                VoiceRestartPolicy.ERROR_INSUFFICIENT_PERMISSIONS,
+                listeningActive = true
+            )
+        )
+        // Backoff escalates for real failures but is capped, so
+        // recovery keeps trying without hammering the service.
+        assertTrue(
+            VoiceRestartPolicy.restartDelayMs(
+                VoiceRestartPolicy.ERROR_TOO_MANY_REQUESTS, 1
+            ) >= 2000L
+        )
+        assertTrue(
+            VoiceRestartPolicy.restartDelayMs(
+                VoiceRestartPolicy.ERROR_AUDIO, 3
+            ) > VoiceRestartPolicy.restartDelayMs(
+                VoiceRestartPolicy.ERROR_AUDIO, 1
+            )
+        )
+        assertTrue(
+            VoiceRestartPolicy.restartDelayMs(
+                VoiceRestartPolicy.ERROR_SERVER, 99
+            ) <= 8000L
+        )
+        // Silence never escalates: pause after pause stays fast.
+        assertEquals(
+            300L,
+            VoiceRestartPolicy.restartDelayMs(
+                VoiceRestartPolicy.ERROR_SPEECH_TIMEOUT, 99
+            )
         )
     }
 }

@@ -2,19 +2,27 @@ package com.codepotro.borno.feature.ime.voice
 
 /**
  * Continuous-dictation restart policy (user device 2026-12-11:
- * "continuous চলতেছে না" — the mic stopped by itself mid-session).
+ * "continuous চলতেছে না", then "কথা বলা বন্ধ করলে মাইক বন্ধ
+ * হয়ে যায়" — speaking stops, mic turns itself off).
  *
  * Root causes this guards against:
  * - Restarting by cancel()+startListening() on the same
  *   recognizer right after a final/error races the service and
- *   earns ERROR_RECOGNIZER_BUSY / ERROR_CLIENT; those counted
- *   toward the error cap, so a few phrase boundaries in a row
- *   stopped dictation entirely. Restarts now recreate the
- *   recognizer after a short delay, and busy/client are
- *   transient, never cap-counted.
+ *   earns ERROR_RECOGNIZER_BUSY / ERROR_CLIENT. Restarts now
+ *   destroy the old recognizer first, wait, then create a new
+ *   one; busy/client are transient, never cap-counted.
+ * - Silence ends a recognizer session (final / NO_MATCH /
+ *   SPEECH_TIMEOUT). The restart that follows can earn
+ *   ERROR_AUDIO or ERROR_TOO_MANY_REQUESTS, which used to be
+ *   treated as terminal and stop()ed dictation — so a pause
+ *   turned the mic off and the user had to tap it again. No
+ *   recognizer error is terminal now: audio, too-many-requests,
+ *   server and network errors all auto-recover with backoff.
+ *   Only the user (stop / back / dismiss) or a missing
+ *   microphone permission turns the mic off.
  * - An empty silence/final invoked onSpeechDismissed, which
  *   reset the rolling session tracker; only an explicit stop
- *   or a terminal error may dismiss the session.
+ *   or missing permission may dismiss the session.
  *
  * Error codes mirror android.speech.SpeechRecognizer constants
  * (kept as plain ints so the policy is unit-testable off-device).
@@ -33,6 +41,30 @@ internal object VoiceRestartPolicy {
     const val ERROR_LANGUAGE_NOT_SUPPORTED = 12
     const val ERROR_LANGUAGE_UNAVAILABLE = 13
 
+    /** What the lifecycle does after a recognizer error. */
+    enum class ErrorAction {
+        /** Keep the mic on (Listening) and restart the recognizer. */
+        RESTART,
+
+        /** Microphone permission missing: mic off with a message. */
+        STOP_PERMISSION,
+
+        /** User already stopped: stay off. */
+        STOP_USER,
+    }
+
+    /**
+     * State-machine decision for an error. While the user has
+     * dictation switched on, every error except missing
+     * permission restarts — silence included — so the mic
+     * never turns itself off.
+     */
+    fun actionForError(error: Int, listeningActive: Boolean): ErrorAction = when {
+        !listeningActive -> ErrorAction.STOP_USER
+        error == ERROR_INSUFFICIENT_PERMISSIONS -> ErrorAction.STOP_PERMISSION
+        else -> ErrorAction.RESTART
+    }
+
     /** User pause / silence: normal continuous listening. */
     fun isSilence(error: Int): Boolean =
         error == ERROR_NO_MATCH || error == ERROR_SPEECH_TIMEOUT
@@ -41,27 +73,35 @@ internal object VoiceRestartPolicy {
     fun isTransient(error: Int): Boolean =
         error == ERROR_RECOGNIZER_BUSY || error == ERROR_CLIENT
 
-    /** Errors retrying cannot fix; dictation stops with a message. */
-    fun isTerminal(error: Int): Boolean =
-        error == ERROR_LANGUAGE_NOT_SUPPORTED ||
-            error == ERROR_LANGUAGE_UNAVAILABLE ||
-            error == ERROR_AUDIO ||
-            error == ERROR_TOO_MANY_REQUESTS
+    /**
+     * No recognizer error is terminal while dictation is on:
+     * AUDIO / TOO_MANY_REQUESTS / SERVER / NETWORK / language
+     * errors all auto-recover with backoff. Kept for callers
+     * and tests that assert this explicitly.
+     */
+    fun isTerminal(error: Int): Boolean = false
 
-    /** Only real failures (network/server) count toward the cap. */
+    /**
+     * Failures that escalate the restart backoff. Silence and
+     * restart races never escalate; there is no cap that stops
+     * dictation, the delay is simply capped.
+     */
     fun countsTowardCap(error: Int): Boolean =
-        !isSilence(error) && !isTransient(error) && !isTerminal(error) &&
+        !isSilence(error) && !isTransient(error) &&
             error != ERROR_INSUFFICIENT_PERMISSIONS
 
-    const val ERROR_CAP = 5
-
-    /** Delay before recreating the recognizer for the next phrase. */
+    /** Delay before creating the next recognizer. */
     fun restartDelayMs(error: Int?, consecutiveFailures: Int): Long =
         when {
             error == null -> 300L // clean final: next phrase
             isSilence(error) -> 300L
             isTransient(error) -> 600L
-            error == ERROR_NETWORK || error == ERROR_NETWORK_TIMEOUT ->
+            error == ERROR_AUDIO ->
+                maxOf(800L, backoffMs(consecutiveFailures))
+            error == ERROR_TOO_MANY_REQUESTS ->
+                maxOf(2000L, backoffMs(consecutiveFailures))
+            error == ERROR_NETWORK || error == ERROR_NETWORK_TIMEOUT ||
+                error == ERROR_SERVER ->
                 maxOf(1200L, backoffMs(consecutiveFailures))
             else -> backoffMs(consecutiveFailures)
         }
@@ -72,7 +112,7 @@ internal object VoiceRestartPolicy {
     /**
      * An empty utterance (silence, empty final) must not dismiss
      * the session while continuous listening restarts; dismissal
-     * is only for explicit stop / terminal failure.
+     * is only for explicit stop / missing permission.
      */
     fun dismissOnEmptyUtterance(restarting: Boolean): Boolean = !restarting
 }

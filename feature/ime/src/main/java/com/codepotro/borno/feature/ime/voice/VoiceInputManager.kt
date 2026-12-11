@@ -66,6 +66,14 @@ class VoiceInputManager(private val context: Context) {
     }
     private var pendingErrorResetRunnable: Runnable? = null
     private var pendingWatchdogRunnable: Runnable? = null
+    // Last recognizer callback that proves the session is alive
+    // (ready / beginning / rms / partial / end). The watchdog
+    // must not restart a session that is still producing these.
+    private var lastVoiceActivityMs: Long = 0L
+
+    private fun touchVoiceActivity() {
+        lastVoiceActivityMs = System.currentTimeMillis()
+    }
 
     private fun logVoice(event: String) {
         // Lifecycle only (error codes, lengths) — never dictated text.
@@ -85,6 +93,16 @@ class VoiceInputManager(private val context: Context) {
         val watchdog = Runnable {
             pendingWatchdogRunnable = null
             if (!isListeningActive || sessionId != activeSessionId) return@Runnable
+            // Activity check: callbacks (rms/partial/…) since this
+            // watchdog was armed prove the recognizer is alive —
+            // silence with a live recognizer is not a hang, and
+            // restarting here is what turned the mic off after a
+            // pause. Re-check shortly instead.
+            val sinceActivityMs = System.currentTimeMillis() - lastVoiceActivityMs
+            if (lastVoiceActivityMs > 0L && sinceActivityMs < WATCHDOG_ACTIVITY_MS) {
+                armWatchdog(sessionId, WATCHDOG_ACTIVITY_MS - sinceActivityMs)
+                return@Runnable
+            }
             logVoice("watchdog restart session=$sessionId")
             val pendingPartial = lastEmittedPartial
             lastEmittedPartial = ""
@@ -214,6 +232,21 @@ class VoiceInputManager(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
             putExtra("android.speech.extra.DICTATION_MODE", true)
+            // Longer silence tolerance so a thinking pause does
+            // not end the session every few seconds (recognizers
+            // may ignore these; the restart policy is the guard).
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+                3000L
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                2500L
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
+                10000L
+            )
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
         }
         currentIntent = intent
@@ -227,6 +260,8 @@ class VoiceInputManager(private val context: Context) {
         val sessionId = ++activeSessionId
         try {
             speechRecognizer?.destroy()
+            speechRecognizer = null
+            touchVoiceActivity()
             speechRecognizer = createSpeechRecognizer().apply {
                 setRecognitionListener(createListener(sessionId))
                 startListening(intent)
@@ -234,25 +269,56 @@ class VoiceInputManager(private val context: Context) {
             logVoice("start session=$sessionId lang=$currentLanguage")
             armWatchdog(sessionId, WATCHDOG_READY_MS)
         } catch (e: Exception) {
+            // A create/start failure (audio device busy right
+            // after the previous recognizer was destroyed is the
+            // common one) must not turn the mic off: keep
+            // Listening and retry with backoff. Only a missing
+            // microphone permission stops dictation.
             logVoice("start failed ${e.javaClass.simpleName}")
-            _state.value = VoiceInputState.Error(e.message ?: "Recognition failed")
-            stop()
+            val hasPermission = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!isListeningActive || !hasPermission) {
+                _state.value = VoiceInputState.Error(e.message ?: "Recognition failed")
+                stop()
+                return
+            }
+            consecutiveErrorCount++
+            _state.value = VoiceInputState.Listening("Reconnecting...")
+            restartListening(
+                delayMs = VoiceRestartPolicy.restartDelayMs(
+                    SpeechRecognizer.ERROR_AUDIO, consecutiveErrorCount
+                )
+            )
         }
     }
 
     /**
-     * Continuous restart for the next phrase. Always recreate the
-     * recognizer after a short delay: cancel()+startListening()
-     * on the same recognizer right after a final/error raced the
-     * service, earned RECOGNIZER_BUSY/CLIENT, and those errors
-     * counted toward the cap until dictation stopped by itself
-     * (user 2026-12-11: continuous cholteshe na).
+     * Continuous restart for the next phrase. Destroy the old
+     * recognizer FIRST, wait, then create a new one: destroying
+     * and creating in the same moment raced the audio device
+     * and earned ERROR_AUDIO / ERROR_TOO_MANY_REQUESTS, which
+     * used to stop dictation after a pause (user 2026-12-11:
+     * kotha bola bondho korle mic bondho hoye jay). The mic UI
+     * stays Listening for the whole restart.
      */
     private fun restartListening(delayMs: Long = 300L) {
         pendingRestartRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingRestartRunnable = null
         if (!isListeningActive) return
         val intent = currentIntent ?: return
+        cancelWatchdog()
+        // Invalidate the old listener and release the recognizer
+        // now; creation happens after the delay below.
+        activeSessionId++
+        try {
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {}
+        speechRecognizer = null
+        if (_state.value !is VoiceInputState.Listening) {
+            _state.value = VoiceInputState.Listening("Speak now")
+        }
         val restartRunnable = Runnable {
             pendingRestartRunnable = null
             if (!isListeningActive) return@Runnable
@@ -270,6 +336,7 @@ class VoiceInputManager(private val context: Context) {
         return object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 if (sessionId != activeSessionId || !isListeningActive) return
+                touchVoiceActivity()
                 // Session is alive: earlier restart-race/network
                 // failures must not accumulate across phrases.
                 consecutiveErrorCount = 0
@@ -279,6 +346,7 @@ class VoiceInputManager(private val context: Context) {
 
             override fun onBeginningOfSpeech() {
                 if (sessionId != activeSessionId || !isListeningActive) return
+                touchVoiceActivity()
                 consecutiveErrorCount = 0
                 armWatchdog(sessionId, WATCHDOG_SPEECH_MS)
                 _state.value = VoiceInputState.Listening("Listening...")
@@ -286,6 +354,7 @@ class VoiceInputManager(private val context: Context) {
 
             override fun onRmsChanged(rmsdB: Float) {
                 if (sessionId != activeSessionId || !isListeningActive) return
+                touchVoiceActivity()
                 val current = _state.value
                 if (current is VoiceInputState.Listening) {
                     _state.value = VoiceInputState.Listening(current.statusText, rmsdB)
@@ -299,6 +368,7 @@ class VoiceInputManager(private val context: Context) {
 
             override fun onEndOfSpeech() {
                 if (sessionId != activeSessionId || !isListeningActive) return
+                touchVoiceActivity()
                 armWatchdog(sessionId, WATCHDOG_TRANSCRIBE_MS)
                 _state.value = VoiceInputState.Listening("Transcribing...")
             }
@@ -327,38 +397,38 @@ class VoiceInputManager(private val context: Context) {
                         onSpeechDismissed?.invoke()
                     }
                 }
-                if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                    endUtterance(restarting = false)
-                    stop()
-                    _state.value = VoiceInputState.Error("Microphone permission required")
-                    return
+                when (VoiceRestartPolicy.actionForError(error, isListeningActive)) {
+                    VoiceRestartPolicy.ErrorAction.STOP_PERMISSION -> {
+                        endUtterance(restarting = false)
+                        stop()
+                        _state.value =
+                            VoiceInputState.Error("Microphone permission required")
+                        return
+                    }
+                    VoiceRestartPolicy.ErrorAction.STOP_USER -> {
+                        // User already stopped: finalize any partial,
+                        // stay off.
+                        endUtterance(restarting = false)
+                        return
+                    }
+                    VoiceRestartPolicy.ErrorAction.RESTART -> Unit
                 }
                 if (VoiceRestartPolicy.countsTowardCap(error)) {
                     consecutiveErrorCount++
                 }
-                val isTerminal = VoiceRestartPolicy.isTerminal(error)
-                if (!isListeningActive || isTerminal ||
-                    consecutiveErrorCount >= VoiceRestartPolicy.ERROR_CAP
-                ) {
-                    endUtterance(restarting = false)
-                    if (isListeningActive) {
-                        stop()
-                        _state.value = VoiceInputState.Error(
-                            if (isTerminal) "Voice typing unavailable for this language"
-                            else "Voice typing stopped — check connection and try again"
-                        )
-                    }
-                    return
-                }
-                // Silence, busy/client restart races and network
-                // blips all restart (recreated recognizer, policy
-                // delay) and keep listening until the user stops.
+                // Silence, busy/client restart races, audio,
+                // too-many-requests, server and network errors all
+                // restart (destroy, delay, recreate) and keep the
+                // mic Listening until the user stops. No error cap
+                // turns the mic off; backoff only spaces retries.
                 endUtterance(restarting = true)
-                if (error == SpeechRecognizer.ERROR_NETWORK ||
-                    error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
-                ) {
-                    _state.value = VoiceInputState.Listening("Reconnecting...")
-                }
+                _state.value = VoiceInputState.Listening(
+                    if (error == SpeechRecognizer.ERROR_NETWORK ||
+                        error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                        error == SpeechRecognizer.ERROR_SERVER ||
+                        error == SpeechRecognizer.ERROR_TOO_MANY_REQUESTS
+                    ) "Reconnecting..." else "Speak now"
+                )
                 restartListening(
                     delayMs = VoiceRestartPolicy.restartDelayMs(
                         error, consecutiveErrorCount
@@ -382,10 +452,11 @@ class VoiceInputManager(private val context: Context) {
                 } else if (pendingPartial.isNotBlank()) {
                     onFinalResult?.invoke(pendingPartial)
                 }
-                // Empty final: keep the rolling session and keep
-                // listening; dismissal is only explicit stop /
-                // terminal failure.
+                // Empty final (a pause): keep the rolling session,
+                // keep the mic Listening and restart; dismissal is
+                // only explicit stop / missing permission.
                 if (isListeningActive) {
+                    _state.value = VoiceInputState.Listening("Speak now")
                     restartListening(
                         delayMs = VoiceRestartPolicy.restartDelayMs(null, 0)
                     )
@@ -401,6 +472,7 @@ class VoiceInputManager(private val context: Context) {
                 } else {
                     partialResults?.getStringArrayList(EXTRA_UNSTABLE_TEXT)?.firstOrNull()?.trim().orEmpty()
                 }
+                if (text.isNotEmpty()) touchVoiceActivity()
                 if (text.isNotEmpty() && text != lastEmittedPartial) {
                     // Do NOT reset the error cap on a partial: a flaky
                     // network that emits one partial then errors every
@@ -461,6 +533,8 @@ class VoiceInputManager(private val context: Context) {
         private const val WATCHDOG_SILENCE_MS = 20_000L
         private const val WATCHDOG_SPEECH_MS = 20_000L
         private const val WATCHDOG_TRANSCRIBE_MS = 10_000L
+        // Recognizer callback this recent = alive, not hung.
+        private const val WATCHDOG_ACTIVITY_MS = 5_000L
 
         @Volatile
         private var activeManagerInstance: VoiceInputManager? = null
