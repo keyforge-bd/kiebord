@@ -1036,7 +1036,9 @@ fun KeyboardRootView(
                 // letters are different phonetics (T=ট, D=ড, N=ণ, S=শ),
                 // so commitText/label alone would always insert lowercase.
                 KeyType.CHARACTER -> {
-                    insertTranslateSource(key.textToCommit(shiftState))
+                    if (!isStaleCrossScriptKey(layout.id, key.textToCommit(shiftState))) {
+                        insertTranslateSource(key.textToCommit(shiftState))
+                    }
                     if (shiftState == ShiftState.ONE_SHOT) onConsumeOneShotShift()
                 }
                 KeyType.SPACE -> insertTranslateSource(" ")
@@ -1051,7 +1053,9 @@ fun KeyboardRootView(
             when (key.type) {
                 KeyType.CHARACTER -> {
                     val text = key.commitText ?: key.label
-                    emojiSearchQuery += text
+                    if (!isStaleCrossScriptKey(layout.id, text)) {
+                        emojiSearchQuery += text
+                    }
                 }
                 KeyType.DELETE -> {
                     // Empty query: no-op. Falling through deleted a
@@ -1479,12 +1483,27 @@ fun KeyboardRootView(
         cellCoordinatesMap.clear()
         gestureTrail = emptyList()
         // Popup/sliding state captured from the old layout must not
-        // commit its characters into the new layout.
+        // commit its characters into the new layout. The dwell and
+        // live-predict jobs must die too: left running, the dwell
+        // job re-opened the old layout's more-keys popup after the
+        // switch and live-predict resurrected its glide candidate
+        // (audit 2026-12-11).
+        slidingDwellJob?.cancel()
+        slidingDwellJob = null
+        livePredictJob?.cancel()
+        livePredictJob = null
+        fadingTrailJob?.cancel()
+        fadingTrailJob = null
+        fadingTrail = emptyList()
+        liveGestureCandidate = null
+        cachedCentroids = emptyList()
         moreKeysState = null
         quickDragState = null
         slidingHoveredKey = null
         slidingHoveredBounds = null
         slidingInitiatorKey = null
+        isSlidingSymbolMode = false
+        isSlidingShiftMode = false
     }
 
     LaunchedEffect(isSlidingSymbolMode, isSlidingShiftMode) {

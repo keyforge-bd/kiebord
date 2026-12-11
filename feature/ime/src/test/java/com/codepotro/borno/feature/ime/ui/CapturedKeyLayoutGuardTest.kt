@@ -69,4 +69,29 @@ class CapturedKeyLayoutGuardTest {
         assertFalse(isStaleBanglaKeyForEnglishLayout("bn_unijoy", "ৃ"))
         assertFalse(isStaleBanglaKeyForEnglishLayout("bn_borno", "ক"))
     }
+
+    // Audit 2026-12-11: same stale-key class on every other layout.
+    @Test
+    fun staleCrossScriptDroppedOnAllAlphaLayouts() {
+        assertTrue(isStaleCrossScriptKey("en_qwerty", "ৃ"))
+        assertTrue(isStaleCrossScriptKey("en_qwerty", "ب"))
+        assertTrue(isStaleCrossScriptKey("tr_q", "ক"))
+        assertTrue(isStaleCrossScriptKey("ar_arabic", "ক"))
+        assertTrue(isStaleCrossScriptKey("bn_national", "a"))
+        assertTrue(isStaleCrossScriptKey("bn_unijoy", "ب"))
+        assertTrue(isStaleCrossScriptKey("bn_borno", "ب"))
+    }
+
+    @Test
+    fun legitimateCrossScriptKeysKept() {
+        assertFalse(isStaleCrossScriptKey("en_qwerty", "১"))
+        assertFalse(isStaleCrossScriptKey("en_qwerty", "৳"))
+        assertFalse(isStaleCrossScriptKey("bn_national_2004", "ﷺ"))
+        assertFalse(isStaleCrossScriptKey("bn_borno", "a"))
+        assertFalse(isStaleCrossScriptKey("bn_avro", "k"))
+        assertFalse(isStaleCrossScriptKey("ar_arabic", "ب"))
+        assertFalse(isStaleCrossScriptKey("symbols_1", "ক"))
+        assertFalse(isStaleCrossScriptKey("borno_math", "α"))
+        assertFalse(isStaleCrossScriptKey("custom_layout_1", "ক"))
+    }
 }

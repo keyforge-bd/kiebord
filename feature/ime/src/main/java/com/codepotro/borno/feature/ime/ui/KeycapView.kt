@@ -114,6 +114,37 @@ internal fun isStaleBanglaKeyForEnglishLayout(activeLayoutId: String, text: Stri
     }
 }
 
+/**
+ * Same stale-key defence generalised to the other built-in alpha
+ * layouts (audit 2026-12-11, user: "emon somossa ar kothaw ache
+ * naki khujo — ekta word e arekta dhuka"). Only scripts that cannot
+ * come from the active layout's own keys/long-press/flick are
+ * dropped; symbols, number, math and custom layouts are untouched,
+ * phonetic Bangla keeps Latin input, and the legitimate cross-script
+ * more-keys (Bengali digits/৳/ঃ on English, ﷺ on জাতীয় 2004) stay.
+ */
+internal fun isStaleCrossScriptKey(activeLayoutId: String, text: String): Boolean {
+    if (text.isEmpty()) return false
+    val hasBengaliLetter = text.any { c ->
+        c in '\u0980'..'\u09FF' && c !in '\u09E6'..'\u09EF' && c != '\u09F3' && c != '\u0983'
+    }
+    val hasArabicLetter = text.any { c ->
+        (c in '\u0621'..'\u064A' || c in '\u066E'..'\u06D3') && c != '\uFDFa'
+    }
+    val hasLatinLetter = text.any { c -> c in 'a'..'z' || c in 'A'..'Z' }
+    return when {
+        activeLayoutId == "en_qwerty" || activeLayoutId.startsWith("tr_") ->
+            hasBengaliLetter || hasArabicLetter
+        activeLayoutId == "ar_arabic" -> hasBengaliLetter
+        activeLayoutId in setOf(
+            "bn_national", "bn_national_2004", "bn_probhat", "bn_easy",
+            "bn_unijoy", "bn_inscript", "bn_inscript_borno", "bn_akkhor"
+        ) -> hasLatinLetter || hasArabicLetter
+        activeLayoutId.startsWith("bn_") -> hasArabicLetter
+        else -> false
+    }
+}
+
 @Composable
 fun KeycapView(
     key: KeyDef,

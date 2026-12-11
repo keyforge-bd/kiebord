@@ -89,6 +89,7 @@ import com.codepotro.borno.feature.ime.action.InputModeResolver
 import com.codepotro.borno.feature.ime.action.SymbolModeAutoReturnState
 import com.codepotro.borno.feature.ime.ui.KeyboardRootView
 import com.codepotro.borno.feature.ime.ui.isStaleBanglaKeyForEnglishLayout
+import com.codepotro.borno.feature.ime.ui.isStaleCrossScriptKey
 import com.codepotro.borno.feature.ime.ui.shouldReturnToAlphaOnBack
 import com.codepotro.borno.feature.ime.ui.suggestion.SuggestionCandidate
 import com.codepotro.borno.feature.ime.ui.textedit.TextAction
@@ -938,6 +939,7 @@ class KiebordService : InputMethodService() {
                     // composing word from the old layout into the new
                     // one (Settings change / late prefs emission).
                     finishComposing()
+                    clearLayoutBoundSuggestionState()
                     shiftState = ShiftState.UNSHIFTED
                     lastShiftTapTime = 0L
                     primaryAlphaLayout = targetPrimary
@@ -1252,6 +1254,7 @@ class KiebordService : InputMethodService() {
                     isNumberPadActive = activeLayout.id == PredefinedLayouts.NumberPadExtended.id,
                     onToggleNumberPad = {
                         finishComposing()
+                        clearLayoutBoundSuggestionState()
                         isSymbolsMode = false
                         symbolModeAutoReturn.reset()
                         if (activeLayout.id == PredefinedLayouts.NumberPadExtended.id) {
@@ -2917,11 +2920,34 @@ class KiebordService : InputMethodService() {
         }
     }
 
+    /**
+     * Suggestion/glide-alternative state belongs to the layout that
+     * produced it. Left alive across a layout switch, the old
+     * layout's candidates stayed tappable and committed cross-script
+     * words into the new layout, and updateSuggestions() early-returned
+     * on the stale gesture-alternative flag (audit 2026-12-11).
+     */
+    private fun clearLayoutBoundSuggestionState() {
+        activeSuggestions = emptyList()
+        rawNextWordPredictions = emptyList()
+        nextWordManualShiftActive = false
+        lastGestureCommittedWord = ""
+        isGestureAlternativeActive = false
+    }
+
     fun switchToLayout(layoutId: String) {
         // A pending gesture decode belongs to the old layout; switching
         // changes neither session nor selection, so cancel it here.
         gestureCommitJob?.cancel()
+        // Spacebar-swipe/volume switch bypasses the tap path that
+        // stops voice: without this the recognizer kept the old
+        // layout's language and inserted it into the new layout.
+        if (::voiceInputManager.isInitialized && voiceInputManager.isListening) {
+            voicePunctuationGeneration++
+            stopVoiceTypingSession()
+        }
         finishComposing()
+        clearLayoutBoundSuggestionState()
         returnNumberLayout = null
         isBornoEasyKarMode = false
         bornoEasyTypedCluster = ""
@@ -3305,7 +3331,7 @@ class KiebordService : InputMethodService() {
                 // Stale Bangla-layout key (e.g. Jatiyo ৃ) reaching the
                 // service while English is active: drop it, commit
                 // nothing (recurrence 2026-12-11 via proximity rows).
-                if (isStaleBanglaKeyForEnglishLayout(activeLayout.id, text)) return
+                if (isStaleCrossScriptKey(activeLayout.id, text)) return
                 symbolModeAutoReturn.onCharacterTyped(isSymbolsMode && activeLayout.isSymbolsLayout(), text)
 
                 val editorInfo = currentEditorInfoState ?: currentInputEditorInfo
@@ -3866,6 +3892,7 @@ class KiebordService : InputMethodService() {
             }
             KeyType.SYMBOLS -> {
                 finishComposing()
+                clearLayoutBoundSuggestionState()
                 // Kar cluster belongs to the alpha composing session;
                 // it must not survive a symbols round-trip.
                 isBornoEasyKarMode = false
@@ -3986,6 +4013,9 @@ class KiebordService : InputMethodService() {
             else -> ""
         }
         if (charToInsert.isEmpty()) return
+        // Long-press/flick had no stale-key defence: a captured
+        // old-layout key could commit its more-key cross-script.
+        if (isStaleCrossScriptKey(activeLayout.id, charToInsert)) return
         lastGestureCommittedWord = ""
         isGestureAlternativeActive = false
         // A long-press character consumes ONE_SHOT like a tap does
@@ -5344,6 +5374,16 @@ class KiebordService : InputMethodService() {
             activeSuggestions = emptyList()
             rawNextWordPredictions = emptyList()
             nextWordManualShiftActive = false
+            return
+        }
+        // A candidate produced by the previous layout must not
+        // commit cross-script after a switch. Learned/personal and
+        // raw-input candidates are the user's own, keep them.
+        if (!candidate.isLearned && candidate.text.trim() != candidate.rawInput &&
+            isStaleCrossScriptKey(activeLayout.id, candidate.text.trim())
+        ) {
+            clearLayoutBoundSuggestionState()
+            updateSuggestions()
             return
         }
         performKeyFeedback()
