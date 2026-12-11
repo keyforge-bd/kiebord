@@ -1277,7 +1277,8 @@ class KiebordService : InputMethodService() {
                         voicePunctuationProvider =
                             if (preferencesState.voicePunctuationMode ==
                                 KiebordPreferences.VOICE_PUNCTUATION_GEMINI
-                            ) "gemini" else "ondevice"
+                            ) geminiVoicePunctuator.expectedProvider()
+                            else "ondevice"
                         voicePunctuationStatus = ""
                         setVoicePunctuationState("idle")
                         // Yellow mode only: load the Bangla
@@ -1682,9 +1683,12 @@ class KiebordService : InputMethodService() {
         ) return
         pendingGeminiRevisions++
         val generation = voicePunctuationGeneration
-        // Gemini is tried first; without this the previous utterance's
-        // fallback logo (Groq/on-device) pulses while this call queues.
-        voicePunctuationProvider = "gemini"
+        // Show the provider this call will actually start with;
+        // without this the previous utterance's logo pulses while
+        // queued. Quota-aware: during Gemini's cooldown that is
+        // Groq, not a hardcoded Gemini logo (user 2026-12-11:
+        // limit শেষ, Groq চলছে, কিন্তু Groq logo দেখায় না).
+        voicePunctuationProvider = geminiVoicePunctuator.expectedProvider()
         setVoicePunctuationState("working")
         serviceScope.launch {
             var candidate: String? = null

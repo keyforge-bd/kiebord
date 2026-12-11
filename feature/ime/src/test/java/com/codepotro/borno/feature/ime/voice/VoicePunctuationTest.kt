@@ -1236,14 +1236,21 @@ class VoicePunctuationTest {
             cooldownMs = 1000, cacheTtlMs = 500, maxCache = 2
         )
         assertTrue(guard.geminiAllowed(0))
+        assertEquals("gemini", guard.expectedProvider(0))
         guard.geminiQuotaHit(0)
         assertEquals(false, guard.geminiAllowed(999))
+        // During Gemini cooldown the bar must show Groq, not reset
+        // to the Gemini logo at every utterance (user 2026-12-11).
+        assertEquals("groq", guard.expectedProvider(999))
         assertTrue(guard.geminiAllowed(1000))
+        assertEquals("gemini", guard.expectedProvider(1000))
         guard.remember("একই বাক্য", "একই বাক্য।", 0, "groq")
         assertEquals(Triple(true, "একই বাক্য।", "groq"), guard.cached("একই বাক্য", 100))
         assertEquals(Triple(false, null, "ondevice"), guard.cached("একই বাক্য", 600))
         guard.groqQuotaHit(0)
         assertEquals(false, guard.groqAllowed(10))
+        // Both in cooldown: on-device logo.
+        assertEquals("ondevice", guard.expectedProvider(10))
     }
 
     @Test

@@ -48,6 +48,18 @@ internal class VoicePunctuationQuotaGuard(
 
     fun geminiAllowed(nowMs: Long): Boolean = nowMs >= geminiCooldownUntil
     fun groqAllowed(nowMs: Long): Boolean = nowMs >= groqCooldownUntil
+
+    /** Provider the next call will actually start with, for the
+     *  voice-bar logo before onProvider fires. Without this the
+     *  bar reset to the Gemini logo at every utterance/voice
+     *  start even during the 30-min quota cooldown, so while
+     *  Groq was doing all the work its logo only flashed during
+     *  the HTTP call itself (user report 2026-12-11). */
+    fun expectedProvider(nowMs: Long): String = when {
+        geminiAllowed(nowMs) -> "gemini"
+        groqAllowed(nowMs) -> "groq"
+        else -> "ondevice"
+    }
     fun geminiQuotaHit(nowMs: Long) { geminiCooldownUntil = nowMs + cooldownMs }
     fun groqQuotaHit(nowMs: Long) { groqCooldownUntil = nowMs + cooldownMs }
 }
@@ -77,6 +89,10 @@ class GeminiVoicePunctuator(private val context: Context) {
     // the cooldown check, and the plain LinkedHashMap cache is
     // mutated from several IO threads at once.
     private val mutex = Mutex()
+
+    /** Logo to show before the next call starts (quota-aware). */
+    fun expectedProvider(): String =
+        guard.expectedProvider(System.currentTimeMillis())
 
     suspend fun punctuate(
         raw: String,
