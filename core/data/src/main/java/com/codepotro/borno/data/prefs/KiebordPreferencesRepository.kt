@@ -870,7 +870,7 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
     suspend fun updateTranslatorEngine(engine: String) {
         context.kiebordDataStore.edit {
             it[PreferencesKeys.TRANSLATOR_ENGINE] =
-                if (engine in setOf("mlkit", "auto", "gemini", "groq")) engine else "mlkit"
+                if (engine in setOf("mlkit", "auto", "gemini", "groq", "cloudflare")) engine else "mlkit"
         }
     }
 

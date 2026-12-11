@@ -4,6 +4,7 @@ import android.content.Context
 import com.codepotro.borno.data.DebugLog
 import com.codepotro.borno.data.GeminiKeyStore
 import com.codepotro.borno.data.GroqKeyStore
+import com.codepotro.borno.data.CloudflareKeyStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -29,6 +30,7 @@ internal class VoicePunctuationQuotaGuard(
     private val cache = LinkedHashMap<String, Entry>()
     private var geminiCooldownUntil = 0L
     private var groqCooldownUntil = 0L
+    private var cloudflareCooldownUntil = 0L
 
     fun cached(raw: String, nowMs: Long): Pair<Boolean, String?> {
         val e = cache[raw] ?: return false to null
@@ -48,6 +50,8 @@ internal class VoicePunctuationQuotaGuard(
     fun groqAllowed(nowMs: Long): Boolean = nowMs >= groqCooldownUntil
     fun geminiQuotaHit(nowMs: Long) { geminiCooldownUntil = nowMs + cooldownMs }
     fun groqQuotaHit(nowMs: Long) { groqCooldownUntil = nowMs + cooldownMs }
+    fun cloudflareAllowed(nowMs: Long): Boolean = nowMs >= cloudflareCooldownUntil
+    fun cloudflareQuotaHit(nowMs: Long) { cloudflareCooldownUntil = nowMs + cooldownMs }
 }
 
 /**
@@ -143,6 +147,17 @@ class GeminiVoicePunctuator(private val context: Context) {
             }
         }
 
+        if (candidate == null) {
+            val cf = try { CloudflareKeyStore.load(context) } catch (_: Throwable) { null }
+            if (cf != null && guard.cloudflareAllowed(System.currentTimeMillis())) {
+                val t0 = System.currentTimeMillis()
+                val (out, error) = callCloudflare(cf.first, cf.second, text)
+                candidate = out?.let { validated(text, it) }
+                DebugLog.log(context, "voice punct cloudflare fallback " + if (candidate != null) "OK ${System.currentTimeMillis() - t0}ms" else "FAIL $error ${System.currentTimeMillis() - t0}ms")
+                if (error.contains("429")) guard.cloudflareQuotaHit(System.currentTimeMillis())
+                status = if (candidate != null) STATUS_CLOUDFLARE else STATUS_FALLBACK
+            }
+        }
         guard.remember(text, candidate, System.currentTimeMillis())
         Result(candidate, status)
     }
@@ -264,12 +279,37 @@ class GeminiVoicePunctuator(private val context: Context) {
         }
     }
 
+    private fun callCloudflare(accountId: String, token: String, text: String): Pair<String?, String> {
+        val acct = accountId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+        val safe = token.filter { !it.isWhitespace() }
+        if (acct.isEmpty() || safe.isEmpty()) return null to "empty key"
+        val body = JSONObject().put("model", "@cf/google/gemma-4-26b-a4b-it")
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt(text))))
+            .put("temperature", 0.0).put("max_tokens", (text.length * 2).coerceIn(256, 2048)).toString()
+        return try {
+            val conn = (URL("https://api.cloudflare.com/client/v4/accounts/$acct/ai/v1/chat/completions").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"; connectTimeout = 5000; readTimeout = 10000; doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Authorization", "Bearer $safe")
+            }
+            try {
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                if (code !in 200..299) return null to "HTTP $code"
+                val resp = conn.inputStream.use { it.readBytes().decodeToString() }
+                val out = JSONObject(resp).optJSONArray("choices")?.takeIf { it.length() > 0 }?.getJSONObject(0)?.optJSONObject("message")?.optString("content")?.trim()?.takeIf { it.isNotEmpty() }
+                out to if (out == null) "empty" else ""
+            } finally { try { conn.disconnect() } catch (_: Throwable) {} }
+        } catch (e: Throwable) { null to e.javaClass.simpleName }
+    }
+
     companion object {
         private const val MAX_CHARS = 1000
         const val STATUS_GEMINI_QUOTA_GROQ =
             "Gemini quota শেষ — Groq চলছে"
         const val STATUS_NO_GEMINI_KEY_GROQ =
             "Gemini key নেই — Groq চলছে"
+        const val STATUS_CLOUDFLARE = "Gemini/Groq quota শেষ — Cloudflare চলছে"
         const val STATUS_FALLBACK =
             "Gemini quota শেষ — Pause/Yellow চলছে"
     }

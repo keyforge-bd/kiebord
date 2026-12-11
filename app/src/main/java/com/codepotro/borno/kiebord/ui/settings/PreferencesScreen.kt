@@ -48,6 +48,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import com.codepotro.borno.data.GeminiKeyStore
 import com.codepotro.borno.data.GroqKeyStore
+import com.codepotro.borno.data.CloudflareKeyStore
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -546,7 +547,7 @@ fun PreferencesScreen(
             )
             SettingsRadioOption(
                 title = "Auto (recommended)",
-                subtitle = "Groq first, Gemini backup. Needs at least one API key below",
+                subtitle = "Gemini/Groq first, Cloudflare backup, then on-device. Needs at least one API key below",
                 selected = preferences.translatorEngine == "auto",
                 position = GroupPosition.MIDDLE,
                 onSelect = { onUpdateTranslatorEngine("auto") }
@@ -562,8 +563,15 @@ fun PreferencesScreen(
                 title = "Groq only",
                 subtitle = "Fastest, bigger free quota. Only translator text is sent — never regular typing or passwords",
                 selected = preferences.translatorEngine == "groq",
-                position = GroupPosition.BOTTOM,
+                position = GroupPosition.MIDDLE,
                 onSelect = { onUpdateTranslatorEngine("groq") }
+            )
+            SettingsRadioOption(
+                title = "Cloudflare only",
+                subtitle = "Free daily quota (Gemma). Only translator/dictated text is sent — never regular typing or passwords",
+                selected = preferences.translatorEngine == "cloudflare",
+                position = GroupPosition.BOTTOM,
+                onSelect = { onUpdateTranslatorEngine("cloudflare") }
             )
         }
         run { // guide + key fields always visible right under provider radio (mockup order)
@@ -854,6 +862,66 @@ fun PreferencesScreen(
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                }
+            }
+        }
+
+        SettingsCategoryHeader(title = "Cloudflare Backup (Voice + Translator)")
+        run {
+            val ctx = LocalContext.current
+            var accountInput by remember { mutableStateOf("") }
+            var tokenInput by remember { mutableStateOf("") }
+            var hasCf by remember { mutableStateOf(CloudflareKeyStore.hasKey(ctx)) }
+            var cfMsg by remember { mutableStateOf("") }
+            var cfTesting by remember { mutableStateOf(false) }
+            val cfScope = rememberCoroutineScope()
+            SettingsGroup(modifier = Modifier.padding(horizontal = 16.dp)) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("When Gemini/Groq quota ends, Cloudflare Workers AI (Gemma) is used before offline. Only dictated or translator text is sent to Cloudflare — never regular typing or passwords. Cloudflare says it does not train on or retain this text.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    Text("Get a free Cloudflare Workers AI token ↗", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable { try { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://dash.cloudflare.com/?to=/:account/ai/workers-ai"))) } catch (_: Exception) {} }.padding(vertical = 4.dp))
+                    Text("Guide: Cloudflare dashboard > AI > Workers AI > Use REST API > create token, copy Account ID and token.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(10.dp))
+                    Text(if (hasCf) "Cloudflare saved (encrypted, on this phone only)" else "Enter Cloudflare Account ID", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(8.dp))
+                    BasicTextField(value = accountInput, onValueChange = { accountInput = it }, singleLine = true,
+                        textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp), cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 12.dp))
+                    Spacer(Modifier.height(8.dp))
+                    Text("Enter Cloudflare API token", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(8.dp))
+                    BasicTextField(value = tokenInput, onValueChange = { tokenInput = it }, visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), singleLine = true,
+                        textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp), cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 12.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary).clickable {
+                            if (accountInput.isNotBlank() && tokenInput.isNotBlank()) {
+                                if (CloudflareKeyStore.save(ctx, accountInput, tokenInput)) { accountInput = ""; tokenInput = ""; hasCf = true; cfMsg = "Saved" } else cfMsg = "Could not save — please try again"
+                            } else cfMsg = "Enter both Account ID and token"
+                        }.padding(horizontal = 18.dp, vertical = 9.dp)) { Text("Save", color = MaterialTheme.colorScheme.onPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                        Box(modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, Color.Gray.copy(alpha = 0.5f), RoundedCornerShape(50)).clickable {
+                            if (!cfTesting) { cfTesting = true; cfMsg = "Testing…"; cfScope.launch {
+                                cfMsg = withContext(Dispatchers.IO) {
+                                    val creds = CloudflareKeyStore.load(ctx) ?: return@withContext "Save Account ID and token first"
+                                    try {
+                                        val acct = creds.first.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+                                        val conn = (java.net.URL("https://api.cloudflare.com/client/v4/accounts/$acct/ai/v1/chat/completions").openConnection() as java.net.HttpURLConnection).apply {
+                                            requestMethod = "POST"; connectTimeout = 8000; readTimeout = 15000; doOutput = true
+                                            setRequestProperty("Content-Type", "application/json"); setRequestProperty("Authorization", "Bearer " + creds.second.filter { !it.isWhitespace() })
+                                        }
+                                        conn.outputStream.use { it.write("{\"model\":\"@cf/google/gemma-4-26b-a4b-it\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with OK\"}],\"max_tokens\":8}".toByteArray(Charsets.UTF_8)) }
+                                        val code = conn.responseCode; conn.disconnect()
+                                        when (code) { in 200..299 -> "✓ Works"; 429 -> "Daily limit reached"; 401, 403 -> "Token not working — check Account ID/token"; else -> "HTTP $code" }
+                                    } catch (e: Throwable) { "Test failed: ${e.javaClass.simpleName}" }
+                                }; cfTesting = false
+                            } }
+                        }.padding(horizontal = 18.dp, vertical = 9.dp)) { Text("Test Cloudflare", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                        if (hasCf) Box(modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, Color.Gray.copy(alpha = 0.5f), RoundedCornerShape(50)).clickable { CloudflareKeyStore.clear(ctx); hasCf = false; cfMsg = "" }.padding(horizontal = 18.dp, vertical = 9.dp)) { Text("Remove", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                    }
+                    if (cfMsg.isNotEmpty()) { Spacer(Modifier.height(8.dp)); Text(cfMsg, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
         }

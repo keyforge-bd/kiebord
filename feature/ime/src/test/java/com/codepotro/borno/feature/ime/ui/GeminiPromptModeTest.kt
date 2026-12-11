@@ -36,7 +36,7 @@ class GeminiPromptModeTest {
     @Test
     fun literalModeNeverUsesCloud() {
         // Literal = on-device ML Kit only, every cloud engine.
-        for (engine in listOf("auto", "gemini", "groq")) {
+        for (engine in listOf("auto", "gemini", "groq", "cloudflare")) {
             assertFalse(cloudTranslationAllowed(engine, "literal", false, false))
             assertTrue(cloudTranslationAllowed(engine, "idiomatic", false, false))
         }

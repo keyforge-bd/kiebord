@@ -361,7 +361,7 @@ fun TranslateHeaderView(
     // Gemini/Groq request in Literal; Idiomatic keeps the cloud path.
     // cloudEngine (logo/padding) stays true in Literal so the logo tap
     // can still apply Idiomatic and regenerate — design unchanged.
-    val cloudEngine = (engine == "gemini" || engine == "groq" || engine == "auto") && !isPasswordField && !isIncognitoMode
+    val cloudEngine = (engine == "gemini" || engine == "groq" || engine == "auto" || engine == "cloudflare") && !isPasswordField && !isIncognitoMode
     val useGemini = cloudTranslationAllowed(engine, appliedMode, isPasswordField, isIncognitoMode)
     LaunchedEffect(input) { selection = null }
 
@@ -550,12 +550,14 @@ fun TranslateHeaderView(
             com.codepotro.borno.data.GroqKeyStore.load(context) } } catch (_: Throwable) { null }
         val geminiOnlyKey = try { withContext(Dispatchers.IO) {
             GeminiKeyStore.load(context) } } catch (_: Throwable) { null }
+        val cloudflareCreds = try { withContext(Dispatchers.IO) {
+            com.codepotro.borno.data.CloudflareKeyStore.load(context) } } catch (_: Throwable) { null }
         val effectiveEngine = when {
             engine == "auto" && !groqKey.isNullOrBlank() -> "groq"
             engine == "auto" -> "gemini"
             else -> engine
         }
-        val geminiKey = if (effectiveEngine == "groq") groqKey else geminiOnlyKey
+        val geminiKey = when (effectiveEngine) { "groq" -> groqKey; "cloudflare" -> cloudflareCreds?.second; else -> geminiOnlyKey }
         // Each provider uses ONLY its own saved model (shared field made
         // Groq/Gemini overwrite each other).
         val providerModel = resolveProviderModel(effectiveEngine, geminiModel, groqModel)
@@ -584,8 +586,11 @@ fun TranslateHeaderView(
         val geminiT0 = System.currentTimeMillis()
         var resultCacheKey = providerCacheKey
         var (result, geminiError) = try {
-            if (effectiveEngine == "groq") groqTranslate(geminiKey, providerModel, text, effectiveSource.label, effectiveTarget.label, appliedMode)
-            else geminiTranslate(geminiKey, providerModel, text, effectiveSource.label, effectiveTarget.label, appliedMode)
+            when (effectiveEngine) {
+                "groq" -> groqTranslate(geminiKey, providerModel, text, effectiveSource.label, effectiveTarget.label, appliedMode)
+                "cloudflare" -> cloudflareTranslate(cloudflareCreds!!.first, geminiKey, text, effectiveSource.label, effectiveTarget.label, appliedMode)
+                else -> geminiTranslate(geminiKey, providerModel, text, effectiveSource.label, effectiveTarget.label, appliedMode)
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -618,6 +623,13 @@ fun TranslateHeaderView(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Throwable) {}
+        }
+        if (result == null && effectiveEngine != "cloudflare" && cloudflareCreds != null && currentInput.trim() == text) {
+            try {
+                activeProvider = "cloudflare"; geminiState = GeminiIndicatorState.Working
+                val fb = cloudflareTranslate(cloudflareCreds.first, cloudflareCreds.second, text, effectiveSource.label, effectiveTarget.label, appliedMode)
+                if (fb.first != null) { result = fb.first; geminiError = ""; resultCacheKey = providerCacheKey("cloudflare", resolveProviderModel("cloudflare", geminiModel, groqModel), geminiAppliedKey) }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Throwable) {}
         }
         if (currentInput.trim() != text) return@LaunchedEffect
         busy = false
@@ -1274,7 +1286,8 @@ private fun GeminiIndicator(
 
 /** Provider's own model only; stored cross-provider/llama values migrate. */
 internal fun resolveProviderModel(engine: String, geminiModel: String, groqModel: String): String =
-    if (engine == "groq") {
+    if (engine == "cloudflare") "@cf/google/gemma-4-26b-a4b-it"
+    else if (engine == "groq") {
         groqModel.trim().takeIf { it.isNotBlank() && !it.startsWith("gemini") && !it.startsWith("llama") }
             ?: "openai/gpt-oss-20b"
     } else {
@@ -1363,7 +1376,7 @@ internal fun cloudTranslationAllowed(
     isPasswordField: Boolean,
     isIncognitoMode: Boolean
 ): Boolean =
-    (engine == "gemini" || engine == "groq" || engine == "auto") &&
+    (engine == "gemini" || engine == "groq" || engine == "auto" || engine == "cloudflare") &&
         appliedMode != "literal" && !isPasswordField && !isIncognitoMode
 
 /**
@@ -1566,6 +1579,38 @@ private suspend fun groqTranslate(
             ?.takeIf { it.isNotEmpty() }
         if (out != null) out to "" else null to "empty"
         } finally { cancelHandle?.dispose() }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+    catch (e: Throwable) { null to e.javaClass.simpleName }
+}
+/** Cloudflare Workers AI (Gemma), user's own Account ID + token. Backup after Gemini/Groq, before offline ML Kit. Only translator text sent. */
+private suspend fun cloudflareTranslate(
+    accountId: String, token: String, text: String,
+    sourceLabel: String, targetLabel: String, translationMode: String = "idiomatic"
+): Pair<String?, String> = withContext(Dispatchers.IO) {
+    val acct = accountId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+    val safe = token.filter { !it.isWhitespace() }
+    if (acct.isEmpty() || safe.isEmpty()) return@withContext (null to "empty key")
+    val body = org.json.JSONObject().put("model", "@cf/google/gemma-4-26b-a4b-it")
+        .put("messages", org.json.JSONArray().put(org.json.JSONObject().put("role", "user").put("content", geminiPrompt(text, sourceLabel, targetLabel, translationMode))))
+        .put("temperature", if (translationMode == "literal") 0.1 else 0.7)
+        .put("max_tokens", (text.length * 2).coerceIn(1024, 8192)).toString()
+    try {
+        val conn = (java.net.URL("https://api.cloudflare.com/client/v4/accounts/$acct/ai/v1/chat/completions").openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "POST"; connectTimeout = 8000; readTimeout = 15000; doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Authorization", "Bearer $safe")
+        }
+        val cancelHandle = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion { cause ->
+            if (cause is kotlinx.coroutines.CancellationException) { try { conn.disconnect() } catch (_: Throwable) {} }
+        }
+        try {
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            if (code !in 200..299) return@withContext (null to "HTTP $code")
+            val resp = conn.inputStream.use { readTextCapped(it) }
+            val out = org.json.JSONObject(resp).optJSONArray("choices")?.takeIf { it.length() > 0 }?.getJSONObject(0)?.optJSONObject("message")?.optString("content")?.trim()?.takeIf { it.isNotEmpty() }
+            if (out != null) out to "" else null to "empty"
+        } finally { cancelHandle?.dispose(); try { conn.disconnect() } catch (_: Throwable) {} }
     } catch (e: kotlinx.coroutines.CancellationException) { throw e }
     catch (e: Throwable) { null to e.javaClass.simpleName }
 }
