@@ -4852,7 +4852,7 @@ private fun VoiceWaveform(rmsDbFlow: StateFlow<Float>?, color: Color) {
     // and emitted more often (waveform-only flow, keyboard
     // unaffected). Size/fade/slow look unchanged.
     val barCount = 36
-    val sampleMs = 160
+    val sampleMs = 110
     val targets = remember { FloatArray(barCount) }
     val displayed = remember { FloatArray(barCount) }
     val scroll = remember { Animatable(0f) }
@@ -4881,7 +4881,7 @@ private fun VoiceWaveform(rmsDbFlow: StateFlow<Float>?, color: Color) {
             androidx.compose.runtime.withFrameNanos { nowNs ->
                 if (lastNs != 0L) {
                     val dtMs = (nowNs - lastNs) / 1_000_000f
-                    val alpha = 1f - kotlin.math.exp(-dtMs / 110f)
+                    val alpha = 1f - kotlin.math.exp(-dtMs / 80f)
                     for (i in 0 until barCount) {
                         displayed[i] += (targets[i] - displayed[i]) * alpha
                     }
