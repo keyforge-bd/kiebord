@@ -4588,15 +4588,16 @@ private fun SpeakNowBar(
         ) {
             Text(languageLabel, color = colorScheme.effectiveToolbarForeground, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
-        // Provider icon next to language button (user screenshot
-        // direction), translator-style animation (user 2026-12-11):
-        // working pulse/rotate in provider colour, done green pop,
-        // error amber pop + "!". Icon only — panel animation locked.
+        // Provider logo next to language button (user screenshot
+        // 2026-12-11): same adaptive circle as back/BN buttons,
+        // logo centred inside, animates while working; only an
+        // error changes it (amber "!" in the same circle).
         if (provider == "gemini" || provider == "groq" || provider == "ondevice") {
             VoiceProviderIcon(
                 provider = provider,
                 state = providerState,
-                fg = colorScheme.effectiveToolbarForeground
+                fg = colorScheme.effectiveToolbarForeground,
+                circleBackground = colorScheme.keyBackground
             )
         }
         Column(
@@ -4637,15 +4638,22 @@ private fun SpeakNowBar(
 
 
 /**
- * Voice-bar provider icon with translator (GeminiIndicator)
- * animation: working = pulse + slow rotate, done = green pop,
- * error = amber pop + "!". Fixed 20dp box, never shifts layout.
- * On-device outline pulses without rotating (a rotating phone
- * outline reads as a glitch).
+ * Voice-bar provider logo (user 2026-12-11): same 40dp adaptive
+ * circle as the back/BN buttons (keyBackground follows the
+ * theme), provider logo centred inside at 20dp. Working =
+ * logo pulse + slow rotate in the middle of the circle
+ * (on-device outline pulses without rotating). Only an error
+ * changes the mark: amber "!" in the same adaptive circle.
+ * Done/idle show the plain logo — no green flash.
  */
 @Composable
-private fun VoiceProviderIcon(provider: String, state: String, fg: Color) {
-    Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+private fun VoiceProviderIcon(
+    provider: String, state: String, fg: Color, circleBackground: Color
+) {
+    Box(
+        Modifier.size(40.dp).clip(CircleShape).background(circleBackground),
+        contentAlignment = Alignment.Center
+    ) {
         when (state) {
             "working" -> {
                 val transition = rememberInfiniteTransition(label = "voiceProviderPulse")
@@ -4665,20 +4673,18 @@ private fun VoiceProviderIcon(provider: String, state: String, fg: Color) {
                     alpha = 0.65f + (pulse - 0.85f) / 0.30f * 0.35f
                 }) { drawVoiceProviderIcon(provider, fg, null) }
             }
-            "done", "error" -> {
-                val pop = remember(state, provider) { Animatable(0.6f) }
-                LaunchedEffect(state, provider) {
+            "error" -> {
+                val pop = remember(provider) { Animatable(0.6f) }
+                LaunchedEffect(provider) {
                     pop.animateTo(1.15f, tween(180)); pop.animateTo(1f, tween(160))
                 }
-                val color = if (state == "done") Color(0xFF34A853) else Color(0xFFF9AB00)
-                Canvas(Modifier.size(20.dp).graphicsLayer {
-                    scaleX = pop.value; scaleY = pop.value
-                }) { drawVoiceProviderIcon(provider, fg, color) }
-                if (state == "error") {
-                    Text("!", color = Color(0xFFF9AB00), fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.offset(x = 7.dp, y = (-5).dp))
-                }
+                Text(
+                    "!", color = Color(0xFFF9AB00), fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = pop.value; scaleY = pop.value
+                    }
+                )
             }
             else -> Canvas(Modifier.size(20.dp)) {
                 drawVoiceProviderIcon(provider, fg, null)
@@ -4687,7 +4693,7 @@ private fun VoiceProviderIcon(provider: String, state: String, fg: Color) {
     }
 }
 
-/** [override] recolours the whole glyph (done green / error amber). */
+/** [override] recolours the whole glyph if ever needed. */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawVoiceProviderIcon(
     provider: String, fg: Color, override: Color?
 ) {
