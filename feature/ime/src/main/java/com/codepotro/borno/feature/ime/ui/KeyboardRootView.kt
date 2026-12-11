@@ -27,6 +27,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.rememberScrollState
@@ -507,6 +511,10 @@ fun KeyboardRootView(
     // Provider-icon tap: re-check the whole dictated session's
     // punctuation with the selected provider/model and fix it.
     onVoiceProviderTap: () -> Unit = {},
+    // Persisted provider choice for the long-press popup:
+    // "gemini" / "groq" / "ondevice" (default on-device).
+    voiceProviderChoice: String = "ondevice",
+    onVoiceProviderChoose: (String) -> Unit = {},
     voiceTypingEnabled: Boolean = true,
     isNumberPadActive: Boolean = false,
     onToggleNumberPad: () -> Unit = {},
@@ -2908,7 +2916,9 @@ fun KeyboardRootView(
                         )
                     },
                     onMic = { voiceLanguageRestartPending = false; onDismissVoiceTyping() },
-                    onProviderTap = onVoiceProviderTap
+                    onProviderTap = onVoiceProviderTap,
+                    providerChoice = voiceProviderChoice,
+                    onProviderChoose = onVoiceProviderChoose
                 )
             }
             } // voice overlay Box
@@ -4711,7 +4721,9 @@ private fun SpeakNowBar(
     onBack: () -> Unit,
     onLanguageTap: () -> Unit,
     onMic: () -> Unit,
-    onProviderTap: () -> Unit = {}
+    onProviderTap: () -> Unit = {},
+    providerChoice: String = "ondevice",
+    onProviderChoose: (String) -> Unit = {}
 ) {
     Row(
         modifier = modifier
@@ -4749,7 +4761,9 @@ private fun SpeakNowBar(
                 state = providerState,
                 fg = colorScheme.effectiveToolbarForeground,
                 circleBackground = colorScheme.keyBackground,
-                onTap = onProviderTap
+                onTap = onProviderTap,
+                choice = providerChoice,
+                onChoose = onProviderChoose
             )
         }
         Column(
@@ -4798,22 +4812,31 @@ private fun SpeakNowBar(
  * changes the mark: amber "!" in the same adaptive circle.
  * Done/idle show the plain logo — no green flash.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VoiceProviderIcon(
     provider: String, state: String, fg: Color, circleBackground: Color,
-    onTap: () -> Unit = {}
+    onTap: () -> Unit = {},
+    choice: String = "ondevice",
+    onChoose: (String) -> Unit = {}
 ) {
+    // Normally ONE logo circle (user design 2026-12-12).
+    // Long-press reveals the other two provider logos side by
+    // side in their own round circles above; tapping one
+    // selects it and the choice persists. Tap (no long-press)
+    // still re-checks punctuation, unchanged.
+    var showChoices by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    Box(contentAlignment = Alignment.Center) {
     Box(
         Modifier.size(40.dp).clip(CircleShape).background(circleBackground)
-            // Tap = re-check whole dictated text punctuation with
-            // the selected provider/model (user 2026-12-11), same
-            // regenerate-on-logo-tap contract as the translator.
-            // Same 40dp circle/tap target as back/BN, no visual
-            // or animation change.
-            .clickable(
+            .combinedClickable(
                 onClickLabel = "Re-check punctuation",
-                role = androidx.compose.ui.semantics.Role.Button
-            ) { onTap() },
+                onLongClickLabel = "Choose voice provider",
+                role = androidx.compose.ui.semantics.Role.Button,
+                onClick = { onTap() },
+                onLongClick = { showChoices = true }
+            ),
         contentAlignment = Alignment.Center
     ) {
         when (state) {
@@ -4852,6 +4875,52 @@ private fun VoiceProviderIcon(
                 drawVoiceProviderIcon(provider, fg, null)
             }
         }
+    }
+    if (showChoices) {
+        val others = listOf("gemini", "groq", "ondevice")
+            .filter { it != choice }
+        Popup(
+            alignment = Alignment.TopStart,
+            offset = IntOffset(
+                x = with(density) { (-24).dp.roundToPx() },
+                y = with(density) { (-52).dp.roundToPx() }
+            ),
+            onDismissRequest = { showChoices = false },
+            properties = PopupProperties(focusable = true)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .shadow(8.dp, RoundedCornerShape(50))
+                    .clip(RoundedCornerShape(50))
+                    .background(circleBackground)
+                    .padding(6.dp)
+            ) {
+                others.forEach { option ->
+                    Box(
+                        Modifier.size(40.dp).clip(CircleShape)
+                            .background(circleBackground)
+                            .clickable(
+                                onClickLabel = when (option) {
+                                    "gemini" -> "Use Gemini"
+                                    "groq" -> "Use Groq"
+                                    else -> "Use on-device model"
+                                },
+                                role = androidx.compose.ui.semantics.Role.Button
+                            ) {
+                                showChoices = false
+                                onChoose(option)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(Modifier.size(20.dp)) {
+                            drawVoiceProviderIcon(option, fg, null)
+                        }
+                    }
+                }
+            }
+        }
+    }
     }
 }
 

@@ -64,11 +64,21 @@ internal class VoicePunctuationQuotaGuard(
     fun expectedProvider(
         nowMs: Long,
         geminiKeyPresent: Boolean = true,
-        groqKeyPresent: Boolean = true
-    ): String = when {
-        geminiKeyPresent && geminiAllowed(nowMs) -> "gemini"
-        groqKeyPresent && groqAllowed(nowMs) -> "groq"
-        else -> "ondevice"
+        groqKeyPresent: Boolean = true,
+        // Provider the user chose in the long-press popup
+        // (persisted): it stays first always; the other cloud
+        // provider is only a quota fallback, and the chosen
+        // one returns by itself after its cooldown/reset.
+        preferred: String = "gemini"
+    ): String {
+        val order = if (preferred == "groq") {
+            listOf("groq" to (groqKeyPresent && groqAllowed(nowMs)),
+                "gemini" to (geminiKeyPresent && geminiAllowed(nowMs)))
+        } else {
+            listOf("gemini" to (geminiKeyPresent && geminiAllowed(nowMs)),
+                "groq" to (groqKeyPresent && groqAllowed(nowMs)))
+        }
+        return order.firstOrNull { it.second }?.first ?: "ondevice"
     }
     fun geminiQuotaHit(nowMs: Long) { geminiCooldownUntil = nowMs + cooldownMs }
     fun groqQuotaHit(nowMs: Long) { groqCooldownUntil = nowMs + cooldownMs }
@@ -173,10 +183,11 @@ class GeminiVoicePunctuator(private val context: Context) {
     }
 
     /** Logo to show before the next call starts (quota-aware). */
-    fun expectedProvider(): String {
+    fun expectedProvider(preferred: String = "gemini"): String {
         refreshCooldownsFromPrefs()
         return guard.expectedProvider(
         System.currentTimeMillis(),
+        preferred = preferred,
         geminiKeyPresent = !try {
             GeminiKeyStore.load(context)
         } catch (_: Throwable) { null }.isNullOrBlank(),
@@ -199,7 +210,8 @@ class GeminiVoicePunctuator(private val context: Context) {
         // a wrong cached candidate can actually be fixed.
         // Cooldowns are NOT bypassed: a 429 provider is still
         // not called again until its cooldown passes.
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        preferredProvider: String = "gemini"
     ): Result = mutex.withLock {
         withContext(Dispatchers.IO) {
         val text = raw.trim()
@@ -208,7 +220,10 @@ class GeminiVoicePunctuator(private val context: Context) {
         }
         refreshCooldownsFromPrefs()
         val now = System.currentTimeMillis()
-        val (hit, cachedCandidate, cachedProvider) = guard.cached(text, now)
+        // Cache is per preferred provider: a Gemini candidate
+        // must not pose as the chosen Groq provider (or back).
+        val cacheKey = preferredProvider + "\n" + text
+        val (hit, cachedCandidate, cachedProvider) = guard.cached(cacheKey, now)
         if (hit && !forceRefresh) {
             onProvider(cachedProvider)
             DebugLog.log(context, "voice punct cache hit, no request")
@@ -222,79 +237,100 @@ class GeminiVoicePunctuator(private val context: Context) {
         var status = STATUS_FALLBACK
         var candidate: String? = null
         var provider = "ondevice"
-
-        val geminiKey = try { GeminiKeyStore.load(context) } catch (_: Throwable) { null }
-        if (!geminiKey.isNullOrBlank() && guard.geminiAllowed(now)) {
-            onProvider("gemini")
+        // Chosen provider first, always (long-press popup choice
+        // persists); the other is quota/no-key fallback only,
+        // then on-device. After cooldown the chosen one is
+        // tried first again by itself.
+        val order = if (preferredProvider == "groq") {
+            listOf("groq", "gemini")
+        } else {
+            listOf("gemini", "groq")
+        }
+        var primaryQuotaOrNoKey = false
+        for ((index, name) in order.withIndex()) {
+            if (candidate != null) break
+            val key = try {
+                if (name == "gemini") GeminiKeyStore.load(context)
+                else GroqKeyStore.load(context)
+            } catch (_: Throwable) { null }
+            val allowed = if (name == "gemini") {
+                guard.geminiAllowed(System.currentTimeMillis())
+            } else {
+                guard.groqAllowed(System.currentTimeMillis())
+            }
+            if (key.isNullOrBlank() || !allowed) {
+                if (index == 0) {
+                    primaryQuotaOrNoKey = true
+                    status = if (key.isNullOrBlank()) {
+                        if (name == "gemini") STATUS_NO_GEMINI_KEY_GROQ
+                        else STATUS_NO_GROQ_KEY_GEMINI
+                    } else if (name == "gemini") {
+                        STATUS_GEMINI_QUOTA_GROQ
+                    } else {
+                        STATUS_GROQ_QUOTA_GEMINI
+                    }
+                }
+                continue
+            }
+            onProvider(name)
             val t0 = System.currentTimeMillis()
-            val (out, error) = callGemini(geminiKey, geminiModel, text)
+            val (out, error) = if (name == "gemini") {
+                callGemini(key, geminiModel, text)
+            } else {
+                callGroq(key, groqModel, text)
+            }
             candidate = out?.let { validated(text, it) }
             DebugLog.log(
                 context,
-                "voice punct gemini " +
+                "voice punct $name " +
                     if (candidate != null) "OK ${System.currentTimeMillis() - t0}ms"
                     else "FAIL $error ${System.currentTimeMillis() - t0}ms"
             )
-            if (candidate != null) { status = ""; provider = "gemini"; ProviderQuotaState.recordSuccess(context, "gemini", System.currentTimeMillis()) }
-            if (error.contains("429")) {
-                guard.geminiQuotaHit(System.currentTimeMillis())
-                ProviderQuotaState.recordQuotaHit(context, "gemini", System.currentTimeMillis())
-                status = STATUS_GEMINI_QUOTA_GROQ
-            }
-        } else if (geminiKey.isNullOrBlank()) {
-            status = STATUS_NO_GEMINI_KEY_GROQ
-        } else {
-            // In quota cooldown: do not call Gemini at all.
-            status = STATUS_GEMINI_QUOTA_GROQ
-            DebugLog.log(context, "voice punct gemini quota cooldown, no request")
-        }
-
-        if (candidate == null) {
-            val groqKey = try { GroqKeyStore.load(context) } catch (_: Throwable) { null }
-            if (!groqKey.isNullOrBlank() &&
-                guard.groqAllowed(System.currentTimeMillis())
-            ) {
-                onProvider("groq")
-                val t0 = System.currentTimeMillis()
-                val (out, error) = callGroq(groqKey, groqModel, text)
-                candidate = out?.let { validated(text, it) }
-                DebugLog.log(
-                    context,
-                    "voice punct groq fallback " +
-                        if (candidate != null) "OK ${System.currentTimeMillis() - t0}ms"
-                        else "FAIL $error ${System.currentTimeMillis() - t0}ms"
+            if (candidate != null) {
+                provider = name
+                ProviderQuotaState.recordSuccess(
+                    context, name, System.currentTimeMillis()
                 )
-                if (candidate != null) {
-                    provider = "groq"
-                    ProviderQuotaState.recordSuccess(context, "groq", System.currentTimeMillis())
-                    // Gemini failed for a non-quota reason (network/
-                    // invalid candidate): the initial STATUS_FALLBACK
-                    // ("Gemini quota sesh, Pause/Yellow cholche") is
-                    // false once Groq landed the revision. Quota /
-                    // no-key statuses stay: they are still true.
-                    if (status == STATUS_FALLBACK) status = ""
-                }
-                if (error.contains("429")) {
-                    guard.groqQuotaHit(System.currentTimeMillis())
-                    ProviderQuotaState.recordQuotaHit(context, "groq", System.currentTimeMillis())
-                }
-                if (candidate == null) status =
-                    if (error.contains("429")) STATUS_BOTH_QUOTA
-                    else STATUS_FALLBACK
-            } else {
-                // No Groq key / Groq cooldown: Pause/Yellow rules
-                // already in the editor stay. Say so plainly.
-                status = if (status == STATUS_GEMINI_QUOTA_GROQ ||
-                    status == STATUS_NO_GEMINI_KEY_GROQ
-                ) STATUS_FALLBACK else status
+                if (!primaryQuotaOrNoKey) status = ""
             }
+            if (error.contains("429")) {
+                if (name == "gemini") {
+                    guard.geminiQuotaHit(System.currentTimeMillis())
+                } else {
+                    guard.groqQuotaHit(System.currentTimeMillis())
+                }
+                ProviderQuotaState.recordQuotaHit(
+                    context, name, System.currentTimeMillis()
+                )
+                if (index == 0) {
+                    primaryQuotaOrNoKey = true
+                    status = if (name == "gemini") {
+                        STATUS_GEMINI_QUOTA_GROQ
+                    } else {
+                        STATUS_GROQ_QUOTA_GEMINI
+                    }
+                } else if (candidate == null) {
+                    status = STATUS_BOTH_QUOTA
+                }
+            } else if (candidate == null && index == order.lastIndex &&
+                !primaryQuotaOrNoKey
+            ) {
+                status = STATUS_FALLBACK
+            }
+        }
+        if (candidate == null && primaryQuotaOrNoKey &&
+            status != STATUS_BOTH_QUOTA
+        ) {
+            // Fallback could not run either (no key/cooldown):
+            // on-device rules already in the editor stay.
+            status = STATUS_FALLBACK
         }
 
         // Never cache a failure: a no-key/network/429 miss cached
         // for 10 min made the same sentence keep failing (with a
         // false "quota" status) even after the user added a key.
         if (candidate != null) {
-            guard.remember(text, candidate, System.currentTimeMillis(), provider)
+            guard.remember(cacheKey, candidate, System.currentTimeMillis(), provider)
         }
         Result(candidate, status, provider)
         }
@@ -455,6 +491,10 @@ class GeminiVoicePunctuator(private val context: Context) {
             "Gemini quota শেষ — Groq চলছে"
         const val STATUS_NO_GEMINI_KEY_GROQ =
             "Gemini key নেই — Groq চলছে"
+        const val STATUS_GROQ_QUOTA_GEMINI =
+            "Groq quota শেষ — Gemini চলছে"
+        const val STATUS_NO_GROQ_KEY_GEMINI =
+            "Groq key নেই — Gemini চলছে"
         const val STATUS_FALLBACK =
             "Gemini quota শেষ — Pause/Yellow চলছে"
         const val STATUS_BOTH_QUOTA =

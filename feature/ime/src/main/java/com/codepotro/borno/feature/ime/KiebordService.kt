@@ -798,9 +798,7 @@ class KiebordService : InputMethodService() {
                 // flash the device icon green (done), like the
                 // translator. Gemini mode goes working instead
                 // inside maybeGeminiPunctuate.
-                if (preferencesState.voicePunctuationMode !=
-                    KiebordPreferences.VOICE_PUNCTUATION_GEMINI
-                ) {
+                if (!isCloudVoicePunctuationMode()) {
                     voicePunctuationProvider = "ondevice"
                     setVoicePunctuationState("done", resetAfterMs = 1200)
                 }
@@ -1343,10 +1341,11 @@ class KiebordService : InputMethodService() {
                         geminiCheckpointSegment = 0
                         voicePunctuationGeneration++
                         voicePunctuationProvider =
-                            if (preferencesState.voicePunctuationMode ==
-                                KiebordPreferences.VOICE_PUNCTUATION_GEMINI
-                            ) geminiVoicePunctuator.expectedProvider()
-                            else "ondevice"
+                            if (isCloudVoicePunctuationMode()) {
+                                geminiVoicePunctuator.expectedProvider(
+                                    voiceProviderChoice()
+                                )
+                            } else "ondevice"
                         voicePunctuationStatus = ""
                         setVoicePunctuationState("idle")
                         // Yellow mode only: load the Bangla
@@ -1357,8 +1356,7 @@ class KiebordService : InputMethodService() {
                         // modes never load the model.
                         if (preferencesState.voicePunctuationMode ==
                             KiebordPreferences.VOICE_PUNCTUATION_YELLOW ||
-                            preferencesState.voicePunctuationMode ==
-                            KiebordPreferences.VOICE_PUNCTUATION_GEMINI
+                            isCloudVoicePunctuationMode()
                         ) {
                             banglaPunctuationModel.preload()
                             englishPunctuationModel.preload()
@@ -1370,6 +1368,8 @@ class KiebordService : InputMethodService() {
                         voiceInputManager.stop()
                     },
                     onVoiceProviderTap = { recheckVoicePunctuation() },
+                    voiceProviderChoice = voiceProviderChoice(),
+                    onVoiceProviderChoose = { chooseVoiceProvider(it) },
                     voiceTypingEnabled = preferencesState.voiceTypingEnabled && !isPasswordField && !isIncognitoMode &&
                         !PredefinedLayouts.isNumberLayout(activeLayout.id),
                     onKeyPress = { keyDef ->
@@ -1771,6 +1771,64 @@ class KiebordService : InputMethodService() {
         }
     }
 
+    private fun isCloudVoicePunctuationMode(): Boolean =
+        preferencesState.voicePunctuationMode ==
+            KiebordPreferences.VOICE_PUNCTUATION_GEMINI ||
+            preferencesState.voicePunctuationMode ==
+            KiebordPreferences.VOICE_PUNCTUATION_GROQ
+
+    /** Provider chosen in the long-press popup; persisted in
+     *  the same preference Settings uses, so it stays always
+     *  (user 2026-12-12). Default with no choice saved is the
+     *  on-device/mobile model (repository default Yellow/Pause). */
+    private fun voiceProviderChoice(): String = when (
+        preferencesState.voicePunctuationMode
+    ) {
+        KiebordPreferences.VOICE_PUNCTUATION_GEMINI -> "gemini"
+        KiebordPreferences.VOICE_PUNCTUATION_GROQ -> "groq"
+        // Google mode shows the on-device circle; long-press
+        // then offers Gemini + Groq as the other two.
+        KiebordPreferences.VOICE_PUNCTUATION_GOOGLE -> "ondevice"
+        else -> "ondevice"
+    }
+
+    private fun chooseVoiceProvider(choice: String) {
+        val mode = when (choice) {
+            "gemini" -> KiebordPreferences.VOICE_PUNCTUATION_GEMINI
+            "groq" -> KiebordPreferences.VOICE_PUNCTUATION_GROQ
+            else -> if (banglaPunctuationModel.isPackInstalled()) {
+                KiebordPreferences.VOICE_PUNCTUATION_YELLOW
+            } else {
+                KiebordPreferences.VOICE_PUNCTUATION_PAUSE
+            }
+        }
+        // Optimistic local state so the icon switches at once;
+        // DataStore flow then confirms the same value.
+        preferencesState = preferencesState.copy(
+            voicePunctuationMode = mode
+        )
+        serviceScope.launch {
+            preferencesRepo.updateVoicePunctuationMode(mode)
+        }
+        voicePunctuationProvider = if (isCloudVoicePunctuationMode()) {
+            geminiVoicePunctuator.expectedProvider(choice)
+        } else {
+            "ondevice"
+        }
+        setVoicePunctuationState("idle")
+        showVoicePunctuationStatus(
+            when (choice) {
+                "gemini" -> "Gemini select করা হয়েছে"
+                "groq" -> "Groq select করা হয়েছে"
+                else -> "On-device model select করা হয়েছে"
+            }
+        )
+        if (mode != KiebordPreferences.VOICE_PUNCTUATION_PAUSE) {
+            banglaPunctuationModel.preload()
+            englishPunctuationModel.preload()
+        }
+    }
+
     /** Voice-bar status line with timed clear (same 5s as the
      *  quota status); a newer status is never cleared by an
      *  older timer. */
@@ -1881,7 +1939,8 @@ class KiebordService : InputMethodService() {
                 showVoicePunctuationStatus(
                     "Google mode-এ recheck নেই — KeyForge/Pause/Gemini-Groq নাও"
                 )
-            VoicePunctuationMode.GEMINI -> {
+            VoicePunctuationMode.GEMINI,
+            VoicePunctuationMode.GROQ -> {
                 if (!flushGeminiSessionRevision(
                         micOff = false,
                         force = true,
@@ -2055,9 +2114,7 @@ class KiebordService : InputMethodService() {
      *  (that punctuation is already in the editor), not a
      *  spinning Gemini logo for a call not yet made. */
     private fun queueGeminiSessionRevision(rawText: String) {
-        if (preferencesState.voicePunctuationMode !=
-            KiebordPreferences.VOICE_PUNCTUATION_GEMINI
-        ) return
+        if (!isCloudVoicePunctuationMode()) return
         val raw = rawText.trim()
         if (raw.isEmpty()) return
         geminiPendingSegments++
@@ -2069,7 +2126,7 @@ class KiebordService : InputMethodService() {
             // Groq during its cooldown, or on-device when both
             // are limited) — flipping to the phone icon here made
             // it look like all three providers run at once.
-            voicePunctuationProvider = geminiVoicePunctuator.expectedProvider()
+            voicePunctuationProvider = geminiVoicePunctuator.expectedProvider(voiceProviderChoice())
             setVoicePunctuationState("done", resetAfterMs = 1200)
         }
     }
@@ -2094,9 +2151,7 @@ class KiebordService : InputMethodService() {
             geminiPendingWords = 0
             return false
         }
-        if (preferencesState.voicePunctuationMode !=
-            KiebordPreferences.VOICE_PUNCTUATION_GEMINI
-        ) {
+        if (!isCloudVoicePunctuationMode()) {
             geminiPendingSegments = 0
             geminiPendingWords = 0
             return false
@@ -2198,7 +2253,9 @@ class KiebordService : InputMethodService() {
                         // whole session, keeping quota status up.
                         onDeviceVoiceRecheck(
                             recheckSnapshot,
-                            VoicePunctuationMode.GEMINI,
+                            VoicePunctuationMode.fromPreference(
+                                preferencesState.voicePunctuationMode
+                            ),
                             keepStatus = true
                         )
                     }
@@ -2237,9 +2294,7 @@ class KiebordService : InputMethodService() {
         onFallback: (() -> Unit)? = null,
         applyCandidate: (String) -> Unit
     ) {
-        if (preferencesState.voicePunctuationMode !=
-            KiebordPreferences.VOICE_PUNCTUATION_GEMINI
-        ) return
+        if (!isCloudVoicePunctuationMode()) return
         val raw = rawText.trim()
         if (raw.isEmpty()) return
         if (isSensitiveOrNumberEditor()) return
@@ -2252,7 +2307,7 @@ class KiebordService : InputMethodService() {
         // queued. Quota-aware: during Gemini's cooldown that is
         // Groq, not a hardcoded Gemini logo (user 2026-12-11:
         // limit শেষ, Groq চলছে, কিন্তু Groq logo দেখায় না).
-        voicePunctuationProvider = geminiVoicePunctuator.expectedProvider()
+        voicePunctuationProvider = geminiVoicePunctuator.expectedProvider(voiceProviderChoice())
         setVoicePunctuationState("working")
         serviceScope.launch {
             var candidate: String? = null
@@ -2270,7 +2325,8 @@ class KiebordService : InputMethodService() {
                             setVoicePunctuationState("working")
                         }
                     },
-                    forceRefresh = forceRefresh
+                    forceRefresh = forceRefresh,
+                    preferredProvider = voiceProviderChoice()
                 )
                 candidate = result.candidate
                 // Only the last queued revision publishes a terminal

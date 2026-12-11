@@ -305,19 +305,35 @@ fun VoiceTypingScreen(
                 }
             )
             SettingsRadioOption(
-                title = "Gemini / Groq",
+                title = "Gemini",
                 subtitle = "Dictated text is sent with your API keys " +
                     "(Settings > Translator). Gemini runs first; if its " +
                     "limit ends, Groq takes over automatically, and " +
                     "Gemini returns when the limit resets. If both " +
                     "limits end, on-device punctuation continues and " +
-                    "the mic stays on.",
+                    "the mic stays on. Long-press the voice-bar logo " +
+                    "to switch provider; the choice is saved.",
                 selected = preferences.voicePunctuationMode ==
                     KiebordPreferences.VOICE_PUNCTUATION_GEMINI,
-                position = GroupPosition.BOTTOM,
+                position = GroupPosition.MIDDLE,
                 onSelect = {
                     onUpdateVoicePunctuationMode(
                         KiebordPreferences.VOICE_PUNCTUATION_GEMINI
+                    )
+                }
+            )
+            SettingsRadioOption(
+                title = "Groq",
+                subtitle = "Groq runs first; if its limit ends, " +
+                    "Gemini takes over automatically, and Groq " +
+                    "returns when the limit resets. If both limits " +
+                    "end, on-device punctuation continues.",
+                selected = preferences.voicePunctuationMode ==
+                    KiebordPreferences.VOICE_PUNCTUATION_GROQ,
+                position = GroupPosition.BOTTOM,
+                onSelect = {
+                    onUpdateVoicePunctuationMode(
+                        KiebordPreferences.VOICE_PUNCTUATION_GROQ
                     )
                 }
             )

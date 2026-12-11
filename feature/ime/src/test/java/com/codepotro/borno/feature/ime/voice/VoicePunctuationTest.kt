@@ -1269,6 +1269,24 @@ class VoicePunctuationTest {
         fresh.restoreCooldowns(5000, 0)
         assertEquals("groq", fresh.expectedProvider(1000))
         assertEquals("gemini", fresh.expectedProvider(5000))
+        // Long-press popup choice persists as preferred provider
+        // (user 2026-12-12): Groq chosen stays first, Gemini is
+        // only its quota fallback, Groq returns after reset.
+        val chosen = VoicePunctuationQuotaGuard(cooldownMs = 1000)
+        assertEquals(
+            "groq", chosen.expectedProvider(0, preferred = "groq")
+        )
+        chosen.groqQuotaHit(0)
+        assertEquals(
+            "gemini", chosen.expectedProvider(999, preferred = "groq")
+        )
+        assertEquals(
+            "groq", chosen.expectedProvider(1000, preferred = "groq")
+        )
+        assertEquals(
+            VoicePunctuationMode.GROQ,
+            VoicePunctuationMode.fromPreference("groq")
+        )
     }
 
     @Test

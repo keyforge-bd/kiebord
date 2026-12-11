@@ -50,13 +50,18 @@ enum class VoicePunctuationMode {
     // is explicitly selected. Synchronous fallback below is the
     // Yellow/Pause hybrid; the async Gemini result revises the
     // segment afterwards. General typing never goes to cloud.
-    GEMINI;
+    GEMINI,
+    // Groq chosen explicitly (long-press provider popup,
+    // user 2026-12-12): Groq first, Gemini only as quota
+    // fallback, then on-device. Same sync fallback as GEMINI.
+    GROQ;
 
     companion object {
         fun fromPreference(value: String): VoicePunctuationMode = when (value) {
             "google" -> GOOGLE
             "yellow" -> YELLOW
             "gemini" -> GEMINI
+            "groq" -> GROQ
             else -> PAUSE
         }
     }
@@ -538,7 +543,8 @@ class VoiceSessionTracker(
             // and mic never wait on the network; the async Gemini
             // result revises this segment when it arrives, and on
             // quota/error the fallback simply stays.
-            VoicePunctuationMode.YELLOW, VoicePunctuationMode.GEMINI -> {
+            VoicePunctuationMode.YELLOW, VoicePunctuationMode.GEMINI,
+            VoicePunctuationMode.GROQ -> {
                 maybeInsertCommaForPause(raw, nowMs)
                 punctuateFinalHybrid(raw)
             }
