@@ -840,6 +840,124 @@ class VoicePunctuationTest {
     }
 
     @Test
+    fun kiJenoIndefiniteStatementGetsDariNotQuestion() {
+        // User correction 2026-12-11: "তুমি এখানে দাঁড়িয়ে কি
+        // যেন করছো?" — prosnobodhok hobe na, prosno kora hoy
+        // nai, present tense-e kichu ekta kortese. কি/কী যেন is
+        // indefinite something, so the clause is a statement.
+        assertEquals(
+            "তুমি এখানে দাঁড়িয়ে কি যেন করছো।",
+            VoiceSessionTracker.punctuateFinal("তুমি এখানে দাঁড়িয়ে কি যেন করছো")
+        )
+        // Recognizer / model "?" on it is revised to dari.
+        assertEquals(
+            "তুমি এখানে দাঁড়িয়ে কি যেন করছো।",
+            VoiceSessionTracker.punctuateFinal("তুমি এখানে দাঁড়িয়ে কি যেন করছো?")
+        )
+        assertEquals(
+            "তুমি এখানে দাঁড়িয়ে কী যেন করছো।",
+            VoiceSessionTracker.punctuateFinal("তুমি এখানে দাঁড়িয়ে কী যেন করছো?")
+        )
+        assertEquals("সে কি যেন বলল।", VoiceSessionTracker.punctuateFinal("সে কি যেন বলল"))
+        assertEquals(
+            "কি যেন একটা হয়েছে।",
+            VoiceSessionTracker.punctuateFinal("কি যেন একটা হয়েছে")
+        )
+        assertEquals(
+            "কি যেন একটা হয়েছে।",
+            VoiceSessionTracker.punctuateFinal("কি যেন একটা হয়েছে?")
+        )
+        // Same indefinite যেন after other interrogatives.
+        assertEquals("কে যেন এসেছে।", VoiceSessionTracker.punctuateFinal("কে যেন এসেছে"))
+        assertEquals(
+            "কোথায় যেন রেখেছি।",
+            VoiceSessionTracker.punctuateFinal("কোথায় যেন রেখেছি")
+        )
+        assertEquals(
+            "কেন যেন ভালো লাগছে না।",
+            VoiceSessionTracker.punctuateFinal("কেন যেন ভালো লাগছে না")
+        )
+        // Contrast: real questions keep "?".
+        assertEquals("কি বললা এটা?", VoiceSessionTracker.punctuateFinal("কি বললা এটা"))
+        assertEquals("তুমি কি করছো?", VoiceSessionTracker.punctuateFinal("তুমি কি করছো"))
+        // Recall question: যেন phrase fronted with a
+        // second-person verb / trailing listener subject.
+        assertEquals(
+            "কি যেন বললে তুমি?",
+            VoiceSessionTracker.punctuateFinal("কি যেন বললে তুমি")
+        )
+        assertEquals(
+            "কি যেন বললে?",
+            VoiceSessionTracker.punctuateFinal("কি যেন বললে")
+        )
+        // Rolling re-analysis revises an earlier wrong "?" and
+        // leaves a real question and "!" untouched.
+        assertEquals(
+            "ও মাই গড! তুমি এখানে দাঁড়িয়ে কি যেন করছো। কি বললা এটা?",
+            VoiceSessionTracker.analyzeSession(
+                "ও মাই গড! তুমি এখানে দাঁড়িয়ে কি যেন করছো? কি বললা এটা?",
+                isFinal = true
+            )
+        )
+        // Live tracker: chunk arrives with recognizer "?",
+        // later chunk triggers whole-session re-read.
+        val tracker = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.PAUSE }
+        )
+        var editor = ""
+        fun apply(edit: VoiceTextEdit) {
+            editor = editor.dropLast(edit.deleteBeforeCursor) + edit.textToInsert
+        }
+        val before: (Int) -> String? = { n -> editor.takeLast(n) }
+        apply(
+            tracker.onFinalResult(
+                "তুমি এখানে দাঁড়িয়ে কি যেন করছো?", before, nowMs = 1_000L
+            )
+        )
+        apply(tracker.onFinalResult("আমি দেখছি", before, nowMs = 3_000L))
+        assertEquals("তুমি এখানে দাঁড়িয়ে কি যেন করছো। আমি দেখছি। ", editor)
+        // Yellow model "?" overridden; translator parity;
+        // Google mode untouched.
+        val yellow = VoiceSessionTracker(
+            modelPunctuator = { "তুমি এখানে দাঁড়িয়ে কি যেন করছো?" },
+            punctuationModeProvider = { VoicePunctuationMode.YELLOW }
+        )
+        assertEquals(
+            "তুমি এখানে দাঁড়িয়ে কি যেন করছো।",
+            yellow.punctuateSegment(
+                "তুমি এখানে দাঁড়িয়ে কি যেন করছো", true, nowMs = 1_000L
+            )
+        )
+        val pause = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.PAUSE }
+        )
+        assertEquals(
+            "সে কি যেন বলল।",
+            pause.punctuateSegment("সে কি যেন বলল?", true, nowMs = 1_000L)
+        )
+        val google = VoiceSessionTracker(
+            punctuationModeProvider = { VoicePunctuationMode.GOOGLE }
+        )
+        assertEquals(
+            "তুমি এখানে দাঁড়িয়ে কি যেন করছো?",
+            google.punctuateSegment(
+                "তুমি এখানে দাঁড়িয়ে কি যেন করছো?", true, nowMs = 1_000L
+            )
+        )
+        // Earlier regressions still hold.
+        assertEquals("বুঝতে পারছো?", VoiceSessionTracker.punctuateFinal("বুঝতে পারছো"))
+        assertEquals(
+            "আমি ঢাকায় থাকি, তুমি কোথায় থাকো?",
+            VoiceSessionTracker.punctuateFinal("আমি ঢাকায় থাকি তুমি কোথায় থাকো")
+        )
+        assertEquals(
+            "আমি জানি সে কোথায় গেছে।",
+            VoiceSessionTracker.punctuateFinal("আমি জানি সে কোথায় গেছে")
+        )
+        assertEquals("ও মাই গড!", VoiceSessionTracker.punctuateFinal("ও মাই গড"))
+    }
+
+    @Test
     fun continuousRestartPolicyNeverStopsOnSilenceOrBusy() {
         // User 2026-12-11: continuous cholteshe na. Silence and
         // restart-race busy/client must restart without counting

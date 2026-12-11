@@ -409,8 +409,10 @@ class VoiceSessionTracker(
         // Whole-sentence clause commas the model and the pause
         // both missed (no pause was given): আমি ঢাকায় থাকি |
         // তুমি কোথায় থাকো. Existing model commas are respected.
-        val withSentenceCommas = cleanPunctuation(
-            VoiceSentenceAnalysis.addInternalCommas(withAll)
+        val withSentenceCommas = repairSentenceTerminals(
+            cleanPunctuation(
+                VoiceSentenceAnalysis.addInternalCommas(withAll)
+            )
         )
         val core = withSentenceCommas.trimEnd('"', '\'', '”', '’', ')', ']', '}', '»')
         if (core.isNotEmpty() && core.last() in TERMINAL_PUNCTUATION_CHARS) {
@@ -435,6 +437,11 @@ class VoiceSessionTracker(
                     withSentenceCommas.replaceRange(core.length - 1, core.length, "!")
                 core.last() == '?' && emotion.exclamatoryConstruction ->
                     withSentenceCommas.replaceRange(core.length - 1, core.length, "!")
+                // Model "?" on an indefinite কি যেন statement
+                // becomes a dari, same as the recognizer path.
+                core.last() == '?' && isIndefiniteJenoFinalClause(raw) &&
+                    !emotion.exclamatory ->
+                    withSentenceCommas.replaceRange(core.length - 1, core.length, "।")
                 core.last() == '।' && isQuestionText(raw) ->
                     withSentenceCommas.replaceRange(core.length - 1, core.length, "?")
                 else -> withSentenceCommas
@@ -595,7 +602,7 @@ class VoiceSessionTracker(
          * segments are never rewritten.
          */
         internal fun repairSentenceTerminals(text: String): String {
-            if (text.none { it in "।." }) return text
+            if (text.none { it in "।.?" }) return text
             val out = StringBuilder()
             var start = 0
             for (i in text.indices) {
@@ -604,8 +611,20 @@ class VoiceSessionTracker(
                 val segment = text.substring(start, i)
                 val trimmed = segment.trim()
                 val replacement = when {
-                    c !in "।." || trimmed.isEmpty() ||
+                    trimmed.isEmpty() ||
                         trimmed.any { it in "\"“”" } -> c
+                    // Rolling revision the other way: a "?" that
+                    // closed an indefinite কি যেন statement
+                    // ("তুমি এখানে দাঁড়িয়ে কি যেন করছো?" —
+                    // user correction 2026-12-11, prosno kora
+                    // hoy nai) becomes a dari once the whole
+                    // session is re-read. A real question's "?"
+                    // and every "!" stay untouched.
+                    c == '?' &&
+                        VoiceSentenceAnalysis
+                            .isIndefiniteJenoStatement(trimmed) &&
+                        !VoiceTextEmotion.analyze(trimmed).exclamatory -> '।'
+                    c !in "।." -> c
                     isQuestionText(trimmed) -> '?'
                     VoiceTextEmotion.analyze(trimmed).exclamatory -> '!'
                     else -> c
@@ -630,7 +649,9 @@ class VoiceSessionTracker(
                 // Quoted speech (core shorter than trimmed) is
                 // never rewritten inside the quote.
                 val withCommas = if (core.length == trimmed.length) {
-                    VoiceSentenceAnalysis.addInternalCommas(trimmed)
+                    repairSentenceTerminals(
+                        VoiceSentenceAnalysis.addInternalCommas(trimmed)
+                    )
                 } else {
                     trimmed
                 }
@@ -655,6 +676,16 @@ class VoiceSessionTracker(
                     }
                 }
                 return when {
+                    // Recognizer "?" on an indefinite কি যেন
+                    // statement becomes a dari ("তুমি এখানে
+                    // দাঁড়িয়ে কি যেন করছো?" -> "…করছো।").
+                    commaCore.length == withCommas.length &&
+                        commaCore.last() == '?' &&
+                        isIndefiniteJenoFinalClause(commaCore) &&
+                        !emotion.exclamatory ->
+                        withCommas.replaceRange(
+                            commaCore.length - 1, commaCore.length, "।"
+                        )
                     commaCore.length == withCommas.length &&
                         commaCore.last() in "।." && emotion.exclamatory &&
                         (emotion.exclamatoryConstruction ||
@@ -674,8 +705,10 @@ class VoiceSessionTracker(
                     else -> withCommas
                 }
             }
-            val body = VoiceSentenceAnalysis.addInternalCommas(
-                trimmed.trimEnd(',', ';', ':', '،')
+            val body = repairSentenceTerminals(
+                VoiceSentenceAnalysis.addInternalCommas(
+                    trimmed.trimEnd(',', ';', ':', '،')
+                )
             )
             if (body.isEmpty()) return trimmed
             // "Really?," -> comma stripped above would re-add "?".
@@ -709,8 +742,35 @@ class VoiceSessionTracker(
             return banglaChars >= latinChars && banglaChars > 0
         }
 
+        /**
+         * The final clause (after the last terminal mark) is an
+         * indefinite কি যেন statement, so its terminal is a dari
+         * even when an earlier sentence in the same text really
+         * was a question.
+         */
+        internal fun isIndefiniteJenoFinalClause(text: String): Boolean {
+            val core = text.trim()
+                .trimEnd('"', '\'', '”', '’', ')', ']', '}', '»')
+                .trimEnd('।', '.', '?', '!', '…')
+            val lastTerminal = core.lastIndexOfAny(charArrayOf('।', '?', '!'))
+            val finalClause = if (lastTerminal >= 0) {
+                core.substring(lastTerminal + 1)
+            } else {
+                core
+            }
+            return VoiceSentenceAnalysis
+                .isIndefiniteJenoStatement(finalClause.trim())
+        }
+
         internal fun isQuestionText(text: String): Boolean {
             val body = text.trim()
+            // কি/কী যেন + verb is indefinite something, a
+            // statement ("তুমি এখানে দাঁড়িয়ে কি যেন করছো।",
+            // "সে কি যেন বলল।", "কি যেন একটা হয়েছে।"), not a
+            // question — unless direct-question syntax sits
+            // outside the যেন phrase ("কি যেন বললে তুমি?"),
+            // which the helper already excludes.
+            if (isIndefiniteJenoFinalClause(body)) return false
             val words = body.split(' ').filter { it.isNotBlank() }
                 .map { it.trim('“', '‘', '"', '\'', ',', '।', '.', '?', '!', ';', ':') }
             val first = words.firstOrNull()?.lowercase() ?: ""

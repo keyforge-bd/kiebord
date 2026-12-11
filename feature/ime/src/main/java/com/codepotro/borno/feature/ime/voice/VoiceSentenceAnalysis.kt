@@ -136,6 +136,90 @@ internal object VoiceSentenceAnalysis {
         "কে", "কারা", "কার", "কাকে", "কোনটা", "কত", "কয়টা", "নাকি"
     ).map { fold(it) }.toSet()
 
+    // Interrogative + যেন is an indefinite, not a question:
+    // "তুমি এখানে দাঁড়িয়ে কি যেন করছো।" (user correction
+    // 2026-12-11: present tense-e kichu ekta kortese, prosno
+    // kora hoy nai), "সে কি যেন বলল।", "কি যেন একটা হয়েছে।",
+    // "কে যেন এসেছে।", "কোথায় যেন রেখেছি।" The কি/কে/কোথায়
+    // there means something/someone/somewhere, so the clause is
+    // a statement and takes a dari. It stays a question only
+    // when direct-question syntax sits outside the যেন phrase:
+    // a recall question fronting it with a second-person verb
+    // ("কি যেন বললে?", "কি যেন বললে তুমি?"), another question
+    // word, or a direct ending (নাকি / তাই না / হবে তো).
+    private val JENO_INTERROGATIVES = setOf(
+        "কি", "কী", "কেন", "কখন", "কোথায়", "কিভাবে", "কীভাবে",
+        "কে", "কারা", "কার", "কাকে", "কোনটা", "কোন", "কত",
+        "কয়টা", "কেমন"
+    ).map { fold(it) }.toSet()
+
+    private val DIRECT_QUESTION_ENDINGS = listOf(
+        "নাকি", "তাই না", "ঠিক না", "হবে তো", "ঠিক আছে তো",
+        "আছো তো", "আছেন তো"
+    ).map { fold(it) }
+
+    private val SECOND_PERSON_VERB_ENDINGS = listOf(
+        "ছো", "ছেন", "লে", "লেন", "বে", "বেন", "ছিস", "বি"
+    ).map { fold(it) }
+
+    /**
+     * True when the clause's only question-looking word is an
+     * indefinite interrogative + যেন phrase and no direct
+     * question marker sits outside it (see above).
+     */
+    fun isIndefiniteJenoStatement(text: String): Boolean {
+        val folded = words(text)
+        if (folded.size < 3) return false
+        val jeno = fold("যেন")
+        val pairStarts = folded.indices.filter {
+            folded[it] in JENO_INTERROGATIVES &&
+                it + 1 < folded.size && folded[it + 1] == jeno
+        }
+        if (pairStarts.isEmpty()) return false
+        val joined = folded.joinToString(" ")
+        if (DIRECT_QUESTION_ENDINGS.any {
+                joined == it || joined.endsWith(" " + it)
+            }
+        ) return false
+        // Another interrogative outside the যেন phrase is a real
+        // question ("তুমি কেন কি যেন করছো?"). The কি of the
+        // "কি যেন কি হয়েছে" idiom is part of the phrase, not
+        // another question word.
+        val pairWords = pairStarts.flatMap { listOf(it, it + 1) }.toSet()
+        val hasOtherQuestionWord = folded.indices.any { i ->
+            i !in pairWords && folded[i] in QUESTION_WORDS &&
+                !(folded[i] in setOf(fold("কি"), fold("কী")) &&
+                    i > 0 && folded[i - 1] == jeno)
+        }
+        if (hasOtherQuestionWord) return false
+        // Recall question: যেন phrase fronted, second-person
+        // verb ("কি যেন বললে?", "কি যেন তুমি বললে?"), or the
+        // listener subject trailing after the verb
+        // ("কি যেন বললে তুমি?"). Subject-first order stays a
+        // statement observation ("তুমি কি যেন করছো।").
+        val last = folded.last()
+        val secondPersonVerb = { word: String ->
+            isFiniteVerb(word) &&
+                SECOND_PERSON_VERB_ENDINGS.any { word.endsWith(it) }
+        }
+        if (pairStarts.first() == 0 && secondPersonVerb(last)) return false
+        if (last in SECOND_PERSON_SUBJECTS && folded.size >= 2 &&
+            secondPersonVerb(folded[folded.size - 2])
+        ) return false
+        return true
+    }
+
+    /** A question word that is not part of an indefinite যেন phrase. */
+    private fun hasDirectQuestionWord(folded: List<String>): Boolean {
+        val jeno = fold("যেন")
+        return folded.indices.any { i ->
+            folded[i] in QUESTION_WORDS &&
+                !(i + 1 < folded.size && folded[i + 1] == jeno) &&
+                !(folded[i] in setOf(fold("কি"), fold("কী")) &&
+                    i > 0 && folded[i - 1] == jeno)
+        }
+    }
+
     private val SPEECH_VERBS = setOf(
         "বললাম", "বললে", "বললো", "বললেন", "বলল", "বলেছে", "বলেছেন",
         "জিজ্ঞেস", "শুধালো", "জানালো", "জানালেন"
@@ -221,12 +305,14 @@ internal object VoiceSentenceAnalysis {
                 word in CLAUSE_SUBJECTS && prevClauseFinished &&
                     !isEmbeddedClause(folded, i) ->
                     markAfter[i - 1] =
-                        if (rest.any { it in QUESTION_WORDS } ||
+                        if (hasDirectQuestionWord(rest) ||
                             isListenerQuestion(rest.joinToString(" "))
                         ) ',' else '।'
                 // Reported speech: সে বলল | মা আসবে.
                 prev in SPEECH_VERBS && word != fold("যে") &&
-                    word !in QUESTION_WORDS &&
+                    !(word in QUESTION_WORDS &&
+                        !(i + 1 < folded.size &&
+                            folded[i + 1] == fold("যেন"))) &&
                     word !in OBJECT_PRONOUNS && !isFiniteVerb(word) &&
                     !word.endsWith(fold("য়ে")) && !word.endsWith(fold("তে")) ->
                     markAfter[i - 1] = ','
@@ -348,6 +434,10 @@ internal object VoiceSentenceAnalysis {
     fun isListenerQuestion(text: String): Boolean {
         val folded = words(text)
         if (folded.isEmpty()) return false
+        // "তুমি কি যেন করছো।" — listener subject + second-person
+        // verb, but কি যেন is indefinite something, not a
+        // question (user correction 2026-12-11).
+        if (isIndefiniteJenoStatement(text)) return false
         val joined = folded.joinToString(" ")
         // Guards: conditional, reported, embedded and negated
         // statements keep their dari.
