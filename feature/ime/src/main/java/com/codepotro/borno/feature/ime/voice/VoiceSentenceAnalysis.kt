@@ -220,7 +220,10 @@ internal object VoiceSentenceAnalysis { // indirect-kina guard: 0.3.72
         "বোঝা যাচ্ছে না", "বোঝা যায় না", "বোঝা যায় না",
         "বুঝতে পারছি না", "বুঝতে পারতেছি না", "বুঝতে পারলাম না",
         "বুঝতে পারি না", "বলতে পারছি না", "বলতে পারতেছি না",
-        "বলতে পারলাম না", "বলতে পারি না", "ঠিক জানি না"
+        "বলতে পারলাম না", "বলতে পারি না", "ঠিক জানি না",
+        "বুঝতেছি না", "বুঝছি না", "বুঝলাম না", "জানে না",
+        "জানেন না", "জানি নাই", "বুঝি নাই", "বুঝতে পারছে না",
+        "বুঝতে পারতেছে না", "বুঝতে পারছেন না"
     ).map { fold(it) }
 
     /**
@@ -263,11 +266,11 @@ internal object VoiceSentenceAnalysis { // indirect-kina guard: 0.3.72
         val negIndex = NEGATED_COGNITION
             .map { joined.indexOf(it) }.filter { it >= 0 }.minOrNull()
         if (negIndex != null) {
-            val embeddedAt = listOfNotNull(kinaIndex, questionIndex)
-                .minOrNull() ?: return false
-            val embeddedChar = folded.take(embeddedAt)
-                .sumOf { it.length + 1 }
-            if (negIndex > embeddedChar) return true
+            // Either order states the same thing: "কি হইতেছে
+            // বুঝতেছি না।" and "বুঝতে পারতেছি না কি হইতেছে।"
+            // are both statements (direct endings and listener
+            // clauses already returned false above).
+            return true
         }
         if (kinaIndex == null) return false
         val after = folded.drop(kinaIndex + 1)
@@ -559,6 +562,14 @@ internal object VoiceSentenceAnalysis { // indirect-kina guard: 0.3.72
         if (!hasListener || clause.size < 2 || clause.size > 4) return false
         val last = clause.last()
         if (!isFiniteVerb(last)) return false
+        // Present-tense listener forms have no ছো/বে ending:
+        // "তুমি জানো?", "আপনি বোঝেন?", "তুমি চাও?" — imperatives
+        // (বলো/শোনো) deliberately not in this set.
+        if (last in setOf(
+                "জানো", "জানেন", "পারো", "পারেন", "বোঝো",
+                "বোঝেন", "চাও", "চান"
+            ).map { fold(it) }.toSet()
+        ) return true
         return SECOND_PERSON_ENDINGS.any { last.endsWith(it) }
     }
 }

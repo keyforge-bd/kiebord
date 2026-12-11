@@ -5,6 +5,8 @@ import com.codepotro.borno.data.DebugLog
 import com.codepotro.borno.data.GeminiKeyStore
 import com.codepotro.borno.data.GroqKeyStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -69,12 +71,19 @@ class GeminiVoicePunctuator(private val context: Context) {
     data class Result(val candidate: String?, val status: String, val provider: String = "ondevice")
 
     private val guard = VoicePunctuationQuotaGuard()
+    // Finals can arrive while the previous call is still in
+    // flight: without serializing, identical utterances both
+    // miss the cache and both spend quota, two 429s both pass
+    // the cooldown check, and the plain LinkedHashMap cache is
+    // mutated from several IO threads at once.
+    private val mutex = Mutex()
 
     suspend fun punctuate(
         raw: String,
         geminiModel: String,
         groqModel: String
-    ): Result = withContext(Dispatchers.IO) {
+    ): Result = mutex.withLock {
+        withContext(Dispatchers.IO) {
         val text = raw.trim()
         if (text.isEmpty() || text.length > MAX_CHARS) {
             return@withContext Result(null, "", "ondevice")
@@ -146,8 +155,14 @@ class GeminiVoicePunctuator(private val context: Context) {
             }
         }
 
-        guard.remember(text, candidate, System.currentTimeMillis(), provider)
+        // Never cache a failure: a no-key/network/429 miss cached
+        // for 10 min made the same sentence keep failing (with a
+        // false "quota" status) even after the user added a key.
+        if (candidate != null) {
+            guard.remember(text, candidate, System.currentTimeMillis(), provider)
+        }
         Result(candidate, status, provider)
+        }
     }
 
     private fun validated(raw: String, out: String): String? {

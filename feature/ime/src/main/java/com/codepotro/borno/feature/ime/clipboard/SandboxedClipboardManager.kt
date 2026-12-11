@@ -370,6 +370,9 @@ class SandboxedClipboardManager internal constructor(
     }
 
     fun clearAll() {
+        // Quarantined history is still the user's clips: "clear
+        // all" must not leave it on disk (or in a backup).
+        deleteQuarantineFiles()
         val cleared = clips.toList()
         clips.clear()
         quickPasteClip = null
@@ -737,14 +740,26 @@ class SandboxedClipboardManager internal constructor(
         }
     }
 
-    /** Move an unloadable history file aside instead of destroying it. */
+    /**
+     * Move an unloadable history file aside instead of destroying
+     * it. Fixed name (backup rules cannot wildcard): the old
+     * timestamped quarantine names escaped the backup/data-
+     * extraction exclusions, so the full plaintext history rode
+     * cloud backup/device transfer and was never deleted.
+     */
     private fun quarantineStorageFile() {
         try {
-            val aside = File(
-                filesDir,
-                "kiebord_clipboard_v1.json.quarantine-${System.currentTimeMillis()}"
-            )
-            storageFile.renameTo(aside)
+            deleteQuarantineFiles()
+            storageFile.renameTo(File(filesDir, QUARANTINE_FILE))
+        } catch (_: Exception) {}
+    }
+
+    private fun deleteQuarantineFiles() {
+        try {
+            filesDir.listFiles { f ->
+                f.name == QUARANTINE_FILE ||
+                    f.name.startsWith("kiebord_clipboard_v1.json.quarantine-")
+            }?.forEach { it.delete() }
         } catch (_: Exception) {}
     }
 
@@ -812,6 +827,7 @@ class SandboxedClipboardManager internal constructor(
         private const val MAX_PINNED_CLIPS = 200
         private const val MAX_CLIP_CHARS = 100_000
         private const val MAX_STORAGE_BYTES = 20L * 1024 * 1024
+        private const val QUARANTINE_FILE = "kiebord_clipboard_v1.quarantine"
         private const val MAX_IMPORT_TOTAL_CHARS = 5_000_000
 
         @Volatile

@@ -1245,4 +1245,66 @@ class VoicePunctuationTest {
         guard.groqQuotaHit(0)
         assertEquals(false, guard.groqAllowed(10))
     }
+
+    @Test
+    fun bugHunt20261211Evening() {
+        // Decimal dot is not a sentence terminal.
+        assertEquals(
+            "কত টাকা 3.5 হাজার?",
+            VoiceSessionTracker.analyzeSession("কত টাকা 3.5 হাজার", true)
+        )
+        assertEquals(
+            "what is 3.5 plus 2?",
+            VoiceSessionTracker.analyzeSession("what is 3.5 plus 2", true)
+        )
+        // Hearsay নাকি after a pronoun is a statement; alternative
+        // নাকি stays a question.
+        assertEquals(
+            "সে নাকি কাল আসবে।",
+            VoiceSessionTracker.punctuateFinal("সে নাকি কাল আসবে")
+        )
+        assertTrue(VoiceSessionTracker.isQuestionText("চা নাকি কফি খাবে"))
+        // English am/shall/n't starters keep their "?".
+        assertTrue(VoiceSessionTracker.isQuestionText("am i late"))
+        assertTrue(VoiceSessionTracker.isQuestionText("shall we go"))
+        assertTrue(VoiceSessionTracker.isQuestionText("don't you know"))
+        assertEquals(
+            "Am I late?",
+            VoiceSessionTracker.repairQuestionOveruse("Am I late?")
+        )
+        // Present-tense listener forms.
+        assertEquals(
+            "তুমি জানো?",
+            VoiceSessionTracker.punctuateFinal("তুমি জানো")
+        )
+        assertEquals(
+            "আপনি বোঝেন?",
+            VoiceSessionTracker.punctuateFinal("আপনি বোঝেন")
+        )
+        assertEquals(
+            "তুমি জানো?",
+            VoiceSessionTracker.repairQuestionOveruse("তুমি জানো?")
+        )
+        // Indirect-question guard: more negated-cognition forms
+        // and reversed order are statements.
+        assertTrue(
+            VoiceSentenceAnalysis.isIndirectQuestionStatement(
+                "কি হইতেছে আমি বুঝতেছি না"
+            )
+        )
+        assertTrue(
+            VoiceSentenceAnalysis.isIndirectQuestionStatement(
+                "কোথায় গেছে ও জানে না"
+            )
+        )
+        assertTrue(
+            VoiceSentenceAnalysis.isIndirectQuestionStatement(
+                "বুঝতে পারতেছি না কি হইতেছে"
+            )
+        )
+        assertEquals(
+            "কেন এমন হচ্ছে বুঝলাম না।",
+            VoiceSessionTracker.punctuateFinal("কেন এমন হচ্ছে বুঝলাম না")
+        )
+    }
 }

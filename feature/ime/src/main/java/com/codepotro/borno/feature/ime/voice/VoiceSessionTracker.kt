@@ -608,7 +608,8 @@ class VoiceSessionTracker(
         private val ENGLISH_QUESTION_STARTERS = setOf(
             "what", "why", "when", "where", "how", "who", "whom", "whose", "which",
             "is", "are", "was", "were", "do", "does", "did", "can", "could",
-            "will", "would", "should", "have", "has"
+            "will", "would", "should", "have", "has", "am", "shall",
+            "may", "might", "must"
         )
 
         /**
@@ -649,6 +650,11 @@ class VoiceSessionTracker(
             for (i in text.indices) {
                 val c = text[i]
                 if (c !in "।.?!") continue
+                // Decimal/abbreviation dot is not a terminal:
+                // "কত টাকা 3.5 হাজার" must not become "3?5".
+                if (c == '.' && i + 1 < text.length &&
+                    !text[i + 1].isWhitespace()
+                ) continue
                 val segment = text.substring(start, i)
                 val replacement = if (c == '?' && segment.isNotBlank() &&
                     !isQuestionText(segment.trim())
@@ -912,7 +918,17 @@ class VoiceSessionTracker(
                 !directEnding
             ) return false
             return first in BANGLA_QUESTION_STARTERS ||
-                words.any { it in BANGLA_QUESTION_ANYWHERE } ||
+                // Hearsay নাকি after a subject pronoun is a
+                // statement ("সে নাকি কাল আসবে।"), not a question;
+                // alternative/end নাকি stays interrogative.
+                words.indices.any { i ->
+                    words[i] in BANGLA_QUESTION_ANYWHERE &&
+                        !(words[i] == "নাকি" && i > 0 &&
+                            words[i - 1] in setOf(
+                                "সে", "ও", "তারা", "তিনি", "এ", "এরা",
+                                "ওরা", "আমি", "তুমি", "আপনি"
+                            ) && i < words.size - 1)
+                } ||
                 directEnding ||
                 // Direct কিনা question: final কিনা ("তুমি আসবে
                 // কিনা?") or listener tail ("সে আসবে কিনা তুমি
@@ -927,7 +943,9 @@ class VoiceSessionTracker(
                 // addressed to the listener: বুঝতে পারছো?,
                 // শুনতে পাচ্ছ?, তুমি খেয়েছো?
                 VoiceSentenceAnalysis.isListenerQuestion(body) ||
-                first in ENGLISH_QUESTION_STARTERS
+                first in ENGLISH_QUESTION_STARTERS ||
+                // "Don't you know?" / "Can't you hear me?"
+                first.removeSuffix("n't") in ENGLISH_QUESTION_STARTERS
         }
 
         /**

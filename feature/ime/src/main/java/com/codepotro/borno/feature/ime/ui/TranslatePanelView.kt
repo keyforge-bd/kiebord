@@ -630,6 +630,12 @@ fun TranslateHeaderView(
         geminiState = if (result != null) GeminiIndicatorState.Done else GeminiIndicatorState.Error
         if (result != null) {
             geminiCache[resultCacheKey] = result
+            // Auto-mode fallback success must also answer the
+            // primary key lookup, else re-typing the same text
+            // re-hits the exhausted primary and the fallback.
+            if (resultCacheKey != providerCacheKey) {
+                geminiCache[providerCacheKey] = result
+            }
             geminiAppliedFor = geminiAppliedKey
             output = result; outputFor = geminiAppliedKey; status = ""
         } else {
@@ -1497,12 +1503,14 @@ private suspend fun geminiTranslate(
                     return@withContext (null to "truncated")
                 }
                 val parts = candidate0?.optJSONObject("content")?.optJSONArray("parts")
-                if (parts == null) { lastError = "empty"; continue }
+                // Empty/blocked response is not a model-availability
+                // problem: a second full request only burns quota.
+                if (parts == null) return@withContext (null to "empty")
                 val sb = StringBuilder()
                 for (i in 0 until parts.length()) sb.append(parts.getJSONObject(i).optString("text"))
                 val out = sb.toString().trim().takeIf { it.isNotEmpty() }
                 if (out != null) return@withContext (out to "")
-                lastError = "empty"
+                return@withContext (null to "empty")
             } finally {
                 cancelHandle?.dispose()
                 try { conn.disconnect() } catch (_: Throwable) {}
@@ -1510,7 +1518,11 @@ private suspend fun geminiTranslate(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Throwable) {
-            lastError = e.javaClass.simpleName
+            // Timeout/network/parse failure: the request may
+            // already have consumed quota server-side, and the
+            // fallback model would hit the same network. Only
+            // HTTP 503/404 (handled above) tries the next model.
+            return@withContext (null to e.javaClass.simpleName)
         }
     }
     null to lastError

@@ -300,10 +300,17 @@ class SandboxedClipboardManagerTest {
         val manager = SandboxedClipboardManager(filesDir = tempFolder.root)
         assertTrue(manager.clips.isEmpty())
         assertFalse(storage.exists())
+        // Fixed quarantine name: backup rules cannot wildcard,
+        // so the timestamped name escaped backup exclusions.
         assertTrue(
-            tempFolder.root.listFiles()!!.any {
-                it.name.startsWith("kiebord_clipboard_v1.json.quarantine-")
-            }
+            java.io.File(tempFolder.root, "kiebord_clipboard_v1.quarantine")
+                .exists()
+        )
+        // Clear-all must not leave quarantined history on disk.
+        manager.clearAll()
+        assertFalse(
+            java.io.File(tempFolder.root, "kiebord_clipboard_v1.quarantine")
+                .exists()
         )
     }
 

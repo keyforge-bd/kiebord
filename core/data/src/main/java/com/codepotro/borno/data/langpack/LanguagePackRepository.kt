@@ -194,7 +194,11 @@ class LanguagePackRepository internal constructor(
     }
 
     @Synchronized
-    fun installPack(inputStream: InputStream): Result<LanguagePackMetadata> {
+    fun installPack(
+        inputStream: InputStream,
+        expectedId: String? = null,
+        expectedVersion: Int? = null
+    ): Result<LanguagePackMetadata> {
         return runCatching {
             val tempDir = File(langpacksDir, ".tmp_install_${UUID.randomUUID()}").apply { mkdirs() }
             // Rollback state: a failed upgrade must not destroy the
@@ -220,6 +224,18 @@ class LanguagePackRepository internal constructor(
                 // id would also corrupt the tombstone list.
                 val safeId = Regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
                 require(safeId.matches(meta.id)) { "Invalid pack id: ${meta.id}" }
+                // Catalog downloads must be the promised pack,
+                // checked before anything is swapped in: a
+                // mismatched zip would install/overwrite a
+                // different pack while the catalog row keeps
+                // offering "Get" forever.
+                if (expectedId != null) {
+                    require(meta.id == expectedId &&
+                        meta.version == expectedVersion) {
+                        "Downloaded pack ${meta.id} v${meta.version} " +
+                            "does not match catalog $expectedId v$expectedVersion"
+                    }
+                }
                 require(safeId.matches(meta.language)) { "Invalid pack language: ${meta.language}" }
 
                 val target = requireNotNull(childInside(langpacksDir, meta.id)) {
@@ -311,7 +327,11 @@ class LanguagePackRepository internal constructor(
 
     @Synchronized
     fun uninstallPack(packId: String): Boolean {
-        val pack = metadataCache[packId] ?: metadataCache.values.firstOrNull { it.id == packId }
+        // Exact id only: the cache also keys packs by language,
+        // so metadataCache["bn"] may be a different pack whose
+        // language is bn, and uninstalling it would delete the
+        // wrong pack.
+        val pack = metadataCache.values.firstOrNull { it.id == packId }
         val resolvedPackId = pack?.id ?: packId
         val targetPackDir = childInside(langpacksDir, resolvedPackId) ?: return false
 
@@ -444,12 +464,19 @@ class LanguagePackRepository internal constructor(
                 val computedHash = digest.digest().joinToString("") { "%02x".format(it) }
                 val expectedHash = entry.sha256.trim().lowercase()
 
-                if (expectedHash.isNotEmpty() && !computedHash.equals(expectedHash, ignoreCase = true)) {
+                // An empty/malformed catalog hash must not silently
+                // disable integrity: the zip installs layouts,
+                // rules and dictionaries from an arbitrary https
+                // host, so TLS alone is not verification.
+                require(expectedHash.matches(Regex("[0-9a-f]{64}"))) {
+                    "Catalog entry for ${entry.name} has no valid SHA-256"
+                }
+                if (!computedHash.equals(expectedHash, ignoreCase = true)) {
                     throw SecurityException("SHA-256 mismatch for ${entry.name}. Expected $expectedHash but got $computedHash")
                 }
 
                 tempDownloadFile.inputStream().use { stream ->
-                    installPack(stream).getOrThrow()
+                    installPack(stream, entry.id, entry.version).getOrThrow()
                 }
             } finally {
                 if (tempDownloadFile.exists()) {

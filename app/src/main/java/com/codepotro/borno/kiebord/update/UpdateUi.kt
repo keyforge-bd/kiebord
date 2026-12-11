@@ -206,7 +206,9 @@ fun UpdateCheckCard(modifier: Modifier = Modifier) {
                                 else "Test channel: Off",
                                 Toast.LENGTH_SHORT
                             ).show()
-                            check()
+                            // No explicit check(): the prefs
+                            // listener above already re-checks;
+                            // calling both fetched twice.
                         } else if (versionTapCount >= 3) {
                             Toast.makeText(
                                 context,
@@ -232,8 +234,8 @@ fun UpdateCheckCard(modifier: Modifier = Modifier) {
                     )
                     TextButton(onClick = {
                         testChannelOn = false
+                        // Prefs listener re-checks; no second fetch.
                         UpdateChecker.setTestChannelEnabled(context, false)
-                        check()
                     }) { Text("Turn off") }
                 }
             }

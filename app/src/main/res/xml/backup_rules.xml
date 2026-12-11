@@ -6,6 +6,8 @@
 <full-backup-content>
     <exclude domain="file" path="kiebord_clipboard_v1.json" />
     <exclude domain="file" path="kiebord_clipboard_v1.tmp" />
+    <exclude domain="file" path="kiebord_clipboard_v1.quarantine" />
+    <exclude domain="sharedpref" path="kiebord_recent_screenshot.xml" />
     <exclude domain="sharedpref" path="gemini_key_store.xml" />
     <exclude domain="sharedpref" path="groq_key_store.xml" />
     <exclude domain="sharedpref" path="cloudflare_key_store.xml" />

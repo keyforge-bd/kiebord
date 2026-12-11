@@ -451,7 +451,14 @@ fun ClipboardPanelView(
                         Button(
                             onClick = {
                                 onTogglePin(entry)
-                                previewEntry = entry.copy(isPinned = !entry.isPinned)
+                                // togglePin refuses sensitive/OTP
+                                // entries: flipping the preview copy
+                                // anyway showed a pin that never
+                                // happened.
+                                if (!entry.isSensitive && !entry.isOtp) {
+                                    previewEntry =
+                                        entry.copy(isPinned = !entry.isPinned)
+                                }
                             },
                             shape = RoundedCornerShape(6.dp),
                             colors = ButtonDefaults.buttonColors(

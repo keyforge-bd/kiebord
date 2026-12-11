@@ -48,8 +48,9 @@ object GeminiKeyStore {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_CT, Base64.encodeToString(ct, Base64.NO_WRAP))
             .putString(KEY_IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-            .apply()
-        true
+            // commit: apply() reported success before the key was
+            // on disk; process death right after saving lost it.
+            .commit()
     } catch (_: Exception) {
         false
     }

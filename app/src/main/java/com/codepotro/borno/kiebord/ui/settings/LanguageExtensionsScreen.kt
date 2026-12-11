@@ -459,7 +459,12 @@ fun LanguageExtensionsScreen(
         } else {
             SettingsGroup {
                 catalogEntries.forEachIndexed { index, entry ->
-                    val isInstalled = installedPacks.any { it.id == entry.id }
+                    val installedPack = installedPacks.firstOrNull { it.id == entry.id }
+                    // A newer catalog version must offer Update;
+                    // "Installed" forever meant catalog packs could
+                    // never update.
+                    val isInstalled = installedPack != null &&
+                        installedPack.version >= entry.version
                     val isDownloading = activeDownloadPackId == entry.id
                     val pos = when {
                         catalogEntries.size == 1 -> GroupPosition.ALONE
@@ -574,7 +579,7 @@ fun LanguageExtensionsScreen(
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "Get",
+                                        text = if (installedPack != null) "Update" else "Get",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold
                                     )

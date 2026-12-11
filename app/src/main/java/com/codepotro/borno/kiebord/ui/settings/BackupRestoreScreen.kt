@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codepotro.borno.feature.ime.clipboard.BornoClipboardBackupHelper
+import com.codepotro.borno.feature.ime.clipboard.BornoImportItem
 import com.codepotro.borno.feature.ime.clipboard.SandboxedClipboardManager
 import com.codepotro.borno.data.dictionary.PersonalDictionaryRepository
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +54,17 @@ fun BackupRestoreScreen(
     val personalDictionaryRepo = remember { PersonalDictionaryRepository.getInstance(context) }
 
     var pendingError by remember { mutableStateOf<String?>(null) }
+    // Intent-delivered files (opened/shared from another app, or
+    // an explicit VIEW intent from any app) must not merge-import
+    // silently: a crafted .clip evicts real history and plants
+    // pinned clips, a crafted .bornopdb plants auto-expanding
+    // shortcuts. Parse first, import only after confirmation.
+    // (The in-settings picker below is already an explicit
+    // choice and stays immediate.)
+    var confirmClipboardItems by remember {
+        mutableStateOf<List<BornoImportItem>?>(null)
+    }
+    var confirmDictionaryUri by remember { mutableStateOf<Uri?>(null) }
 
     LaunchedEffect(pendingClipboardUri) {
         val uri = pendingClipboardUri ?: return@LaunchedEffect
@@ -66,16 +78,7 @@ fun BackupRestoreScreen(
                     if (items.isEmpty()) {
                         pendingError = "No valid clipboard items found in backup file."
                     } else {
-                        val res = clipboardManager.importParsedClips(items, replaceExisting = false)
-                        val msg = if (res.importedCount > 0) {
-                            "Imported ${res.importedCount} items" +
-                                    if (res.updatedPinnedCount > 0) " (${res.updatedPinnedCount} pinned updated)" else ""
-                        } else if (res.updatedPinnedCount > 0) {
-                            "Updated ${res.updatedPinnedCount} pinned items"
-                        } else {
-                            "All ${res.totalFound} items already exist in clipboard"
-                        }
-                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        confirmClipboardItems = items
                     }
                 }
             } catch (e: Exception) {
@@ -90,36 +93,8 @@ fun BackupRestoreScreen(
 
     LaunchedEffect(pendingDictionaryUri) {
         val uri = pendingDictionaryUri ?: return@LaunchedEffect
-        scope.launch(Dispatchers.IO) {
-            try {
-                val result = context.contentResolver.openInputStream(uri)?.use { stream ->
-                    personalDictionaryRepo.importFromJson(stream, replaceExisting = false)
-                }
-                withContext(Dispatchers.Main) {
-                    if (result != null && result.isSuccess) {
-                        val res = result.getOrNull()!!
-                        val msg = if (res.importedCount > 0) {
-                            "Imported ${res.importedCount} words" +
-                                    if (res.skippedDuplicates > 0) " (${res.skippedDuplicates} duplicates skipped)" else ""
-                        } else if (res.skippedDuplicates > 0) {
-                            "All ${res.totalFound} words already exist in personal dictionary"
-                        } else {
-                            "Import completed (${res.totalFound} found)"
-                        }
-                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                    } else {
-                        val error = result?.exceptionOrNull()?.localizedMessage ?: "Invalid dictionary file"
-                        pendingError = "Import failed: $error"
-                    }
-                }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    pendingError = "Failed to import dictionary: ${e.localizedMessage ?: "Unknown error"}"
-                }
-            } finally {
-                onClearPendingDictionaryUri()
-            }
-        }
+        confirmDictionaryUri = uri
+        onClearPendingDictionaryUri()
     }
 
     // File picker for importing Borno or Kiebord clipboard backups
@@ -242,6 +217,130 @@ fun BackupRestoreScreen(
                 }
             }
         }
+    }
+
+    confirmClipboardItems?.let { items ->
+        AlertDialog(
+            onDismissRequest = { confirmClipboardItems = null },
+            containerColor = colors.dialogBackground,
+            title = {
+                Text(
+                    text = "Import clipboard backup?",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "${items.size} items (${items.count { it.isPinned }} pinned) " +
+                        "will be merged into your clipboard history. " +
+                        "Older unpinned clips may be pushed out.",
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = colors.textSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClipboardItems = null
+                    scope.launch {
+                        val res = clipboardManager.importParsedClips(
+                            items, replaceExisting = false
+                        )
+                        val msg = if (res.importedCount > 0) {
+                            "Imported ${res.importedCount} items" +
+                                if (res.updatedPinnedCount > 0)
+                                    " (${res.updatedPinnedCount} pinned updated)"
+                                else ""
+                        } else if (res.updatedPinnedCount > 0) {
+                            "Updated ${res.updatedPinnedCount} pinned items"
+                        } else {
+                            "All ${res.totalFound} items already exist in clipboard"
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text("Import", color = colors.textPrimary) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClipboardItems = null }) {
+                    Text("Cancel", color = colors.textSecondary)
+                }
+            }
+        )
+    }
+
+    confirmDictionaryUri?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { confirmDictionaryUri = null },
+            containerColor = colors.dialogBackground,
+            title = {
+                Text(
+                    text = "Import personal dictionary?",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "Words and shortcuts from this file will be " +
+                        "merged into your personal dictionary. Shortcuts " +
+                        "expand automatically while you type.",
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = colors.textSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDictionaryUri = null
+                    scope.launch(Dispatchers.IO) {
+                        try {
+                            val result = context.contentResolver
+                                .openInputStream(uri)?.use { stream ->
+                                    personalDictionaryRepo.importFromJson(
+                                        stream, replaceExisting = false
+                                    )
+                                }
+                            withContext(Dispatchers.Main) {
+                                if (result != null && result.isSuccess) {
+                                    val res = result.getOrNull()!!
+                                    val msg = if (res.importedCount > 0) {
+                                        "Imported ${res.importedCount} words" +
+                                            if (res.skippedDuplicates > 0)
+                                                " (${res.skippedDuplicates} duplicates skipped)"
+                                            else ""
+                                    } else if (res.skippedDuplicates > 0) {
+                                        "All ${res.totalFound} words already exist in personal dictionary"
+                                    } else {
+                                        "Import completed (${res.totalFound} found)"
+                                    }
+                                    Toast.makeText(
+                                        context, msg, Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    val error = result?.exceptionOrNull()
+                                        ?.localizedMessage
+                                        ?: "Invalid dictionary file"
+                                    pendingError = "Import failed: $error"
+                                }
+                            }
+                        } catch (e: Exception) {
+                            withContext(Dispatchers.Main) {
+                                pendingError = "Failed to import dictionary: " +
+                                    (e.localizedMessage ?: "Unknown error")
+                            }
+                        }
+                    }
+                }) { Text("Import", color = colors.textPrimary) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDictionaryUri = null }) {
+                    Text("Cancel", color = colors.textSecondary)
+                }
+            }
+        )
     }
 
     if (pendingError != null) {
