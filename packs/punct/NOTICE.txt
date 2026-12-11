@@ -1,5 +1,5 @@
-Bangla voice punctuation model: YellowMIST-Punct-1.0-INN (int8 ONNX)
-Source: https://huggingface.co/olaverse/YellowMIST-Punct-1.0-INN
-License: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
-Files: model.int8.onnx, vocab.json (unmodified)
+Bangla voice punctuation model: YellowMIST encoder fine-tune (10k steps, int8 ONNX)
+Base: https://huggingface.co/olaverse/YellowMIST-Encoder-15M-INN (Apache License 2.0)
+Training data: Tatoeba Bengali (CC BY 2.0 FR), public-domain books via bn.wikisource,
+Ben-10 real voice transcripts (CC0), own synthetic/grammar sentences.
 Inference runtime: ONNX Runtime (Microsoft), MIT License.

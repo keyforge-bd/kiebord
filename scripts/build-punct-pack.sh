@@ -3,7 +3,7 @@
 # The model (~16 MB) is NOT in the APK (user 2026-12-11: 111 MB APK
 # too big; model as download pack, option in Settings > Voice Typing).
 # Pack is hosted as a prerelease asset in keyforge-bd/kiebord-releases
-# under tag punct-pack-v1; the app verifies the zip SHA-256 hardcoded
+# under tag punct-pack-v2; the app verifies the zip SHA-256 hardcoded
 # in PunctuationPack.kt before extracting. If the model files change,
 # bump the pack version (new tag), rebuild, and update the hash/size
 # constants in PunctuationPack.kt in the same commit.
@@ -18,7 +18,7 @@ import hashlib, os, sys, zipfile
 out = sys.argv[1]
 src = "packs/punct"
 files = ["model.int8.onnx", "vocab.json", "NOTICE.txt"]
-path = os.path.join(out, "kiebord-punct-pack-v1.zip")
+path = os.path.join(out, "kiebord-punct-pack-v2.zip")
 with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     for name in files:
         info = zipfile.ZipInfo(name, date_time=(2026, 12, 11, 0, 0, 0))
