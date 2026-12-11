@@ -21,7 +21,7 @@ package com.codepotro.borno.feature.ime.voice
  * forms that are questions in ordinary spoken Bangla, and guards
  * keep embedded/reported/conditional clauses as statements.
  */
-internal object VoiceSentenceAnalysis {
+internal object VoiceSentenceAnalysis { // indirect-kina guard: 0.3.72
 
     // ---- word normalisation -------------------------------------
     // Recognizer output mixes precomposed (য় U+09DF) and decomposed
