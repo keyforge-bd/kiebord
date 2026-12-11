@@ -1251,6 +1251,24 @@ class VoicePunctuationTest {
         assertEquals(false, guard.groqAllowed(10))
         // Both in cooldown: on-device logo.
         assertEquals("ondevice", guard.expectedProvider(10))
+        // Reset: Groq cooldown passes first -> Groq, then Gemini
+        // cooldown passes -> Gemini back automatically.
+        guard.geminiQuotaHit(500)
+        assertEquals("groq", guard.expectedProvider(1000))
+        assertEquals("gemini", guard.expectedProvider(1500))
+        // No Gemini key: never show Gemini, Groq from the start;
+        // no keys at all: on-device.
+        val fresh = VoicePunctuationQuotaGuard(cooldownMs = 1000)
+        assertEquals("groq", fresh.expectedProvider(0, geminiKeyPresent = false))
+        assertEquals(
+            "ondevice",
+            fresh.expectedProvider(0, geminiKeyPresent = false, groqKeyPresent = false)
+        )
+        // Persisted cooldown restore keeps the switch after a
+        // keyboard process restart.
+        fresh.restoreCooldowns(5000, 0)
+        assertEquals("groq", fresh.expectedProvider(1000))
+        assertEquals("gemini", fresh.expectedProvider(5000))
     }
 
     @Test

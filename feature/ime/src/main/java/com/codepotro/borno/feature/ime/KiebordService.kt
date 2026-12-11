@@ -1777,7 +1777,13 @@ class KiebordService : InputMethodService() {
         geminiPendingSegments++
         geminiPendingWords += raw.split(' ').count { it.isNotBlank() }
         if (!flushGeminiSessionRevision(micOff = false)) {
-            voicePunctuationProvider = "ondevice"
+            // Batch still gathering: on-device punctuation is in
+            // the editor, but the icon must keep showing the
+            // provider that will actually run next (Gemini, or
+            // Groq during its cooldown, or on-device when both
+            // are limited) — flipping to the phone icon here made
+            // it look like all three providers run at once.
+            voicePunctuationProvider = geminiVoicePunctuator.expectedProvider()
             setVoicePunctuationState("done", resetAfterMs = 1200)
         }
     }

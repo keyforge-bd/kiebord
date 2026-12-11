@@ -55,13 +55,28 @@ internal class VoicePunctuationQuotaGuard(
      *  start even during the 30-min quota cooldown, so while
      *  Groq was doing all the work its logo only flashed during
      *  the HTTP call itself (user report 2026-12-11). */
-    fun expectedProvider(nowMs: Long): String = when {
-        geminiAllowed(nowMs) -> "gemini"
-        groqAllowed(nowMs) -> "groq"
+    // Auto-switch state machine (user 2026-12-11): Gemini
+    // limit -> Groq automatically; cooldown/reset passes ->
+    // Gemini comes back by itself; Groq limit too -> on-device.
+    // Key presence is part of the state: with no Gemini key the
+    // bar must not show Gemini and then flip to Groq mid-call.
+    fun expectedProvider(
+        nowMs: Long,
+        geminiKeyPresent: Boolean = true,
+        groqKeyPresent: Boolean = true
+    ): String = when {
+        geminiKeyPresent && geminiAllowed(nowMs) -> "gemini"
+        groqKeyPresent && groqAllowed(nowMs) -> "groq"
         else -> "ondevice"
     }
     fun geminiQuotaHit(nowMs: Long) { geminiCooldownUntil = nowMs + cooldownMs }
     fun groqQuotaHit(nowMs: Long) { groqCooldownUntil = nowMs + cooldownMs }
+    val geminiCooldownUntilMs: Long get() = geminiCooldownUntil
+    val groqCooldownUntilMs: Long get() = groqCooldownUntil
+    fun restoreCooldowns(geminiUntilMs: Long, groqUntilMs: Long) {
+        geminiCooldownUntil = geminiUntilMs
+        groqCooldownUntil = groqUntilMs
+    }
 }
 
 /**
@@ -118,7 +133,24 @@ class GeminiVoicePunctuator(private val context: Context) {
 
     data class Result(val candidate: String?, val status: String, val provider: String = "ondevice")
 
-    private val guard = VoicePunctuationQuotaGuard()
+    private val guard = VoicePunctuationQuotaGuard().apply {
+        // Cooldowns survive process death: in-memory only meant
+        // every keyboard restart forgot the Gemini limit, tried
+        // Gemini again, showed its logo, then flipped to Groq —
+        // exactly the "সবগুলোই দেখাচ্ছে" confusion (2026-12-11).
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        restoreCooldowns(
+            prefs.getLong(KEY_GEMINI_UNTIL, 0L),
+            prefs.getLong(KEY_GROQ_UNTIL, 0L)
+        )
+    }
+
+    private fun persistCooldowns() {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(KEY_GEMINI_UNTIL, guard.geminiCooldownUntilMs)
+            .putLong(KEY_GROQ_UNTIL, guard.groqCooldownUntilMs)
+            .apply()
+    }
     // Finals can arrive while the previous call is still in
     // flight: without serializing, identical utterances both
     // miss the cache and both spend quota, two 429s both pass
@@ -127,8 +159,15 @@ class GeminiVoicePunctuator(private val context: Context) {
     private val mutex = Mutex()
 
     /** Logo to show before the next call starts (quota-aware). */
-    fun expectedProvider(): String =
-        guard.expectedProvider(System.currentTimeMillis())
+    fun expectedProvider(): String = guard.expectedProvider(
+        System.currentTimeMillis(),
+        geminiKeyPresent = !try {
+            GeminiKeyStore.load(context)
+        } catch (_: Throwable) { null }.isNullOrBlank(),
+        groqKeyPresent = !try {
+            GroqKeyStore.load(context)
+        } catch (_: Throwable) { null }.isNullOrBlank()
+    )
 
     suspend fun punctuate(
         raw: String,
@@ -175,6 +214,7 @@ class GeminiVoicePunctuator(private val context: Context) {
             if (candidate != null) { status = ""; provider = "gemini" }
             if (error.contains("429")) {
                 guard.geminiQuotaHit(System.currentTimeMillis())
+                persistCooldowns()
                 status = STATUS_GEMINI_QUOTA_GROQ
             }
         } else if (geminiKey.isNullOrBlank()) {
@@ -203,8 +243,11 @@ class GeminiVoicePunctuator(private val context: Context) {
                 if (candidate != null) provider = "groq"
                 if (error.contains("429")) {
                     guard.groqQuotaHit(System.currentTimeMillis())
+                    persistCooldowns()
                 }
-                if (candidate == null) status = STATUS_FALLBACK
+                if (candidate == null) status =
+                    if (error.contains("429")) STATUS_BOTH_QUOTA
+                    else STATUS_FALLBACK
             } else {
                 // No Groq key / Groq cooldown: Pause/Yellow rules
                 // already in the editor stay. Say so plainly.
@@ -381,5 +424,10 @@ class GeminiVoicePunctuator(private val context: Context) {
             "Gemini key নেই — Groq চলছে"
         const val STATUS_FALLBACK =
             "Gemini quota শেষ — Pause/Yellow চলছে"
+        const val STATUS_BOTH_QUOTA =
+            "Gemini/Groq quota শেষ — on-device চলছে"
+        private const val PREFS = "voice_punctuation_quota"
+        private const val KEY_GEMINI_UNTIL = "gemini_cooldown_until"
+        private const val KEY_GROQ_UNTIL = "groq_cooldown_until"
     }
 }
