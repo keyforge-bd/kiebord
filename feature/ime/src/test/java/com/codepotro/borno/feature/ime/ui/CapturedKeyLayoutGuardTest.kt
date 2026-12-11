@@ -39,4 +39,34 @@ class CapturedKeyLayoutGuardTest {
     fun missingCapturedIdKeepsOldBehaviour() {
         assertTrue(shouldCommitCapturedKey("", "en_qwerty"))
     }
+
+    // Recurrence 2026-12-11: gap-tap proximity fallback resolved
+    // through stale Jatiyo rows after switching to English, so ৃ
+    // committed while typing English words ("Hৃrdcore"). The service
+    // guard drops any Bengali letter/kar on the English layout.
+    @Test
+    fun staleBanglaKarDroppedOnEnglishLayout() {
+        assertTrue(isStaleBanglaKeyForEnglishLayout("en_qwerty", "ৃ"))
+        assertTrue(isStaleBanglaKeyForEnglishLayout("en_qwerty", "ঋ"))
+        assertTrue(isStaleBanglaKeyForEnglishLayout("en_qwerty", "ক"))
+    }
+
+    @Test
+    fun englishKeysAndBanglaMoreKeysKeptOnEnglishLayout() {
+        assertFalse(isStaleBanglaKeyForEnglishLayout("en_qwerty", "a"))
+        assertFalse(isStaleBanglaKeyForEnglishLayout("en_qwerty", "A"))
+        assertFalse(isStaleBanglaKeyForEnglishLayout("en_qwerty", "@"))
+        assertFalse(isStaleBanglaKeyForEnglishLayout("en_qwerty", "à"))
+        // Bengali digits / taka / visarga are real English more-keys.
+        assertFalse(isStaleBanglaKeyForEnglishLayout("en_qwerty", "১"))
+        assertFalse(isStaleBanglaKeyForEnglishLayout("en_qwerty", "৳"))
+        assertFalse(isStaleBanglaKeyForEnglishLayout("en_qwerty", "ঃ"))
+    }
+
+    @Test
+    fun banglaLayoutsUnaffectedByStaleGuard() {
+        assertFalse(isStaleBanglaKeyForEnglishLayout("bn_national", "ৃ"))
+        assertFalse(isStaleBanglaKeyForEnglishLayout("bn_unijoy", "ৃ"))
+        assertFalse(isStaleBanglaKeyForEnglishLayout("bn_borno", "ক"))
+    }
 }

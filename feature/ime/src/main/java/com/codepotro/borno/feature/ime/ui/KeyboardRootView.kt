@@ -2825,12 +2825,30 @@ fun KeyboardRootView(
                     // them as a ghost/double-row overlay on device.
                     val overlayPanelOpen = isToolsDrawerOpen || toolsPanelShown || suggestionsPanelShown ||
                         (isSuggestionsExpanded && suggestions.isNotEmpty())
+                    // The proximity fallback below runs in a pointerInput
+                    // coroutine that only restarts when its keys change.
+                    // Capturing keyboardRows/displayLayout directly froze
+                    // the rows of whichever layout was active when the
+                    // coroutine started: after Jatiyo -> English, a gap
+                    // tap left of "a" still resolved through the stale
+                    // Jatiyo rows and committed ৃ into English text
+                    // (user report 2026-12-11, recurrence of the 0.3.35
+                    // bug through a path that fix did not cover). Read
+                    // the current values through updated states, and
+                    // restart (cancelling any in-flight gap tap) when
+                    // the layout changes.
+                    val currentKeyboardRows = rememberUpdatedState(keyboardRows)
+                    val currentDisplayLayout = rememberUpdatedState(displayLayout)
+                    val currentIsEmailField = rememberUpdatedState(isEmailField)
+                    val currentShowEmojiKey = rememberUpdatedState(showEmojiKey)
+                    val currentHandleKeyPress = rememberUpdatedState(handleKeyPress)
+                    val currentHandleKeyTapUnified = rememberUpdatedState(handleKeyTapUnified)
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer { alpha = if (overlayPanelOpen) 0f else 1f }
                             .onGloballyPositioned { keyboardColumnCoords = it }
-                            .pointerInput(areKeysInteractive) {
+                            .pointerInput(areKeysInteractive, layout.id, displayLayout.id) {
                                 if (!areKeysInteractive) return@pointerInput
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = true)
@@ -2844,9 +2862,10 @@ fun KeyboardRootView(
                                         val rootTapPos = rCoords.localPositionOf(cCoords, up.position)
                                         var closestKey: KeyDef? = null
                                         var minDistance = Float.MAX_VALUE
+                                        val rowsNow = currentKeyboardRows.value
 
-                                        for (r in keyboardRows.indices) {
-                                            val row = keyboardRows[r]
+                                        for (r in rowsNow.indices) {
+                                            val row = rowsNow[r]
                                             for (c in row.keys.indices) {
                                                 val coords = cellCoordinatesMap.get((r shl 16) or (c and 0xFFFF))
                                                 if (coords != null && coords.isAttached) {
@@ -2870,10 +2889,10 @@ fun KeyboardRootView(
                                                         val rawKey = row.keys[c]
                                                         closestKey = resolveEffectiveKey(
                                                             key = rawKey,
-                                                            displayLayout = displayLayout,
-                                                            isBottomRow = r == keyboardRows.lastIndex,
-                                                            isEmailField = isEmailField,
-                                                            showEmojiKey = showEmojiKey
+                                                            displayLayout = currentDisplayLayout.value,
+                                                            isBottomRow = r == rowsNow.lastIndex,
+                                                            isEmailField = currentIsEmailField.value,
+                                                            showEmojiKey = currentShowEmojiKey.value
                                                         )
                                                     }
                                                 }
@@ -2882,8 +2901,8 @@ fun KeyboardRootView(
 
                                         val maxProximityDistPx = with(density) { 68.dp.toPx() }
                                         if (closestKey != null && minDistance <= maxProximityDistPx) {
-                                            handleKeyPress(closestKey)
-                                            handleKeyTapUnified(closestKey)
+                                            currentHandleKeyPress.value(closestKey)
+                                            currentHandleKeyTapUnified.value(closestKey)
                                             performHaptic(HapticFeedbackType.TextHandleMove)
                                         }
                                     }

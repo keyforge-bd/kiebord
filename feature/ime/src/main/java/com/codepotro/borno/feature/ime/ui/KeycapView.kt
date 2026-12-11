@@ -99,6 +99,21 @@ fun isBanglaText(str: String?): Boolean {
 internal fun shouldCommitCapturedKey(capturedLayoutId: String, currentLayoutId: String): Boolean =
     capturedLayoutId.isEmpty() || capturedLayoutId == currentLayoutId
 
+/**
+ * Defence in depth for the same bug (recurrence 2026-12-11 through
+ * the gap-tap proximity fallback's stale rows): the built-in English
+ * layout contains no Bengali letter/kar key, long-press or flick —
+ * only Bengali digits, ৳ and ঃ in more-keys. A Bengali letter/kar
+ * reaching the service while English is active can only be a stale
+ * key captured from a Bangla layout, so it must never commit.
+ */
+internal fun isStaleBanglaKeyForEnglishLayout(activeLayoutId: String, text: String): Boolean {
+    if (activeLayoutId != "en_qwerty" || text.isEmpty()) return false
+    return text.any { c ->
+        c in '\u0980'..'\u09FF' && c !in '\u09E6'..'\u09EF' && c != '\u09F3' && c != '\u0983'
+    }
+}
+
 @Composable
 fun KeycapView(
     key: KeyDef,

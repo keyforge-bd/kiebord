@@ -88,6 +88,7 @@ import com.codepotro.borno.feature.ime.action.DirectDeleteHelper
 import com.codepotro.borno.feature.ime.action.InputModeResolver
 import com.codepotro.borno.feature.ime.action.SymbolModeAutoReturnState
 import com.codepotro.borno.feature.ime.ui.KeyboardRootView
+import com.codepotro.borno.feature.ime.ui.isStaleBanglaKeyForEnglishLayout
 import com.codepotro.borno.feature.ime.ui.shouldReturnToAlphaOnBack
 import com.codepotro.borno.feature.ime.ui.suggestion.SuggestionCandidate
 import com.codepotro.borno.feature.ime.ui.textedit.TextAction
@@ -3301,6 +3302,10 @@ class KiebordService : InputMethodService() {
                 }
                 val initialShiftState = shiftState
                 val text = key.textToCommit(effectiveShift)
+                // Stale Bangla-layout key (e.g. Jatiyo ৃ) reaching the
+                // service while English is active: drop it, commit
+                // nothing (recurrence 2026-12-11 via proximity rows).
+                if (isStaleBanglaKeyForEnglishLayout(activeLayout.id, text)) return
                 symbolModeAutoReturn.onCharacterTyped(isSymbolsMode && activeLayout.isSymbolsLayout(), text)
 
                 val editorInfo = currentEditorInfoState ?: currentInputEditorInfo
