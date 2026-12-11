@@ -224,7 +224,43 @@ object BengaliBstiEngine {
                 val isWordInitialSingleConsonant = m.start(1) == 0 &&
                     !cluster.contains('\u09CD') &&
                     cluster.none { isBengaliKar(it.code) }
-                if (!hasNonPreKar && !isWordInitialSingleConsonant) {
+                // Modern mode is logical-order by default, so a manual
+                // র+্ there is ambiguous: স্বর্ণ/স্পর্শ/ঐশ্বর্য (conjunct
+                // cluster + র্ + consonant), যুক্তবর্ণ (bare ব after a
+                // long prefix) and কীবোর্ড (pre-kar cluster বো) are
+                // logical typing and must NOT flip. Only reorder the
+                // unambiguous Bijoy shapes in modern mode:
+                // - kar-cluster: non-pre kar on the cluster with a
+                //   syllable before it (শমা+র্ শর্মা, দুগা+র্ দুর্গা), or
+                // - bare single-consonant cluster after one short
+                //   syllable (ক+ম+র্ কর্ম, অ+থ+র্ অর্থ, সূ+য+র্ সূর্য).
+                // Traditional mode keeps the full Bijoy reading.
+                val modernGuardOk = if (isTraditionalMode) {
+                    true
+                } else {
+                    val clusterHasKar = cluster.any { isBengaliKar(it.code) }
+                    val clusterHasPreKar = cluster.any { isBengaliPreKar(it.code) }
+                    val clusterConsonants = cluster.count { isBengaliConsonant(it.code) }
+                    val karCluster = clusterHasKar && !clusterHasPreKar &&
+                        precededBySyllable
+                    val beforeIsShortSyllable =
+                        (before.length == 1 &&
+                            (isBengaliConsonant(before[0].code) ||
+                                before[0].code in 0x0985..0x0994)) ||
+                        (before.length == 2 &&
+                            isBengaliConsonant(before[0].code) &&
+                            (isBengaliKar(before[1].code) ||
+                                before[1].code == BENGALI_NUKTA)) ||
+                        (before.length == 3 &&
+                            isBengaliConsonant(before[0].code) &&
+                            before[1].code == BENGALI_NUKTA &&
+                            isBengaliKar(before[2].code))
+                    val bareAfterShortSyllable = !clusterHasKar &&
+                        !cluster.contains('\u09CD') &&
+                        clusterConsonants == 1 && beforeIsShortSyllable
+                    karCluster || bareAfterShortSyllable
+                }
+                if (!hasNonPreKar && !isWordInitialSingleConsonant && modernGuardOk) {
                     result = applyRephReordering(result)
                 }
             }

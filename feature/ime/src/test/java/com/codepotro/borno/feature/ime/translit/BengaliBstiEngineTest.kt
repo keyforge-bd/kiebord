@@ -191,6 +191,25 @@ class BengaliBstiEngineTest {
         assertEquals("কর্ম", simulateTyping(listOf("ক", "র", "্", "ম"), isTraditional = false))
         assertEquals("সূর্য", simulateTyping(listOf("স", "ূ", "র", "্", "য"), isTraditional = false))
         assertEquals("কার্য", simulateTyping(listOf("ক", "া", "র", "্", "য"), isTraditional = false))
+        // Modern Bijoy manual reph still works for bare target after
+        // a short syllable and for kar-clusters.
+        assertEquals("অর্থ", simulateTyping(listOf("অ", "থ", "র", "্"), isTraditional = false))
+        assertEquals("সূর্য", simulateTyping(listOf("স", "ূ", "য", "র", "্"), isTraditional = false))
+        assertEquals("দুর্গা", simulateTyping(listOf("দ", "ু", "গ", "া", "র", "্"), isTraditional = false))
+    }
+
+    @Test
+    fun testModernManualRephDoesNotFlipLogicalConjuncts() {
+        // Regression 2026-12-11: both-modes manual reph flipped
+        // logical-order র্ in modern mode (corpus 1644/1647,
+        // prose 408/415). Conjunct cluster + র্, bare onset after a
+        // long prefix, and pre-kar cluster + র্ are logical typing.
+        assertEquals("ঐশ্বর্য", simulateTyping(listOf("ঐ", "শ", "্", "ব", "র", "্", "য"), isTraditional = false))
+        assertEquals("স্বর্ণ", simulateTyping(listOf("স", "্", "ব", "র", "্", "ণ"), isTraditional = false))
+        assertEquals("স্পর্শ", simulateTyping(listOf("স", "্", "প", "র", "্", "শ"), isTraditional = false))
+        assertEquals("যুক্তবর্ণ", simulateTyping(listOf("য", "ু", "ক", "্", "ত", "ব", "র", "্", "ণ"), isTraditional = false))
+        assertEquals("স্বরবর্ণ", simulateTyping(listOf("স", "্", "ব", "র", "ব", "র", "্", "ণ"), isTraditional = false))
+        assertEquals("কীবোর্ড", simulateTyping(listOf("ক", "ী", "ব", "ো", "র", "্", "ড"), isTraditional = false))
     }
 
     @Test
