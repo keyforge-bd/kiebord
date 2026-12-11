@@ -4586,10 +4586,18 @@ private fun SpeakNowBar(
             Text(languageLabel, color = colorScheme.effectiveToolbarForeground, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
         // Provider icon next to language button (user screenshot direction), like translator: Gemini sparkle / Groq swirl;
-        // on-device shows none. Updates on quota fallback via state.
-        if (provider == "gemini" || provider == "groq") {
+        // on-device shows a device outline. Updates on quota fallback via state.
+        if (provider == "gemini" || provider == "groq" || provider == "ondevice") {
             androidx.compose.foundation.Canvas(Modifier.size(20.dp)) {
-                if (provider == "groq") {
+                if (provider == "ondevice") {
+                    val w = size.width * 0.62f; val h = size.height * 0.92f
+                    drawRoundRect(colorScheme.effectiveToolbarForeground,
+                        topLeft = Offset((size.width - w) / 2f, (size.height - h) / 2f),
+                        size = Size(w, h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.22f),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(size.minDimension * 0.09f))
+                    drawCircle(colorScheme.effectiveToolbarForeground, size.minDimension * 0.055f,
+                        Offset(center.x, size.height * 0.82f))
+                } else if (provider == "groq") {
                     val r = size.minDimension / 2f
                     drawArc(Color(0xFFF55036), -40f, 300f, false,
                         topLeft = Offset(center.x - r * 0.76f, center.y - r * 0.76f),

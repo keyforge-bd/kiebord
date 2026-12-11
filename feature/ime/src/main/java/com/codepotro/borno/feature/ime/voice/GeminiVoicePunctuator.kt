@@ -157,6 +157,7 @@ class GeminiVoicePunctuator(private val context: Context) {
             .lineSequence().firstOrNull()?.trim().orEmpty()
         // English utterance: a dari from the model is a period.
         if (raw.none { it in '\u0980'..'\u09FF' }) clean = clean.replace('।', '.')
+        clean = VoiceSessionTracker.repairQuestionOveruse(clean)
         return clean.takeIf {
             VoiceSessionTracker.isPunctuationOnlyRevision(raw, it)
         }
@@ -179,7 +180,8 @@ class GeminiVoicePunctuator(private val context: Context) {
             "something, not a question); \"কি বললা এটা\" -> " +
             "\"কি বললা এটা?\"; a spoken list keeps commas, no " +
             "দাঁড়ি inside the list. Return only the punctuated " +
-            "text, nothing else.\n\nText: $text"
+            "text, nothing else. Use ? only for a real question; " +
+            "a statement ends with দাঁড়ি, never ?.\n\nText: $text"
 
     private fun callGemini(
         apiKey: String,

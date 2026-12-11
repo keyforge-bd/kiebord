@@ -262,6 +262,15 @@ class VoicePunctuationTest {
     }
 
     @Test
+    fun geminiQuestionOveruseRepaired() {
+        assertEquals("আমি ভালো আছি।", VoiceSessionTracker.repairQuestionOveruse("আমি ভালো আছি?"))
+        assertEquals("আমি ঢাকায় থাকি। সে কাল আসবে।", VoiceSessionTracker.repairQuestionOveruse("আমি ঢাকায় থাকি? সে কাল আসবে?"))
+        assertEquals("কি বললা এটা?", VoiceSessionTracker.repairQuestionOveruse("কি বললা এটা?"))
+        assertEquals("বুঝতে পারছো?", VoiceSessionTracker.repairQuestionOveruse("বুঝতে পারছো?"))
+        assertEquals("তুমি এখানে দাঁড়িয়ে কি যেন করছো।", VoiceSessionTracker.repairQuestionOveruse("তুমি এখানে দাঁড়িয়ে কি যেন করছো?"))
+    }
+
+    @Test
     fun questionWordAnywhereGetsQuestionMark() {
         // Question word is rarely first in spoken Bangla.
         assertEquals("তুমি কেন যাবে না?", VoiceSessionTracker.punctuateFinal("তুমি কেন যাবে না"))

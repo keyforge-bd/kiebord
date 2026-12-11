@@ -637,6 +637,29 @@ class VoiceSessionTracker(
             return words(original) == words(candidate)
         }
 
+        /**
+         * Gemini/Groq over-use "?": a question mark closing a
+         * segment with no question syntax (no question word, no
+         * listener-question form, কি যেন statement) becomes a
+         * dari/period. Real questions keep "?".
+         */
+        internal fun repairQuestionOveruse(text: String): String {
+            if ('?' !in text) return text
+            val out = StringBuilder(); var start = 0
+            for (i in text.indices) {
+                val c = text[i]
+                if (c !in "।.?!") continue
+                val segment = text.substring(start, i)
+                val replacement = if (c == '?' && segment.isNotBlank() &&
+                    !isQuestionText(segment.trim())
+                ) {
+                    if (isBanglaDominant(segment)) '।' else '.'
+                } else c
+                out.append(segment).append(replacement); start = i + 1
+            }
+            out.append(text.substring(start)); return out.toString()
+        }
+
         internal fun cleanPunctuation(text: String): String = text
             .replace(Regex("\\s+([।,?!;:])"), "$1")
             .replace("?।", "?").replace("!।", "!")

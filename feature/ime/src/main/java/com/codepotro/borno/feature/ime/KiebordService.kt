@@ -1258,7 +1258,7 @@ class KiebordService : InputMethodService() {
                         voicePunctuationProvider =
                             if (preferencesState.voicePunctuationMode ==
                                 KiebordPreferences.VOICE_PUNCTUATION_GEMINI
-                            ) "gemini" else ""
+                            ) "gemini" else "ondevice"
                         voicePunctuationStatus = ""
                         // Yellow mode only: load the Bangla
                         // punctuation model in the background while
@@ -1650,8 +1650,7 @@ class KiebordService : InputMethodService() {
                     preferencesState.translatorGeminiModel,
                     preferencesState.translatorGroqModel
                 )
-                voicePunctuationProvider =
-                    if (result.provider == "ondevice") "" else result.provider
+                voicePunctuationProvider = result.provider
                 if (result.status.isNotEmpty()) {
                     voicePunctuationStatus = result.status
                     launch {
