@@ -2386,7 +2386,8 @@ fun KeyboardRootView(
                             // ellipsizes to fit the remaining row width.
                             if (quickPasteClip != null) {
                                 val textToPaste = quickPasteClip.text
-                                val ellipsized = if (textToPaste.length > 20) textToPaste.take(20) + "…" else textToPaste
+                                val shown = quickPasteClip.displayText
+                                val ellipsized = if (shown.length > 20) shown.take(20) + "…" else shown
                                 Row(
                                     modifier = Modifier
                                         .weight(1f, fill = false)
@@ -2480,7 +2481,8 @@ fun KeyboardRootView(
                         ) {
                             if (quickPasteClip != null) {
                                 val textToPaste = quickPasteClip.text
-                                val ellipsized = if (textToPaste.length > 20) textToPaste.take(20) + "…" else textToPaste
+                                val shown = quickPasteClip.displayText
+                                val ellipsized = if (shown.length > 20) shown.take(20) + "…" else shown
                                 Row(
                                     modifier = Modifier
                                         .weight(1f, fill = false)
@@ -2600,7 +2602,8 @@ fun KeyboardRootView(
                         ) {
                             if (quickPasteClip != null) {
                                 val textToPaste = quickPasteClip.text
-                                val ellipsized = if (textToPaste.length > 20) textToPaste.take(20) + "…" else textToPaste
+                                val shown = quickPasteClip.displayText
+                                val ellipsized = if (shown.length > 20) shown.take(20) + "…" else shown
                                 Row(
                                     modifier = Modifier
                                         .weight(1f, fill = false)

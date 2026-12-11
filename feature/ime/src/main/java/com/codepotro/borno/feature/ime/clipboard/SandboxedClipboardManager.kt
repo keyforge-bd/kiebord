@@ -17,8 +17,26 @@ data class ClipboardEntry(
     val text: String,
     val timestamp: Long = System.currentTimeMillis(),
     val isPinned: Boolean = false,
-    val isOtp: Boolean = false
-)
+    val isOtp: Boolean = false,
+    // Sensitive (EXTRA_IS_SENSITIVE / API-key pattern): session-only,
+    // never written to disk or backup, shown masked (user 2026-12-11:
+    // first+last chars so it is recognizable, not fully hidden).
+    val isSensitive: Boolean = false
+) {
+    val displayText: String
+        get() = if (isSensitive || isOtp) maskSensitive(text) else text
+
+    companion object {
+        fun maskSensitive(text: String): String {
+            val t = text.trim()
+            return when {
+                t.length <= 4 -> t.take(1) + "••••" + t.takeLast(1)
+                t.length <= 8 -> t.take(2) + "••••" + t.takeLast(2)
+                else -> t.take(3) + "••••" + t.takeLast(3)
+            }
+        }
+    }
+}
 
 class SandboxedClipboardManager internal constructor(
     private val filesDir: File,
@@ -195,22 +213,19 @@ class SandboxedClipboardManager internal constructor(
                 0L
             }
 
-            if (captureSuppressed || sensitive) {
+            if (captureSuppressed) {
+                // Password/incognito field: nothing captured at all.
                 // Remember only that this exact clip was seen suppressed,
                 // so entering a normal field later cannot capture it.
-                // A fresh copy of the same text gets a new timestamp and
-                // is captured normally.
                 rememberSuppressedClip(clipHash(trimmed), clipTimestamp)
                 return
             }
             if (suppressedClipHash == clipHash(trimmed) &&
                 (clipTimestamp == 0L || clipTimestamp == suppressedClipTimestamp)
             ) return
-
-            if (looksLikeApiKey(trimmed)) {
-                rememberSuppressedClip(clipHash(trimmed), clipTimestamp)
-                return
-            }
+            // Sensitive/API clips become masked session-only entries
+            // below (never plaintext history), instead of vanishing.
+            val isSensitiveClip = sensitive || looksLikeApiKey(trimmed)
 
             val now = System.currentTimeMillis()
             // Expired OTP still on the system clipboard (purge ran
@@ -242,7 +257,7 @@ class SandboxedClipboardManager internal constructor(
 
             if (isNewCopy) {
                 val effectiveTimestamp = if (clipTimestamp in 1L..now) clipTimestamp else now
-                addClip(trimmed, notifyQuickPaste = true, timestamp = effectiveTimestamp)
+                addClip(trimmed, notifyQuickPaste = true, timestamp = effectiveTimestamp, sensitive = isSensitiveClip)
             }
         } catch (_: Exception) {}
     }
@@ -250,22 +265,20 @@ class SandboxedClipboardManager internal constructor(
     fun addClip(
         text: String,
         notifyQuickPaste: Boolean = true,
-        timestamp: Long = System.currentTimeMillis()
+        timestamp: Long = System.currentTimeMillis(),
+        sensitive: Boolean = false
     ): ClipboardEntry? {
         if (captureSuppressed) return null
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return null
-        // Load/import cap is MAX_CLIP_CHARS: a longer clip (TextEdit
-        // copy-all) showed in history, then silently vanished on
-        // restart when load dropped it.
         if (trimmed.length > MAX_CLIP_CHARS) return null
-        if (looksLikeApiKey(trimmed)) return null
+        val isSensitive = sensitive || looksLikeApiKey(trimmed)
 
         val existingIndex = clips.indexOfFirst { it.text == trimmed }
         val entry = if (existingIndex >= 0) {
             val existing = clips[existingIndex]
             clips.removeAt(existingIndex)
-            val updated = existing.copy(id = java.util.UUID.randomUUID().toString(), timestamp = timestamp)
+            val updated = existing.copy(id = java.util.UUID.randomUUID().toString(), timestamp = timestamp, isSensitive = existing.isSensitive || isSensitive, isOtp = existing.isOtp || isPotentialOtp(trimmed))
             clips.add(0, updated)
             updated
         } else {
@@ -274,7 +287,8 @@ class SandboxedClipboardManager internal constructor(
                 id = java.util.UUID.randomUUID().toString(),
                 text = trimmed,
                 timestamp = timestamp,
-                isOtp = isOtp
+                isOtp = isOtp,
+                isSensitive = isSensitive
             )
             clips.add(0, newEntry)
             newEntry
@@ -295,6 +309,7 @@ class SandboxedClipboardManager internal constructor(
     }
 
     fun togglePin(entry: ClipboardEntry) {
+        if (entry.isSensitive) return // session-only, cannot pin forever
         val index = clips.indexOfFirst { it.id == entry.id }
         if (index >= 0) {
             // Import caps pinned at MAX_PINNED_CLIPS and load keeps
@@ -506,7 +521,7 @@ class SandboxedClipboardManager internal constructor(
         // Snapshot on Main: clips is mutated there, copying it on IO
         // raced concurrent copy/pin and could fail the export.
         val snapshot = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-            clips.toList()
+            clips.filter { !it.isSensitive && !it.isOtp }
         }
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         runCatching {
@@ -640,7 +655,9 @@ class SandboxedClipboardManager internal constructor(
         return otpPattern.matches(text) || (text.length in 4..8 && text.all { it.isDigit() })
     }
 
-    private fun writeClipsToFileDirect(snapshot: List<ClipboardEntry>) {
+    private fun writeClipsToFileDirect(snapshotIn: List<ClipboardEntry>) {
+        // Sensitive + OTP entries are session-only: never plaintext file.
+        val snapshot = snapshotIn.filter { !it.isSensitive && !it.isOtp }
         try {
             val sb = StringBuilder()
             sb.append("[\n")
@@ -766,6 +783,7 @@ class SandboxedClipboardManager internal constructor(
                 val isPinned = map["isPinned"] as? Boolean ?: (map["isPinned"] == 1 || map["isPinned"] == "1")
                 val isOtp = map["isOtp"] as? Boolean ?: (map["isOtp"] == 1 || map["isOtp"] == "1")
                 if (text.isNotBlank() && text.length <= MAX_CLIP_CHARS &&
+                    !looksLikeApiKey(text.trim()) && !isOtp &&
                     loaded.size < MAX_IMPORT_ITEMS + 50) {
                     loaded.add(
                         ClipboardEntry(

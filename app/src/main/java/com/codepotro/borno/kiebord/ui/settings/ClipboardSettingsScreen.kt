@@ -616,7 +616,7 @@ fun ClipboardManagerScreen(
     val searchedClips = if (searchQuery.isBlank()) {
         allClips.toList()
     } else {
-        allClips.filter { it.text.contains(searchQuery, ignoreCase = true) }
+        allClips.filter { it.displayText.contains(searchQuery, ignoreCase = true) }
     }
 
     val filteredClips = when (currentFilter) {
@@ -1307,7 +1307,7 @@ private fun SettingsClipCard(
             Spacer(modifier = Modifier.height(6.dp))
 
             Text(
-                text = entry.text,
+                text = entry.displayText,
                 color = colors.textPrimary,
                 fontSize = 13.5.sp,
                 lineHeight = 18.5.sp,

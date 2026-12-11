@@ -306,4 +306,33 @@ class SandboxedClipboardManagerTest {
             }
         )
     }
+
+    @Test
+    fun testMaskedSensitiveAndOtp() {
+        val manager = SandboxedClipboardManager(filesDir = tempFolder.root)
+        val api = manager.addClip("AIzaSyDUMMYKEY1234567890abcd", notifyQuickPaste = true)!!
+        assertTrue(api.isSensitive)
+        assertEquals("AIz••••bcd", api.displayText)
+        assertEquals(api, manager.quickPasteClip)
+        manager.togglePin(api)
+        assertFalse(manager.clips.first { it.id == api.id }.isPinned)
+        val otp = manager.addClip("482913", notifyQuickPaste = false)!!
+        assertTrue(otp.isOtp)
+        assertEquals("48••••13", otp.displayText)
+        assertEquals("4••••3", ClipboardEntry.maskSensitive("4823"))
+        // Session-only: a fresh manager (restart) must not reload them.
+        Thread.sleep(300)
+        val manager2 = SandboxedClipboardManager(filesDir = tempFolder.root)
+        assertTrue(manager2.clips.none { it.isSensitive || it.isOtp })
+        val file = java.io.File(tempFolder.root, "kiebord_clipboard_v1.json")
+        if (file.exists()) assertFalse(file.readText().contains("482913"))
+    }
+
+    @Test
+    fun testCaptureSuppressedStillBlocksSensitive() {
+        val manager = SandboxedClipboardManager(filesDir = tempFolder.root)
+        manager.captureSuppressed = true
+        assertNull(manager.addClip("AIzaSyDUMMYKEY1234567890abcd"))
+        assertTrue(manager.clips.isEmpty())
+    }
 }

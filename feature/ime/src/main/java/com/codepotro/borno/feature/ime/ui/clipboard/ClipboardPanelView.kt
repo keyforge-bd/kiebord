@@ -382,7 +382,7 @@ fun ClipboardPanelView(
                                 .verticalScroll(rememberScrollState())
                         ) {
                             Text(
-                                text = entry.text,
+                                text = entry.displayText,
                                 color = colorScheme.keyForeground,
                                 fontSize = 14.sp,
                                 lineHeight = 19.sp
@@ -568,7 +568,7 @@ private fun ClipboardCard(
             verticalArrangement = Arrangement.Center
         ) {
             Text(
-                text = entry.text,
+                text = entry.displayText,
                 color = colorScheme.keyForeground,
                 fontSize = 13.sp,
                 lineHeight = 17.sp,
