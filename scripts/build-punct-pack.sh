@@ -17,7 +17,7 @@ python3 - "$OUT" <<'PYEOF'
 import hashlib, os, sys, zipfile
 out = sys.argv[1]
 src = "packs/punct"
-files = ["model.int8.onnx", "vocab.json", "NOTICE.txt"]
+files = ["model.int8.onnx", "vocab.json", "NOTICE.txt", "LICENSE-KeyForgePunct.txt", "MODEL_CARD.md"]
 path = os.path.join(out, "kiebord-punct-pack-v2.zip")
 with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     for name in files:

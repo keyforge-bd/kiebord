@@ -3,3 +3,4 @@ Base: https://huggingface.co/olaverse/YellowMIST-Encoder-15M-INN (Apache License
 Training data: Tatoeba Bengali (CC BY 2.0 FR), public-domain books via bn.wikisource,
 Ben-10 real voice transcripts (CC0), own synthetic/grammar sentences.
 Inference runtime: ONNX Runtime (Microsoft), MIT License.
+Licence: Apache License 2.0, copyright (c) 2026 Dhrubo Majumder (keyforge-bd), https://github.com/keyforge-bd. See LICENSE-KeyForgePunct.txt and MODEL_CARD.md in this pack.
