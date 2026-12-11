@@ -102,6 +102,7 @@ import com.codepotro.borno.theme.ResolvedKeyVisual
 import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -119,6 +120,7 @@ import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
@@ -505,6 +507,10 @@ fun KeyboardRootView(
     actionKeyVisual: ActionKeyVisual = ActionKeyVisual.DefaultEnter,
     vibrationEnabled: Boolean = true,
     voiceInputState: VoiceInputState = VoiceInputState.Idle,
+    // RMS for the waveform only; collected inside VoiceWaveform so
+    // level updates never recompose the whole keyboard (0.3.80 bug:
+    // RMS in Listening state starved recognizer text callbacks).
+    voiceRmsDbFlow: StateFlow<Float>? = null,
     voicePunctuationStatus: String = "",
     voicePunctuationProvider: String = "",
     voicePunctuationState: String = "idle",
@@ -2326,11 +2332,9 @@ fun KeyboardRootView(
             // instead of vanishing instantly (exit pop dhakka).
             val voiceListening = voiceInputState is VoiceInputState.Listening
             var lastVoiceStatus by remember { mutableStateOf("") }
-            var lastVoiceRmsDb by remember { mutableFloatStateOf(-2f) }
             LaunchedEffect(voiceInputState) {
                 if (voiceInputState is VoiceInputState.Listening) {
                     lastVoiceStatus = voiceInputState.statusText
-                    lastVoiceRmsDb = voiceInputState.rmsDb
                 }
             }
             Box(
@@ -2887,7 +2891,7 @@ fun KeyboardRootView(
             PanelAnimatedVisibility(visible = voiceListening) {
                 SpeakNowBar(
                     statusText = lastVoiceStatus,
-                    rmsDb = lastVoiceRmsDb,
+                    rmsDbFlow = voiceRmsDbFlow,
                     errorStatus = voicePunctuationStatus,
                     provider = voicePunctuationProvider,
                     providerState = voicePunctuationState,
@@ -4717,7 +4721,7 @@ fun GestureTrailOverlay(
 @Composable
 private fun SpeakNowBar(
     statusText: String,
-    rmsDb: Float = -2f,
+    rmsDbFlow: StateFlow<Float>? = null,
     errorStatus: String = "",
     provider: String = "",
     providerState: String = "idle",
@@ -4802,7 +4806,7 @@ private fun SpeakNowBar(
                     )
                 } else {
                     VoiceWaveform(
-                        rmsDb = rmsDb,
+                        rmsDbFlow = rmsDbFlow,
                         color = colorScheme.accentColor
                     )
                 }
@@ -4832,7 +4836,12 @@ private fun SpeakNowBar(
  * glance. Purely visual — no audio is recorded or stored.
  */
 @Composable
-private fun VoiceWaveform(rmsDb: Float, color: Color) {
+private fun VoiceWaveform(rmsDbFlow: StateFlow<Float>?, color: Color) {
+    // Collected here only: level updates recompose the waveform,
+    // never the keyboard or the recognizer callback path.
+    val rmsDb by (rmsDbFlow ?: remember {
+        kotlinx.coroutines.flow.MutableStateFlow(-2f)
+    }).collectAsState()
     val barCount = 25
     val levels = remember {
         mutableStateOf(List(barCount) { 0f })

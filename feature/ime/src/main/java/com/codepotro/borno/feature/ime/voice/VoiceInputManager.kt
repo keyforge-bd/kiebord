@@ -23,7 +23,13 @@ import java.util.Locale
  */
 sealed class VoiceInputState {
     data object Idle : VoiceInputState()
-    data class Listening(val statusText: String = "Speak now", val rmsDb: Float = -2f) : VoiceInputState()
+    // RMS level deliberately NOT part of Listening: onRmsChanged
+    // fires many times a second, and a new Listening value each
+    // time recomposed the whole keyboard, starving the recognizer
+    // partial/final callbacks on the main thread (0.3.80: waveform
+    // shown but voice text never appeared). RMS lives in its own
+    // throttled flow collected only by the waveform.
+    data class Listening(val statusText: String = "Speak now") : VoiceInputState()
     data class Error(val message: String) : VoiceInputState()
 }
 
@@ -48,6 +54,16 @@ class VoiceInputManager(private val context: Context) {
 
     private val _state = MutableStateFlow<VoiceInputState>(VoiceInputState.Idle)
     val state: StateFlow<VoiceInputState> = _state.asStateFlow()
+
+    private val _rmsDb = MutableStateFlow(-2f)
+    val rmsDb: StateFlow<Float> = _rmsDb.asStateFlow()
+    private var lastRmsEmitMs = 0L
+
+    /** Only publish when the status actually changes. */
+    private fun setListening(statusText: String) {
+        val next = VoiceInputState.Listening(statusText)
+        if (_state.value != next) _state.value = next
+    }
 
     var onPartialResult: ((String) -> Unit)? = null
     var onFinalResult: ((String) -> Unit)? = null
@@ -253,7 +269,7 @@ class VoiceInputManager(private val context: Context) {
         }
 
         isListeningActive = true
-        _state.value = VoiceInputState.Listening("Speak now")
+        setListening("Speak now")
 
         val localeTag = getLocaleTagForLanguage(layoutLanguage)
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -316,7 +332,7 @@ class VoiceInputManager(private val context: Context) {
                 return
             }
             consecutiveErrorCount++
-            _state.value = VoiceInputState.Listening("Reconnecting...")
+            setListening("Reconnecting...")
             restartListening(
                 delayMs = VoiceRestartPolicy.restartDelayMs(
                     SpeechRecognizer.ERROR_AUDIO, consecutiveErrorCount
@@ -348,7 +364,7 @@ class VoiceInputManager(private val context: Context) {
         } catch (_: Exception) {}
         speechRecognizer = null
         if (_state.value !is VoiceInputState.Listening) {
-            _state.value = VoiceInputState.Listening("Speak now")
+            setListening("Speak now")
         }
         val restartRunnable = Runnable {
             pendingRestartRunnable = null
@@ -356,7 +372,7 @@ class VoiceInputManager(private val context: Context) {
             lastEmittedPartial = ""
             initAndStart(intent)
             if (isListeningActive) {
-                _state.value = VoiceInputState.Listening("Speak now")
+                setListening("Speak now")
             }
         }
         pendingRestartRunnable = restartRunnable
@@ -374,23 +390,27 @@ class VoiceInputManager(private val context: Context) {
                 // persistent failure restart-looped at minimum
                 // delay. Only a final result proves recovery.
                 armWatchdog(sessionId, WATCHDOG_SILENCE_MS)
-                _state.value = VoiceInputState.Listening("Speak now")
+                setListening("Speak now")
             }
 
             override fun onBeginningOfSpeech() {
                 if (sessionId != activeSessionId || !isListeningActive) return
                 touchVoiceActivity()
                 armWatchdog(sessionId, WATCHDOG_SPEECH_MS)
-                _state.value = VoiceInputState.Listening("Listening...")
+                setListening("Listening...")
             }
 
             override fun onRmsChanged(rmsdB: Float) {
                 if (sessionId != activeSessionId || !isListeningActive) return
                 touchVoiceActivity()
-                val current = _state.value
-                if (current is VoiceInputState.Listening) {
-                    _state.value = VoiceInputState.Listening(current.statusText, rmsdB)
-                }
+                // Throttle + quantize: waveform needs ~10 updates/s,
+                // not every recognizer callback. Never touches the
+                // Listening state, so the keyboard does not recompose
+                // and partial/final text callbacks are not starved.
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastRmsEmitMs < RMS_EMIT_INTERVAL_MS) return
+                lastRmsEmitMs = nowMs
+                _rmsDb.value = (rmsdB * 2f).toInt() / 2f
             }
 
             override fun onBufferReceived(buffer: ByteArray?) {
@@ -402,7 +422,7 @@ class VoiceInputManager(private val context: Context) {
                 if (sessionId != activeSessionId || !isListeningActive) return
                 touchVoiceActivity()
                 armWatchdog(sessionId, WATCHDOG_TRANSCRIBE_MS)
-                _state.value = VoiceInputState.Listening("Transcribing...")
+                setListening("Transcribing...")
             }
 
             override fun onError(error: Int) {
@@ -454,7 +474,7 @@ class VoiceInputManager(private val context: Context) {
                 // mic Listening until the user stops. No error cap
                 // turns the mic off; backoff only spaces retries.
                 endUtterance(restarting = true)
-                _state.value = VoiceInputState.Listening(
+                setListening(
                     if (error == SpeechRecognizer.ERROR_NETWORK ||
                         error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
                         error == SpeechRecognizer.ERROR_SERVER ||
@@ -488,7 +508,7 @@ class VoiceInputManager(private val context: Context) {
                 // keep the mic Listening and restart; dismissal is
                 // only explicit stop / missing permission.
                 if (isListeningActive) {
-                    _state.value = VoiceInputState.Listening("Speak now")
+                    setListening("Speak now")
                     restartListening(
                         delayMs = VoiceRestartPolicy.restartDelayMs(null, 0)
                     )
@@ -512,7 +532,7 @@ class VoiceInputManager(private val context: Context) {
                     // Only a final result (onResults) resets it.
                     lastEmittedPartial = text
                     armWatchdog(sessionId, WATCHDOG_SPEECH_MS)
-                    _state.value = VoiceInputState.Listening("Listening...")
+                    setListening("Listening...")
                     onPartialResult?.invoke(text)
                 }
             }
@@ -539,6 +559,7 @@ class VoiceInputManager(private val context: Context) {
                 speechRecognizer?.destroy()
                 speechRecognizer = null
             } catch (_: Exception) {}
+            _rmsDb.value = -2f
             _state.value = VoiceInputState.Idle
             onSpeechDismissed?.invoke()
         }
@@ -561,6 +582,7 @@ class VoiceInputManager(private val context: Context) {
         private const val GOOGLE_VOICE_SERVICE = "com.google.android.voicesearch.service.RecognitionService"
         private const val EXTRA_UNSTABLE_TEXT = "android.speech.extra.UNSTABLE_TEXT"
         // Watchdog: recognizer hang guard for continuous dictation.
+        private const val RMS_EMIT_INTERVAL_MS = 90L
         private const val WATCHDOG_READY_MS = 12_000L
         private const val WATCHDOG_SILENCE_MS = 20_000L
         private const val WATCHDOG_SPEECH_MS = 20_000L
