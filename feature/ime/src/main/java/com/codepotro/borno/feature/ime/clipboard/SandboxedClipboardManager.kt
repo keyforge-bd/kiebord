@@ -30,6 +30,8 @@ data class ClipboardEntry(
         fun maskSensitive(text: String): String {
             val t = text.trim()
             return when {
+                // 1-2 chars: first+last would reveal the whole secret.
+                t.length <= 2 -> "••••"
                 t.length <= 4 -> t.take(1) + "••••" + t.takeLast(1)
                 t.length <= 8 -> t.take(2) + "••••" + t.takeLast(2)
                 else -> t.take(3) + "••••" + t.takeLast(3)
@@ -278,7 +280,11 @@ class SandboxedClipboardManager internal constructor(
         val entry = if (existingIndex >= 0) {
             val existing = clips[existingIndex]
             clips.removeAt(existingIndex)
-            val updated = existing.copy(id = java.util.UUID.randomUUID().toString(), timestamp = timestamp, isSensitive = existing.isSensitive || isSensitive, isOtp = existing.isOtp || isPotentialOtp(trimmed))
+            val nowSensitive = existing.isSensitive || isSensitive
+            // Becoming sensitive must drop any pin: togglePin refuses
+            // sensitive entries, so a pinned-then-sensitive entry
+            // could never be unpinned or trimmed away.
+            val updated = existing.copy(id = java.util.UUID.randomUUID().toString(), timestamp = timestamp, isSensitive = nowSensitive, isOtp = existing.isOtp || isPotentialOtp(trimmed), isPinned = existing.isPinned && !nowSensitive)
             clips.add(0, updated)
             updated
         } else {
@@ -466,7 +472,7 @@ class SandboxedClipboardManager internal constructor(
                 val existingIndex = clips.indexOfFirst { it.text == trimmed }
                 if (existingIndex >= 0) {
                     val existing = clips[existingIndex]
-                    if (item.isPinned && !existing.isPinned && pinnedTotal < MAX_PINNED_CLIPS) {
+                    if (item.isPinned && !existing.isPinned && !existing.isSensitive && pinnedTotal < MAX_PINNED_CLIPS) {
                         clips[existingIndex] = existing.copy(isPinned = true)
                         pinnedTotal++
                         updatedPinnedCount++

@@ -335,4 +335,22 @@ class SandboxedClipboardManagerTest {
         assertNull(manager.addClip("AIzaSyDUMMYKEY1234567890abcd"))
         assertTrue(manager.clips.isEmpty())
     }
+
+    @Test
+    fun testShortMaskRevealsNothingAndSensitiveRecopyUnpins() {
+        // 1-2 char secrets: first+last masking revealed them whole.
+        assertEquals("••••", ClipboardEntry.maskSensitive("a"))
+        assertEquals("••••", ClipboardEntry.maskSensitive("ab"))
+        val manager = SandboxedClipboardManager(filesDir = tempFolder.root)
+        val entry = manager.addClip("hunter2-example", notifyQuickPaste = false)!!
+        manager.togglePin(entry)
+        assertTrue(manager.clips.first().isPinned)
+        // Same text later copied as sensitive: pin must drop, or it
+        // could never be unpinned/trimmed (togglePin refuses).
+        val recopied = manager.addClip(
+            "hunter2-example", notifyQuickPaste = false, sensitive = true
+        )!!
+        assertTrue(recopied.isSensitive)
+        assertFalse(manager.clips.first { it.id == recopied.id }.isPinned)
+    }
 }

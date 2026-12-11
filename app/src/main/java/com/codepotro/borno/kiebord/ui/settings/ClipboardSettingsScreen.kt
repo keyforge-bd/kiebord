@@ -804,7 +804,16 @@ fun ClipboardManagerScreen(
                                             }
                                         } else {
                                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as AndroidClipboardManager
-                                            cm.setPrimaryClip(ClipData.newPlainText("Kiebord", entry.text))
+                                            cm.setPrimaryClip(ClipData.newPlainText("Kiebord", entry.text).apply {
+                                                // Sensitive/OTP: flag it, or Android's clipboard
+                                                // preview shows the full secret and the IME
+                                                // re-syncs it as a plain (persisted) clip.
+                                                if (entry.isSensitive || entry.isOtp) {
+                                                    description.extras = android.os.PersistableBundle().apply {
+                                                        putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                                    }
+                                                }
+                                            })
                                             Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
                                         }
                                     },
@@ -852,7 +861,16 @@ fun ClipboardManagerScreen(
                                             }
                                         } else {
                                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as AndroidClipboardManager
-                                            cm.setPrimaryClip(ClipData.newPlainText("Kiebord", entry.text))
+                                            cm.setPrimaryClip(ClipData.newPlainText("Kiebord", entry.text).apply {
+                                                // Sensitive/OTP: flag it, or Android's clipboard
+                                                // preview shows the full secret and the IME
+                                                // re-syncs it as a plain (persisted) clip.
+                                                if (entry.isSensitive || entry.isOtp) {
+                                                    description.extras = android.os.PersistableBundle().apply {
+                                                        putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                                    }
+                                                }
+                                            })
                                             Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
                                         }
                                     },
@@ -890,7 +908,16 @@ fun ClipboardManagerScreen(
                                         }
                                     } else {
                                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as AndroidClipboardManager
-                                        cm.setPrimaryClip(ClipData.newPlainText("Kiebord", entry.text))
+                                        cm.setPrimaryClip(ClipData.newPlainText("Kiebord", entry.text).apply {
+                                                // Sensitive/OTP: flag it, or Android's clipboard
+                                                // preview shows the full secret and the IME
+                                                // re-syncs it as a plain (persisted) clip.
+                                                if (entry.isSensitive || entry.isOtp) {
+                                                    description.extras = android.os.PersistableBundle().apply {
+                                                        putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                                    }
+                                                }
+                                            })
                                         Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
                                     }
                                 },

@@ -676,6 +676,19 @@ class KiebordService : InputMethodService() {
 
     override fun onCreate() {
         super.onCreate()
+        // Cloudflare backup was removed in 0.3.69 (user: bad daw);
+        // delete its leftover encrypted credential + Keystore alias
+        // so a saved token does not sit on-device with no UI to
+        // remove it (and never rides Auto Backup). Idempotent.
+        try { deleteSharedPreferences("cloudflare_key_store") } catch (_: Exception) {}
+        try {
+            java.security.KeyStore.getInstance("AndroidKeyStore").apply {
+                load(null)
+                if (containsAlias("kiebord_cloudflare_key")) {
+                    deleteEntry("kiebord_cloudflare_key")
+                }
+            }
+        } catch (_: Exception) {}
         com.codepotro.borno.data.DebugLog.installCrashHandler(this)
         com.codepotro.borno.data.DebugLog.log(this, "service onCreate")
         preferencesRepo = KiebordPreferencesRepository.getInstance(this)
@@ -1910,9 +1923,18 @@ class KiebordService : InputMethodService() {
         val after = historySnapshot() ?: return result
         val op = EditHistory.diff(base, after) ?: run {
             // Long-press delete records each step during the hold, so
-            // at release there is no new diff — still show the pill.
-            if (showPill) publishHistory(showPill = true, pillAction = "UNDO")
-            else clearUndoPill()
+            // at release there is no new diff — still show the pill,
+            // but only when an undo actually exists and no REDO pill
+            // is up: a no-op gesture (delete at text start, paste
+            // with empty clipboard) must not resurrect a stale UNDO
+            // pill or clobber the REDO pill after an undo.
+            // Recency gate (same 4s burst window as recording): the
+            // hold's last recorded step is fresh at release, an old
+            // typing edit is not.
+            if (showPill && editHistory.canUndo && undoPillAction != "REDO" &&
+                SystemClock.uptimeMillis() - lastHistoryRecordMs <= 4000L)
+                publishHistory(showPill = true, pillAction = "UNDO")
+            else if (!showPill) clearUndoPill()
             return result
         }
         val now = SystemClock.uptimeMillis()

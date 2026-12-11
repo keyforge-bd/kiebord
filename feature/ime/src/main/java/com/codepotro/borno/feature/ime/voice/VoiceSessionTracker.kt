@@ -429,7 +429,10 @@ class VoiceSessionTracker(
         val bangla = isBanglaDominant(raw)
         val punctuator = if (bangla) modelPunctuator else englishModelPunctuator
         if (punctuator == null || raw.isEmpty() ||
-            raw.length > BanglaPunctuationModel.MAX_CHARS ||
+            // 240 is the Bangla char-model's context; the English
+            // model has its own word cap, and real 45+ word English
+            // finals exceed 240 chars.
+            (bangla && raw.length > BanglaPunctuationModel.MAX_CHARS) ||
             raw.trimEnd('"', '\'', '”', '’', ')', ']', '}', '»')
                 .lastOrNull() in TERMINAL_PUNCTUATION_CHARS
         ) {

@@ -8,4 +8,5 @@
     <exclude domain="file" path="kiebord_clipboard_v1.tmp" />
     <exclude domain="sharedpref" path="gemini_key_store.xml" />
     <exclude domain="sharedpref" path="groq_key_store.xml" />
+    <exclude domain="sharedpref" path="cloudflare_key_store.xml" />
 </full-backup-content>

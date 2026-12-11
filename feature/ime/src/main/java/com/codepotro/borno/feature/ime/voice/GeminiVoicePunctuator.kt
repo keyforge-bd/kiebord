@@ -148,17 +148,27 @@ class GeminiVoicePunctuator(private val context: Context) {
     }
 
     private fun validated(raw: String, out: String): String? {
-        val clean = out.trim()
+        var clean = out.trim()
             .removePrefix("```").removeSuffix("```").trim()
             .trim('"', '“', '”')
             .lineSequence().firstOrNull()?.trim().orEmpty()
+        // English utterance: a dari from the model is a period.
+        if (raw.none { it in '\u0980'..'\u09FF' }) clean = clean.replace('।', '.')
         return clean.takeIf {
             VoiceSessionTracker.isPunctuationOnlyRevision(raw, it)
         }
     }
 
     private fun prompt(text: String): String =
-        "Add punctuation only to this dictated Bangla text. " +
+        if (text.none { it in '\u0980'..'\u09FF' }) {
+            // English dictation must not get the Bangla-only prompt:
+            // it forbade the period and invited a dari instead.
+            "Add punctuation only to this dictated English text. " +
+                "Use only . , ? ! where they belong. Do not change, " +
+                "add, remove or reorder any word or spelling. " +
+                "Return only the punctuated text, nothing else." +
+                "\n\nText: $text"
+        } else "Add punctuation only to this dictated Bangla text. " +
             "Use only । , ? ! where they belong. Do not change, " +
             "add, remove or reorder any word or spelling. " +
             "Examples: \"তুমি এখানে দাঁড়িয়ে কি যেন করছো\" -> " +
@@ -203,7 +213,7 @@ class GeminiVoicePunctuator(private val context: Context) {
                 conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
                 if (code !in 200..299) return null to "HTTP $code"
-                val resp = conn.inputStream.use { it.readBytes().decodeToString() }
+                val resp = conn.inputStream.use { readCapped(it) }
                 val parts = JSONObject(resp).optJSONArray("candidates")
                     ?.takeIf { it.length() > 0 }?.getJSONObject(0)
                     ?.optJSONObject("content")?.optJSONArray("parts")
@@ -250,7 +260,7 @@ class GeminiVoicePunctuator(private val context: Context) {
                 conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
                 if (code !in 200..299) return null to "HTTP $code"
-                val resp = conn.inputStream.use { it.readBytes().decodeToString() }
+                val resp = conn.inputStream.use { readCapped(it) }
                 val out = JSONObject(resp).optJSONArray("choices")
                     ?.takeIf { it.length() > 0 }?.getJSONObject(0)
                     ?.optJSONObject("message")?.optString("content")?.trim()
@@ -262,6 +272,22 @@ class GeminiVoicePunctuator(private val context: Context) {
         } catch (e: Throwable) {
             null to e.javaClass.simpleName
         }
+    }
+
+    // Capped streaming read, same as the translator: readBytes()
+    // on a chunked/endless body OOMs the IME before any check.
+    private fun readCapped(input: java.io.InputStream): String {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > 200_000) throw IllegalStateException("response too large")
+            out.write(buffer, 0, read)
+        }
+        return out.toString(Charsets.UTF_8.name())
     }
 
     companion object {
