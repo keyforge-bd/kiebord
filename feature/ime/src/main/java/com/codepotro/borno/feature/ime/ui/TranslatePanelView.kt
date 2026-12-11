@@ -613,6 +613,12 @@ fun TranslateHeaderView(
         } catch (e: Throwable) {
             null to e.javaClass.simpleName
         }
+        // Credit state for Settings: a 429 here is the same
+        // exhausted credit the voice path sees.
+        if (result == null && geminiError.contains("429")) {
+            com.codepotro.borno.data.ProviderQuotaState.recordQuotaHit(
+                context, effectiveEngine, System.currentTimeMillis())
+        }
         if (result == null && engine == "auto") {
             // Settings promises "Groq first, Gemini backup": a bad/expired
             // primary key (401/403) or 5xx must fall back too, not only 429.
@@ -629,6 +635,10 @@ fun TranslateHeaderView(
                     val fb = if (effectiveEngine == "groq")
                         geminiTranslate(otherKey, resolveProviderModel("gemini", geminiModel, groqModel), text, effectiveSource.label, effectiveTarget.label, appliedMode)
                     else groqTranslate(otherKey, resolveProviderModel("groq", geminiModel, groqModel), text, effectiveSource.label, effectiveTarget.label, appliedMode)
+                    if (fb.first == null && fb.second.contains("429")) {
+                        com.codepotro.borno.data.ProviderQuotaState.recordQuotaHit(
+                            context, activeProvider, System.currentTimeMillis())
+                    }
                     if (fb.first != null) {
                         result = fb.first; geminiError = ""
                         // Cache under the provider that actually answered,
@@ -654,6 +664,8 @@ fun TranslateHeaderView(
             else "FAIL $geminiError ${System.currentTimeMillis() - geminiT0}ms")
         geminiState = if (result != null) GeminiIndicatorState.Done else GeminiIndicatorState.Error
         if (result != null) {
+            com.codepotro.borno.data.ProviderQuotaState.recordSuccess(
+                context, activeProvider, System.currentTimeMillis())
             geminiCache[resultCacheKey] = result
             // Auto-mode fallback success must also answer the
             // primary key lookup, else re-typing the same text

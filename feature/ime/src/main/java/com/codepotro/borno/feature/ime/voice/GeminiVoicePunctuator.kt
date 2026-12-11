@@ -4,6 +4,7 @@ import android.content.Context
 import com.codepotro.borno.data.DebugLog
 import com.codepotro.borno.data.GeminiKeyStore
 import com.codepotro.borno.data.GroqKeyStore
+import com.codepotro.borno.data.ProviderQuotaState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -151,12 +152,6 @@ class GeminiVoicePunctuator(private val context: Context) {
         )
     }
 
-    private fun persistCooldowns() {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putLong(KEY_GEMINI_UNTIL, guard.geminiCooldownUntilMs)
-            .putLong(KEY_GROQ_UNTIL, guard.groqCooldownUntilMs)
-            .apply()
-    }
     // Finals can arrive while the previous call is still in
     // flight: without serializing, identical utterances both
     // miss the cache and both spend quota, two 429s both pass
@@ -223,10 +218,10 @@ class GeminiVoicePunctuator(private val context: Context) {
                     if (candidate != null) "OK ${System.currentTimeMillis() - t0}ms"
                     else "FAIL $error ${System.currentTimeMillis() - t0}ms"
             )
-            if (candidate != null) { status = ""; provider = "gemini" }
+            if (candidate != null) { status = ""; provider = "gemini"; ProviderQuotaState.recordSuccess(context, "gemini", System.currentTimeMillis()) }
             if (error.contains("429")) {
                 guard.geminiQuotaHit(System.currentTimeMillis())
-                persistCooldowns()
+                ProviderQuotaState.recordQuotaHit(context, "gemini", System.currentTimeMillis())
                 status = STATUS_GEMINI_QUOTA_GROQ
             }
         } else if (geminiKey.isNullOrBlank()) {
@@ -252,10 +247,10 @@ class GeminiVoicePunctuator(private val context: Context) {
                         if (candidate != null) "OK ${System.currentTimeMillis() - t0}ms"
                         else "FAIL $error ${System.currentTimeMillis() - t0}ms"
                 )
-                if (candidate != null) provider = "groq"
+                if (candidate != null) { provider = "groq"; ProviderQuotaState.recordSuccess(context, "groq", System.currentTimeMillis()) }
                 if (error.contains("429")) {
                     guard.groqQuotaHit(System.currentTimeMillis())
-                    persistCooldowns()
+                    ProviderQuotaState.recordQuotaHit(context, "groq", System.currentTimeMillis())
                 }
                 if (candidate == null) status =
                     if (error.contains("429")) STATUS_BOTH_QUOTA

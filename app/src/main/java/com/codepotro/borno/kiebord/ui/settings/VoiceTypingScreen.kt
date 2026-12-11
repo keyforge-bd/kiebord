@@ -31,6 +31,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,10 +47,12 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.codepotro.borno.data.ProviderQuotaState
 import com.codepotro.borno.data.prefs.KiebordPreferences
 import com.codepotro.borno.data.voice.EnglishPunctuationPack
 import com.codepotro.borno.data.voice.PunctuationPack
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -103,7 +106,18 @@ fun VoiceTypingScreen(
     var punctEnDownloading by remember { mutableStateOf(false) }
     var punctEnProgress by remember { mutableStateOf(0) }
     var punctEnError by remember { mutableStateOf(false) }
+    // Gemini/Groq credit state (exhausted / reset estimate /
+    // reset done), refreshed on resume and every 30s while open
+    // so the countdown and the reset flip show live.
+    var quotaNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            quotaNowMs = System.currentTimeMillis()
+        }
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        quotaNowMs = System.currentTimeMillis()
         punctInstalled = PunctuationPack.isInstalled(context)
         punctEnInstalled = EnglishPunctuationPack.isInstalled(context)
     }
@@ -307,6 +321,47 @@ fun VoiceTypingScreen(
                     )
                 }
             )
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // Gemini/Groq credit: exhausted, when it resets
+        // (estimate), and reset done (user 2026-12-11).
+        SettingsCategoryHeader(title = "Gemini / Groq Credit")
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = colors.cardBackground
+            ),
+            border = BorderStroke(1.dp, colors.cardBorder)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 16.dp)
+            ) {
+                ProviderCreditRow(
+                    label = "Gemini",
+                    info = ProviderQuotaState.info(context, "gemini", quotaNowMs),
+                    nowMs = quotaNowMs
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                ProviderCreditRow(
+                    label = "Groq",
+                    info = ProviderQuotaState.info(context, "groq", quotaNowMs),
+                    nowMs = quotaNowMs
+                )
+                Text(
+                    text = "Reset time is an estimate — the provider does " +
+                        "not give an exact time. After it passes, the " +
+                        "keyboard tries again and switches back by itself.",
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = colors.textSecondary,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(20.dp))
@@ -579,5 +634,63 @@ fun VoiceTypingScreen(
         }
 
         Spacer(modifier = Modifier.height(32.dp))
+    }
+}
+
+
+@Composable
+private fun ProviderCreditRow(
+    label: String,
+    info: ProviderQuotaState.Info,
+    nowMs: Long
+) {
+    val colors = LocalSettingsColors.current
+    val timeFmt = remember {
+        java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault())
+    }
+    val (headline, detail, headlineColor) = when (info.status) {
+        ProviderQuotaState.Status.EXHAUSTED -> {
+            val minsLeft = ((info.cooldownUntilMs - nowMs) / 60_000L)
+                .coerceAtLeast(1L)
+            Triple(
+                "$label — Credit exhausted",
+                "Resets about ${timeFmt.format(java.util.Date(info.cooldownUntilMs))} " +
+                    "(in about $minsLeft min). The other provider / " +
+                    "on-device keeps working meanwhile.",
+                colors.warningCardText
+            )
+        }
+        ProviderQuotaState.Status.RESET_DONE -> Triple(
+            "$label — Reset done ✓",
+            "Limit reset about " +
+                "${timeFmt.format(java.util.Date(info.cooldownUntilMs))} — " +
+                "$label is available again and will be used first.",
+            colors.activeCardText
+        )
+        ProviderQuotaState.Status.AVAILABLE -> Triple(
+            "$label — Available ✓",
+            if (info.lastSuccessMs > 0L) {
+                "Last worked ${timeFmt.format(java.util.Date(info.lastSuccessMs))}. " +
+                    "No exhausted credit right now."
+            } else {
+                "No limit hit yet."
+            },
+            colors.activeCardText
+        )
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = headline,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = headlineColor
+        )
+        Text(
+            text = detail,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            color = colors.textSecondary,
+            modifier = Modifier.padding(top = 2.dp)
+        )
     }
 }
