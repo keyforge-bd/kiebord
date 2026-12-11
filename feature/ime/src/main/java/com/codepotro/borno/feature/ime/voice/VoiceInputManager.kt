@@ -403,7 +403,7 @@ class VoiceInputManager(private val context: Context) {
             override fun onRmsChanged(rmsdB: Float) {
                 if (sessionId != activeSessionId || !isListeningActive) return
                 touchVoiceActivity()
-                // Throttle + quantize: waveform needs ~10 updates/s,
+                // Throttle + quantize: waveform needs ~5 updates/s (slow, calm bars),
                 // not every recognizer callback. Never touches the
                 // Listening state, so the keyboard does not recompose
                 // and partial/final text callbacks are not starved.
@@ -582,7 +582,7 @@ class VoiceInputManager(private val context: Context) {
         private const val GOOGLE_VOICE_SERVICE = "com.google.android.voicesearch.service.RecognitionService"
         private const val EXTRA_UNSTABLE_TEXT = "android.speech.extra.UNSTABLE_TEXT"
         // Watchdog: recognizer hang guard for continuous dictation.
-        private const val RMS_EMIT_INTERVAL_MS = 90L
+        private const val RMS_EMIT_INTERVAL_MS = 200L
         private const val WATCHDOG_READY_MS = 12_000L
         private const val WATCHDOG_SILENCE_MS = 20_000L
         private const val WATCHDOG_SPEECH_MS = 20_000L

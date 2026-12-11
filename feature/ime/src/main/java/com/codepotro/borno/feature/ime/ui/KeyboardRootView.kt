@@ -4850,11 +4850,11 @@ private fun VoiceWaveform(rmsDbFlow: StateFlow<Float>?, color: Color) {
         levels.value = (levels.value + voiceWaveformLevel(rmsDb))
             .takeLast(barCount)
     }
-    // Smooth the newest level so bars glide instead of
+    // Slow glide (user 2026-12-12): bars move calmly instead of
     // snapping between RMS callbacks.
     val animatedLevel by animateFloatAsState(
         targetValue = levels.value.lastOrNull() ?: 0f,
-        animationSpec = tween(90, easing = FastOutSlowInEasing),
+        animationSpec = tween(260, easing = FastOutSlowInEasing),
         label = "voiceWaveformLevel"
     )
     Canvas(Modifier.width(125.dp).height(16.dp)) {
