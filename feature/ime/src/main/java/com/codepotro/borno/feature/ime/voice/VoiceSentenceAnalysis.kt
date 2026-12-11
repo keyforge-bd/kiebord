@@ -209,6 +209,96 @@ internal object VoiceSentenceAnalysis {
         return true
     }
 
+    // Negated cognition main clause: the speaker states they do
+    // not know/understand, so an embedded কি/কেন/কোথায়/কিনা
+    // clause before it is reported content, not a question
+    // asked of the listener (user 2026-12-11: "কোন কিছু
+    // হইতেছে কিনা এটা তো আমি বুঝতে পারতেছি না।" — dari hobe,
+    // ? na). Spoken variants পারতেছি/পারছি/পারলাম all count.
+    private val NEGATED_COGNITION = listOf(
+        "জানি না", "জানিনা", "বুঝি না", "জানা নেই", "জানা নাই",
+        "বোঝা যাচ্ছে না", "বোঝা যায় না", "বোঝা যায় না",
+        "বুঝতে পারছি না", "বুঝতে পারতেছি না", "বুঝতে পারলাম না",
+        "বুঝতে পারি না", "বলতে পারছি না", "বলতে পারতেছি না",
+        "বলতে পারলাম না", "বলতে পারি না", "ঠিক জানি না"
+    ).map { fold(it) }
+
+    /**
+     * True when the clause only LOOKS like a question because an
+     * embedded/reported question sits inside a statement:
+     * "কোন কিছু হইতেছে কিনা এটা তো আমি বুঝতে পারতেছি না।",
+     * "কি হইতেছে আমি বুঝতে পারতেছি না।", "কেন এমন হচ্ছে
+     * বুঝতে পারছি না।", "কোথায় গেছে জানি না।", "সে আসবে
+     * কিনা জানি না।", "তুমি যাবে কিনা বলো।" (imperative),
+     * "ট্রাই করতেছি যে ভাল হয় কিনা।" Direct questions stay
+     * questions: "তুমি আসবে কিনা?", "সে আসবে কিনা তুমি
+     * জানো?", tag endings (নাকি/তাই না), and a listener
+     * clause after a comma ("কি হইতেছে, বুঝতে পারছো?").
+     */
+    fun isIndirectQuestionStatement(text: String): Boolean {
+        val folded = words(text)
+        if (folded.size < 3) return false
+        val joined = folded.joinToString(" ")
+        if (DIRECT_QUESTION_ENDINGS.any {
+                joined == it || joined.endsWith(" " + it)
+            }
+        ) return false
+        // A listener question after a comma boundary is direct.
+        if (text.contains(',') &&
+            isListenerQuestion(text.substringAfterLast(','))
+        ) return false
+        val kina = fold("কিনা")
+        val kinaIndex = folded.indexOf(kina).takeIf { it >= 0 }
+            ?: folded.indices.firstOrNull {
+                folded[it] == fold("কি") && it + 1 < folded.size &&
+                    folded[it + 1] == fold("না")
+            }
+        val questionIndex = folded.indices.firstOrNull {
+            folded[it] in QUESTION_WORDS || folded[it] == fold("কোন") ||
+                folded[it] == fold("কোনো")
+        }
+        if (kinaIndex == null && questionIndex == null) return false
+        // Negated cognition AFTER the embedded clause closes it
+        // as a statement, wherever the question word sat.
+        val negIndex = NEGATED_COGNITION
+            .map { joined.indexOf(it) }.filter { it >= 0 }.minOrNull()
+        if (negIndex != null) {
+            val embeddedAt = listOfNotNull(kinaIndex, questionIndex)
+                .minOrNull() ?: return false
+            val embeddedChar = folded.take(embeddedAt)
+                .sumOf { it.length + 1 }
+            if (negIndex > embeddedChar) return true
+        }
+        if (kinaIndex == null) return false
+        val after = folded.drop(kinaIndex + 1)
+        if (after.isEmpty()) {
+            // "…যে ভাল হয় কিনা।" embedded under a trying/knowing
+            // main clause; bare "তুমি আসবে কিনা?" stays direct.
+            val before = folded.take(kinaIndex)
+            return before.any {
+                it == fold("যে") || it == fold("জানি") ||
+                    it == fold("বুঝি")
+            }
+        }
+        // Listener-addressed tail asks directly: "সে আসবে কিনা
+        // তুমি জানো?", "…কিনা বুঝতে পারছো?"
+        if (after.any { it in SECOND_PERSON_SUBJECTS } &&
+            (isListenerQuestion(after.joinToString(" ")) ||
+                after.last() in setOf(
+                    fold("জানো"), fold("জানেন"), fold("বলো"),
+                    fold("বলুন")
+                ) && after.first() in SECOND_PERSON_SUBJECTS)
+        ) return false
+        // Imperative / cognition main clause after কিনা is a
+        // statement: "তুমি যাবে কিনা বলো।", "…কিনা দেখো।",
+        // "…কিনা এটা আমি জানি।"
+        val statementTail = setOf(
+            "বলো", "বলুন", "জানাও", "জানান", "দেখো", "দেখুন",
+            "জানি", "জানতাম", "বুঝি", "বোঝা"
+        ).map { fold(it) }.toSet()
+        return after.any { it in statementTail }
+    }
+
     /** A question word that is not part of an indefinite যেন phrase. */
     private fun hasDirectQuestionWord(folded: List<String>): Boolean {
         val jeno = fold("যেন")
@@ -303,7 +393,12 @@ internal object VoiceSentenceAnalysis {
                 // question clause keeps the user's comma
                 // (আমি ঢাকায় থাকি, তুমি কোথায় থাকো?).
                 word in CLAUSE_SUBJECTS && prevClauseFinished &&
-                    !isEmbeddedClause(folded, i) ->
+                    !isEmbeddedClause(folded, i) &&
+                    // "কোন কিছু হইতেছে কিনা এটা তো আমি বুঝতে
+                    // পারতেছি না" — the আমি clause is the main
+                    // statement of an embedded কিনা clause; no
+                    // dari/comma boundary inside it.
+                    !isIndirectQuestionStatement(trimmed) ->
                     markAfter[i - 1] =
                         if (hasDirectQuestionWord(rest) ||
                             isListenerQuestion(rest.joinToString(" "))
@@ -438,6 +533,9 @@ internal object VoiceSentenceAnalysis {
         // verb, but কি যেন is indefinite something, not a
         // question (user correction 2026-12-11).
         if (isIndefiniteJenoStatement(text)) return false
+        // Embedded কিনা/wh clause + negated cognition main
+        // clause is a statement, not addressed to the listener.
+        if (isIndirectQuestionStatement(text)) return false
         val joined = folded.joinToString(" ")
         // Guards: conditional, reported, embedded and negated
         // statements keep their dari.

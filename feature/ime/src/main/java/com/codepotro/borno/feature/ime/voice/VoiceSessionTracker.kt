@@ -494,7 +494,7 @@ class VoiceSessionTracker(
                     withSentenceCommas.replaceRange(core.length - 1, core.length, "!")
                 // Model "?" on an indefinite কি যেন statement
                 // becomes a dari, same as the recognizer path.
-                core.last() == '?' && isIndefiniteJenoFinalClause(raw) &&
+                core.last() == '?' && isNonQuestionFinalClause(raw) &&
                     !emotion.exclamatory ->
                     withSentenceCommas.replaceRange(core.length - 1, core.length, "।")
                 core.last() == '।' && isQuestionText(raw) ->
@@ -719,8 +719,10 @@ class VoiceSessionTracker(
                     // session is re-read. A real question's "?"
                     // and every "!" stay untouched.
                     c == '?' &&
-                        VoiceSentenceAnalysis
-                            .isIndefiniteJenoStatement(trimmed) &&
+                        (VoiceSentenceAnalysis
+                            .isIndefiniteJenoStatement(trimmed) ||
+                            VoiceSentenceAnalysis
+                                .isIndirectQuestionStatement(trimmed)) &&
                         !VoiceTextEmotion.analyze(trimmed).exclamatory -> '।'
                     c !in "।." -> c
                     isQuestionText(trimmed) -> '?'
@@ -779,7 +781,7 @@ class VoiceSessionTracker(
                     // দাঁড়িয়ে কি যেন করছো?" -> "…করছো।").
                     commaCore.length == withCommas.length &&
                         commaCore.last() == '?' &&
-                        isIndefiniteJenoFinalClause(commaCore) &&
+                        isNonQuestionFinalClause(commaCore) &&
                         !emotion.exclamatory ->
                         withCommas.replaceRange(
                             commaCore.length - 1, commaCore.length, "।"
@@ -842,11 +844,13 @@ class VoiceSessionTracker(
 
         /**
          * The final clause (after the last terminal mark) is an
-         * indefinite কি যেন statement, so its terminal is a dari
+         * indefinite কি যেন or indirect কিনা/wh statement
+         * ("কোন কিছু হইতেছে কিনা এটা তো আমি বুঝতে পারতেছি
+         * না।"), so its terminal is a dari
          * even when an earlier sentence in the same text really
          * was a question.
          */
-        internal fun isIndefiniteJenoFinalClause(text: String): Boolean {
+        internal fun isNonQuestionFinalClause(text: String): Boolean {
             val core = text.trim()
                 .trimEnd('"', '\'', '”', '’', ')', ']', '}', '»')
                 .trimEnd('।', '.', '?', '!', '…')
@@ -856,8 +860,11 @@ class VoiceSessionTracker(
             } else {
                 core
             }
+            val clause = finalClause.trim()
             return VoiceSentenceAnalysis
-                .isIndefiniteJenoStatement(finalClause.trim())
+                .isIndefiniteJenoStatement(clause) ||
+                VoiceSentenceAnalysis
+                    .isIndirectQuestionStatement(clause)
         }
 
         internal fun isQuestionText(text: String): Boolean {
@@ -868,7 +875,7 @@ class VoiceSessionTracker(
             // question — unless direct-question syntax sits
             // outside the যেন phrase ("কি যেন বললে তুমি?"),
             // which the helper already excludes.
-            if (isIndefiniteJenoFinalClause(body)) return false
+            if (isNonQuestionFinalClause(body)) return false
             val words = body.split(' ').filter { it.isNotBlank() }
                 .map { it.trim('“', '‘', '"', '\'', ',', '।', '.', '?', '!', ';', ':') }
             val first = words.firstOrNull()?.lowercase() ?: ""
@@ -907,6 +914,15 @@ class VoiceSessionTracker(
             return first in BANGLA_QUESTION_STARTERS ||
                 words.any { it in BANGLA_QUESTION_ANYWHERE } ||
                 directEnding ||
+                // Direct কিনা question: final কিনা ("তুমি আসবে
+                // কিনা?") or listener tail ("সে আসবে কিনা তুমি
+                // জানো?"). Indirect কিনা statements already
+                // returned false above.
+                words.lastOrNull() == "কিনা" ||
+                (words.contains("কিনা") && (body.endsWith("তুমি জানো") ||
+                    body.endsWith("আপনি জানেন") ||
+                    body.endsWith("বুঝতে পারছো") ||
+                    body.endsWith("বুঝতে পারছেন"))) ||
                 // No question word, but the whole sentence is
                 // addressed to the listener: বুঝতে পারছো?,
                 // শুনতে পাচ্ছ?, তুমি খেয়েছো?

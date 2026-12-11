@@ -178,7 +178,11 @@ class GeminiVoicePunctuator(private val context: Context) {
             "Examples: \"তুমি এখানে দাঁড়িয়ে কি যেন করছো\" -> " +
             "\"তুমি এখানে দাঁড়িয়ে কি যেন করছো।\" (কি যেন = " +
             "something, not a question); \"কি বললা এটা\" -> " +
-            "\"কি বললা এটা?\"; a spoken list keeps commas, no " +
+            "\"কি বললা এটা?\"; \"কোন কিছু হইতেছে কিনা এটা " +
+            "তো আমি বুঝতে পারতেছি না\" -> \"কোন কিছু হইতেছে " +
+            "কিনা এটা তো আমি বুঝতে পারতেছি না।\" (indirect " +
+            "কিনা statement, not a question); a spoken list " +
+            "keeps commas, no " +
             "দাঁড়ি inside the list. Return only the punctuated " +
             "text, nothing else. Use ? only for a real question; " +
             "a statement ends with দাঁড়ি, never ?.\n\nText: $text"

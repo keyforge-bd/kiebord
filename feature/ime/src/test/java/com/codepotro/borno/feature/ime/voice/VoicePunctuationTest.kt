@@ -998,6 +998,74 @@ class VoicePunctuationTest {
     }
 
     @Test
+    fun indirectKinaStatementGetsDariDirectKinaKeepsQuestion() {
+        // User 2026-12-11: "কোন কিছু হইতেছে কিনা এটা তো আমি
+        // বুঝতে পারতেছি না?" — ekhane dari hobe, ? na. The
+        // কিনা clause is embedded inside a negated-cognition
+        // statement. Fixed 28-line sheet: statements, real
+        // questions, and the new indirect cases.
+        val sheet = listOf(
+            "তুমি এখানে দাঁড়িয়ে কি যেন করছো" to "তুমি এখানে দাঁড়িয়ে কি যেন করছো।",
+            "সে কি যেন বলল" to "সে কি যেন বলল।",
+            "আমি ঢাকায় থাকি" to "আমি ঢাকায় থাকি।",
+            "আমি অনেক খুশি" to "আমি অনেক খুশি।",
+            "একটা খারাপ খবর আছে" to "একটা খারাপ খবর আছে।",
+            "কোন একদিন যাব" to "কোন একদিন যাব।",
+            "আমি জানি সে কোথায় গেছে" to "আমি জানি সে কোথায় গেছে।",
+            "সে বলল কেন যাবে না" to "সে বলল কেন যাবে না।",
+            "বাজার থেকে আনতে হবে চাল ডাল আর তেল" to
+                "বাজার থেকে আনতে হবে চাল, ডাল আর তেল।",
+            "আমি ভালো আছি" to "আমি ভালো আছি।",
+            "কি বললা এটা" to "কি বললা এটা?",
+            "বুঝতে পারছো" to "বুঝতে পারছো?",
+            "শুনতে পাচ্ছ" to "শুনতে পাচ্ছ?",
+            "তুমি কোথায় থাকো" to "তুমি কোথায় থাকো?",
+            "তুমি খেয়েছো" to "তুমি খেয়েছো?",
+            "তুমি কেন যাবে না" to "তুমি কেন যাবে না?",
+            "কি যেন বললে" to "কি যেন বললে?",
+            "তুমি আসবে কিনা" to "তুমি আসবে কিনা?",
+            "সে আসবে কিনা তুমি জানো" to "সে আসবে কিনা তুমি জানো?",
+            "ও মাই গড" to "ও মাই গড!",
+            "কোন কিছু হইতেছে কিনা এটা তো আমি বুঝতে পারতেছি না" to
+                "কোন কিছু হইতেছে কিনা এটা তো আমি বুঝতে পারতেছি না।",
+            "সে আসবে কিনা জানি না" to "সে আসবে কিনা জানি না।",
+            "কি হইতেছে আমি বুঝতে পারতেছি না" to
+                "কি হইতেছে আমি বুঝতে পারতেছি না।",
+            "কেন এমন হচ্ছে বুঝতে পারছি না" to "কেন এমন হচ্ছে বুঝতে পারছি না।",
+            "কোথায় গেছে জানি না" to "কোথায় গেছে জানি না।",
+            "তুমি যাবে কিনা বলো" to "তুমি যাবে কিনা বলো।",
+            "এটা ঠিক হবে কিনা বোঝা যাচ্ছে না" to "এটা ঠিক হবে কিনা বোঝা যাচ্ছে না।",
+            "কোনো সমস্যা আছে কিনা সেটা আমি জানি না" to
+                "কোনো সমস্যা আছে কিনা সেটা আমি জানি না।"
+        )
+        assertEquals(28, sheet.size)
+        for ((input, expected) in sheet) {
+            assertEquals(expected, VoiceSessionTracker.punctuateFinal(input))
+        }
+        // Recognizer / Gemini "?" on the indirect statement is
+        // revised to dari; rolling session repair too.
+        assertEquals(
+            "কোন কিছু হইতেছে কিনা এটা তো আমি বুঝতে পারতেছি না।",
+            VoiceSessionTracker.punctuateFinal(
+                "কোন কিছু হইতেছে কিনা এটা তো আমি বুঝতে পারতেছি না?"
+            )
+        )
+        assertEquals(
+            "কোন কিছু হইতেছে কিনা এটা তো আমি বুঝতে পারতেছি না। কি বললা এটা?",
+            VoiceSessionTracker.analyzeSession(
+                "কোন কিছু হইতেছে কিনা এটা তো আমি বুঝতে পারতেছি না? কি বললা এটা?",
+                isFinal = true
+            )
+        )
+        assertEquals(
+            "কি হইতেছে আমি বুঝতে পারতেছি না।",
+            VoiceSessionTracker.repairQuestionOveruse(
+                "কি হইতেছে আমি বুঝতে পারতেছি না?"
+            )
+        )
+    }
+
+    @Test
     fun continuousRestartPolicyNeverStopsOnSilenceOrBusy() {
         // User 2026-12-11: continuous cholteshe na. Silence and
         // restart-race busy/client must restart without counting
