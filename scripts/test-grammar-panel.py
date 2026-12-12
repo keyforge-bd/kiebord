@@ -193,6 +193,15 @@ check("large chips + status beside + change reason line",
       and "if (!keysOpen && statusLine.isNotBlank())" in panel)
 check("spelling-correction guard closed (no roman-Bangla marker block)",
       "ROMAN_BANGLA_MARKERS" not in (ROOT / "feature/ime/src/main/java/com/codepotro/borno/feature/ime/grammar/GrammarChecker.kt").read_text(encoding="utf-8"))
+_checker = (ROOT / "feature/ime/src/main/java/com/codepotro/borno/feature/ime/grammar/GrammarChecker.kt").read_text(encoding="utf-8")
+_cloud = (ROOT / "feature/ime/src/main/java/com/codepotro/borno/feature/ime/grammar/GrammarCloudChecker.kt").read_text(encoding="utf-8")
+check("distance guard: far word swap rejected, original restored (report 2026-12-12)",
+      "fun guardFarWords" in _checker and "graphemeClusters" in _checker
+      and "foldPhonetic" in _checker
+      and "GrammarChecker.guardFarWords(sourceTrimmed, clean)" in _cloud)
+check("cloud prompt: minimal edit + closest spelling examples",
+      "Minimal edit only" in _cloud and "বাস্থব" in _cloud
+      and "বাধ্যতামূলক" in _cloud and "never a different word" in _cloud)
 check("Kotlin unit test exists", TEST.exists())
 
 # --- Optional: real unit test when JDK present -------------------------

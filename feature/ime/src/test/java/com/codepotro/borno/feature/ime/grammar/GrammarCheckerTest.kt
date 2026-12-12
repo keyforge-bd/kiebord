@@ -244,6 +244,71 @@ class GrammarCheckerTest {
     }
 
     @Test
+    fun `distance guard rejects far word swaps keeps close fixes`() {
+        // The reported failure: cloud swapped বাস্থব for a far
+        // word; guard restores it, keeps কতা -> কথা.
+        assertEquals(
+            "বাস্থব কথা",
+            GrammarChecker.guardFarWords("বাস্থব কতা", "বাধ্যতামূলক কথা")
+        )
+        // Close Bangla spelling passes.
+        assertEquals(
+            "বাস্তব কথা",
+            GrammarChecker.guardFarWords("বাস্থব কতা", "বাস্তব কথা")
+        )
+        // Sound-alike letters: শ/স, ণ/ন pass.
+        assertEquals(
+            "সকাল বেলা",
+            GrammarChecker.guardFarWords("শকাল বেলা", "সকাল বেলা")
+        )
+        // Close English spelling passes, far synonym rejected.
+        assertEquals(
+            "Grammar check doing.",
+            GrammarChecker.guardFarWords(
+                "Grammer chack doing.", "Grammar check doing."
+            )
+        )
+        assertEquals(
+            "Grammar check doing.",
+            GrammarChecker.guardFarWords(
+                "Grammer chack doing.", "Grammar verify doing."
+            )
+        )
+        // Agreement / function-word swaps pass.
+        assertEquals(
+            "They are going home",
+            GrammarChecker.guardFarWords(
+                "They is going home", "They are going home"
+            )
+        )
+        assertEquals(
+            "He has a book",
+            GrammarChecker.guardFarWords("He have a book", "He has a book")
+        )
+        // Verb inflection with shared stem passes.
+        assertEquals(
+            "He goes to school",
+            GrammarChecker.guardFarWords("He go to school", "He goes to school")
+        )
+        // Numbers never rewritten.
+        assertEquals(
+            "Call 01319890984 now",
+            GrammarChecker.guardFarWords(
+                "Call 01319890984 now", "Call 99999999999 now"
+            )
+        )
+        // Correct text untouched, insertion kept.
+        assertEquals(
+            "I am going home",
+            GrammarChecker.guardFarWords("I going home", "I am going home")
+        )
+        assertEquals(
+            "বাস্তব কথা।",
+            GrammarChecker.guardFarWords("বাস্তব কথা।", "বাস্তব কথা।")
+        )
+    }
+
+    @Test
     fun spellingPackFixesTypos() {
         val words = mapOf("what" to 163, "are" to 193, "you" to 171, "doing" to 164)
         assertEquals(

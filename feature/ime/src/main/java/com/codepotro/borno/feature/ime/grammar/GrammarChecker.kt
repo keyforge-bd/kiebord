@@ -80,6 +80,175 @@ object GrammarChecker {
         return out
     }
 
+    /**
+     * Distance guard for cloud results (report 2026-12-12):
+     * a cloud model sometimes swaps a misspelled word for a
+     * completely different word (বাস্থব -> বাধ্যতামূলক instead
+     * of বাস্তব). Every word change is measured; a far swap is
+     * rejected and the original word restored, while the rest
+     * of the correction (close spelling, agreement, spacing,
+     * insertions, deletions) stays. Grammar function-word
+     * swaps (is/are, has/have, a/an...) and verb inflections
+     * sharing a stem are always accepted.
+     */
+    fun guardFarWords(source: String, corrected: String): String {
+        val changes = changes(source, corrected)
+        if (changes.isEmpty()) return corrected
+        val out = StringBuilder()
+        var cursor = 0
+        for (change in changes) {
+            if (change.start < cursor) continue
+            out.append(source, cursor, change.start)
+            val accepted = isCloseChange(change.original, change.suggestion)
+            out.append(if (accepted) change.suggestion else change.original)
+            cursor = change.end
+            if (accepted && change.original.isEmpty() &&
+                change.suggestion.isNotEmpty() &&
+                cursor < source.length &&
+                !source[cursor].isWhitespace() &&
+                source[cursor] !in ".,!?;:।%)]}"
+            ) {
+                // Insertion span sits at the next word's start;
+                // the trimmed suggestion needs its trailing space
+                // ("I am" + "going", not "amgoing").
+                out.append(' ')
+            }
+            if (accepted && change.suggestion.isEmpty() &&
+                cursor < source.length && source[cursor] == ' ' &&
+                out.isNotEmpty() && out.last() == ' '
+            ) {
+                cursor++
+            }
+        }
+        out.append(source, cursor, source.length)
+        return out.toString()
+    }
+
+    private fun isCloseChange(original: String, suggestion: String): Boolean {
+        if (original.isEmpty() || suggestion.isEmpty()) return true
+        val aWords = original.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val bWords = suggestion.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (aWords.size > 1 || bWords.size > 1) {
+            // Phrase edit: accept when at least one word pair is
+            // close or identical (could of -> could have,
+            // alot -> a lot); a wholesale phrase rewrite is far.
+            val squashedA = aWords.joinToString("").lowercase()
+            val squashedB = bWords.joinToString("").lowercase()
+            if (isCloseWord(squashedA, squashedB)) return true
+            return aWords.any { a -> bWords.any { b -> isCloseWord(a, b) } }
+        }
+        return isCloseWord(aWords[0], bWords[0])
+    }
+
+    private val functionWords = setOf(
+        "is", "are", "was", "were", "am", "be", "been", "being",
+        "has", "have", "had", "do", "does", "did", "a", "an", "the",
+        "this", "that", "these", "those", "i", "you", "he", "she",
+        "it", "we", "they", "me", "him", "her", "us", "them", "my",
+        "his", "its", "our", "your", "their", "in", "on", "at",
+        "to", "of", "for", "with", "than", "then", "there"
+    )
+
+    private fun isCloseWord(originalRaw: String, suggestionRaw: String): Boolean {
+        val original = originalRaw.trim { !it.isLetterOrDigit() }
+        val suggestion = suggestionRaw.trim { !it.isLetterOrDigit() }
+        if (original.isEmpty() || suggestion.isEmpty()) return true
+        if (original.equals(suggestion, ignoreCase = true)) return true
+        // Numbers, codes, URLs: never let cloud rewrite them.
+        if (original.any { it.isDigit() } || suggestion.any { it.isDigit() }) {
+            return original == suggestion
+        }
+        val a = original.lowercase()
+        val b = suggestion.lowercase()
+        if (a in functionWords && b in functionWords) return true
+        // Verb inflection / বিভক্তি: shared stem prefix.
+        val aClusters = graphemeClusters(foldPhonetic(a))
+        val bClusters = graphemeClusters(foldPhonetic(b))
+        val commonPrefix = aClusters.zip(bClusters)
+            .takeWhile { (x, y) -> x == y }.size
+        if (commonPrefix >= 2 &&
+            kotlin.math.abs(aClusters.size - bClusters.size) <= 3 &&
+            commonPrefix >= minOf(aClusters.size, bClusters.size) - 1
+        ) {
+            return true
+        }
+        val distance = clusterDistance(aClusters, bClusters)
+        val maxLen = maxOf(aClusters.size, bClusters.size)
+        return when {
+            distance <= 1 -> true
+            distance == 2 -> maxLen >= 5
+            distance == 3 -> maxLen >= 8
+            else -> false
+        }
+    }
+
+    /**
+     * Bangla sound-alike letters fold to one form so the
+     * common spelling-error swaps (শ/ষ/স, ণ/ন, ি/ী, ু/ূ,
+     * ড়/র, য়/য) cost almost nothing in the distance.
+     */
+    private fun foldPhonetic(word: String): String {
+        val out = StringBuilder(word.length)
+        var i = 0
+        while (i < word.length) {
+            val c = word[i]
+            val next = word.getOrNull(i + 1)
+            when {
+                c == 'ড' && next == '়' -> { out.append('র'); i += 2 }
+                c == 'ঢ' && next == '়' -> { out.append('র'); i += 2 }
+                c == 'য' && next == '়' -> { out.append('য'); i += 2 }
+                c == 'শ' || c == 'ষ' -> { out.append('স'); i++ }
+                c == 'ণ' -> { out.append('ন'); i++ }
+                c == 'ঈ' -> { out.append('ই'); i++ }
+                c == 'ঊ' -> { out.append('উ'); i++ }
+                c == 'ী' -> { out.append('ি'); i++ }
+                c == 'ূ' -> { out.append('ু'); i++ }
+                c == 'ং' -> { out.append('ঙ'); i++ }
+                else -> { out.append(c); i++ }
+            }
+        }
+        return out.toString()
+    }
+
+    /**
+     * Grapheme-ish clusters: a base letter plus its combining
+     * marks; a virama (্) pulls the next letter into the same
+     * cluster so যুক্তাক্ষর (স্থ, স্ত) counts as one unit.
+     */
+    private fun graphemeClusters(word: String): List<String> {
+        val clusters = mutableListOf<StringBuilder>()
+        var joinNext = false
+        for (c in word) {
+            val type = Character.getType(c)
+            val combining = type == Character.NON_SPACING_MARK.toInt() ||
+                type == Character.COMBINING_SPACING_MARK.toInt() ||
+                type == Character.ENCLOSING_MARK.toInt()
+            if (clusters.isEmpty() || (!combining && !joinNext)) {
+                clusters.add(StringBuilder())
+            }
+            clusters.last().append(c)
+            joinNext = c == '্'
+        }
+        return clusters.map { it.toString() }
+    }
+
+    private fun clusterDistance(a: List<String>, b: List<String>): Int {
+        var prev = IntArray(b.size + 1) { it }
+        var prevPrev: IntArray? = null
+        for (i in 1..a.size) {
+            val cur = IntArray(b.size + 1); cur[0] = i
+            for (j in 1..b.size) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                    cur[j] = minOf(cur[j], (prevPrev?.get(j - 2) ?: Int.MAX_VALUE - 1) + 1)
+                }
+            }
+            prevPrev = prev; prev = cur
+        }
+        return prev[b.size]
+    }
+
     fun correct(text: String): String = correct(text, null)
 
     /**
