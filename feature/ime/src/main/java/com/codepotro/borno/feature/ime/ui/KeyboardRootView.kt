@@ -1851,10 +1851,11 @@ fun KeyboardRootView(
     val committedKeyboardHeight = toolbarHeight + keyboardContentHeight + effectiveEmojiRowHeight
     // Grammar ABC behaviour (user 2026-12-12): panel-only first
     // (panel takes the whole keyboard height, like other panels);
-    // after ABC tap the panel sits above the keys at 312dp and
+    // after ABC tap the compact panel (2-line boxes, no A
+    // logo) sits above the keys at 248dp and
     // the keyboard grows taller, keys below editing panel text.
     val isGrammarPanelOnly = grammarPanelOnly(isGrammarOpen, grammarKeysOpen)
-    val grammarPanelHeight = if (isGrammarPanelOnly) committedKeyboardHeight else 312.dp
+    val grammarPanelHeight = if (isGrammarPanelOnly) committedKeyboardHeight else 248.dp
     val committedTotalHeight = popupHeadroomDp + totalBottomPadding + when {
         isGrammarPanelOnly -> grammarPanelHeight
         isGrammarOpen -> committedKeyboardHeight + grammarPanelHeight

@@ -209,8 +209,9 @@ fun GrammarPanelView(
         label = "grammarCursorAlpha"
     )
     val showApply = !isSensitive && result != null && result != editedText
-    // 14sp text, 4 lines visible in both boxes (user 2026-12-12).
-    val textBoxHeight = 84.dp
+    // 14sp text: 4 lines panel-only; compact 2 lines each when
+    // keys are shown below (user 2026-12-12).
+    val textBoxHeight = if (keysOpen) 48.dp else 84.dp
 
     Column(
         modifier = modifier
@@ -240,14 +241,17 @@ fun GrammarPanelView(
                     modifier = Modifier.size(20.dp)
                 )
             }
-            Spacer(Modifier.width(8.dp))
-            // Grammar icon, not the word (user 2026-12-12).
-            Icon(
-                imageVector = Icons.Outlined.Spellcheck,
-                contentDescription = "Grammar",
-                tint = headerFg,
-                modifier = Modifier.size(24.dp)
-            )
+            // Compact layout when keys are shown (user
+            // 2026-12-12): no A logo in the header.
+            if (!keysOpen) {
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.Outlined.Spellcheck,
+                    contentDescription = "Grammar",
+                    tint = headerFg,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
             // Screenshot pill beside the Grammar icon in the header.
             if (!isSensitive && screenshotThumbnail != null) {
                 Spacer(Modifier.width(8.dp))

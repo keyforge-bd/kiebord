@@ -89,6 +89,12 @@ check("character keys route to panel text",
       "grammarAppendKey" in root and "grammarDeleteKey" in root)
 check("panel re-syncs after routed key (textVersion)",
       "grammarTextVersion++" in root and "LaunchedEffect(textVersion)" in panel)
+check("compact when keys shown: 2-line text boxes",
+      "if (keysOpen) 48.dp else 84.dp" in panel)
+check("compact when keys shown: A logo removed from header",
+      "if (!keysOpen)" in panel)
+check("compact panel height with keys (248dp)",
+      "else 248.dp" in root)
 check("Kotlin unit test exists", TEST.exists())
 
 # --- Optional: real unit test when JDK present -------------------------
