@@ -461,7 +461,9 @@ fun GrammarPanelView(
             modifier = Modifier.fillMaxWidth().height(18.dp)
         )
 
-        // Bottom one row (user 2026-12-12): ABC | Clear | Check | Apply.
+        // Bottom one row (user 2026-12-12): ABC | Clear | Check | Apply,
+        // all buttons the SAME size (weight 1f, 44dp) in compact
+        // and full panel alike.
         Row(
             modifier = Modifier.fillMaxWidth().height(44.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -471,7 +473,7 @@ fun GrammarPanelView(
             // only after ABC is tapped; tap again hides them.
             Box(
                 modifier = Modifier
-                    .width(64.dp)
+                    .weight(1f)
                     .height(44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (keysOpen) accentBg else surfaceBg)
@@ -491,11 +493,11 @@ fun GrammarPanelView(
             // text, result and the 3-minute memory.
             Box(
                 modifier = Modifier
+                    .weight(1f)
                     .height(44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(surfaceBg)
-                    .clickable(enabled = canClear) { clearAll() }
-                    .padding(horizontal = 14.dp),
+                    .clickable(enabled = canClear) { clearAll() },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
