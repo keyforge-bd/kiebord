@@ -2367,10 +2367,16 @@ fun KeyboardRootView(
           Column(modifier = Modifier.fillMaxWidth()) {
             // Grammar slot above the keys (user 2026-12-12): panel
             // on top, ABC keys below it, keyboard taller overall.
-            // Same panel animation as the other panels (user
-            // 2026-12-12): default 12dp slide enter/exit.
+            // Instant in/out like the translator slot: Grammar
+            // is an in-flow slot (not an overlay like emoji/
+            // clipboard), so the 12dp sink on Back revealed a
+            // strip, then the whole keyboard height swapped in
+            // one step at exit end = the Large/full back glitch
+            // (device 2026-12-12). One single step, no dhakka.
             PanelAnimatedVisibility(
                 visible = isGrammarOpen,
+                enterSlide = false,
+                exitSlide = false,
                 onShownChange = { grammarShown = it }
             ) {
                 GrammarPanelView(

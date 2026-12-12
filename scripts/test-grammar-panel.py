@@ -133,8 +133,10 @@ check("bottom buttons same size compact/full (all weight 1f, 44dp)",
 check("backspace cuts source, result stays (resultFor gate on Apply)",
       "resultFor == editedText" in panel
       and "GrammarSession.result," in root)
-check("Grammar uses same panel animation as others (default slide)",
+check("Grammar slot instant in/out (Large back glitch: sink + height swap dhakka)",
       "visible = isGrammarOpen," in root
+      and "enterSlide = false," in root.split("visible = isGrammarOpen,")[1][:200]
+      and "exitSlide = false," in root.split("visible = isGrammarOpen,")[1][:200]
       and "onShownChange = { grammarShown = it }" in root)
 check("exit slide keeps open layout/heights (no height jump/overlap on close)",
       "val grammarComposed = isGrammarOpen || grammarShown" in root
