@@ -156,7 +156,12 @@ fun PanelAnimatedVisibility(
             onExitFinished()
         }
     }
-    if (composed) {
+    // Render synchronously when visible flips true: composed is
+    // only set in LaunchedEffect AFTER the first frame, while the
+    // caller's layout (heights, collapsed keys) already swapped in
+    // that frame — one blank/jerk frame on every panel open
+    // (frame-checked device video 2026-12-12).
+    if (visible || composed) {
         val slidePx = with(LocalDensity.current) { slideDistance.toPx() }
         Box(modifier = modifier.clipToBounds(), contentAlignment = contentAlignment) {
             Box(

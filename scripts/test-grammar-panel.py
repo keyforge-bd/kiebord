@@ -165,6 +165,10 @@ check("screenshot pill preview bigger (grammar 28dp thumb/32dp pill, toolbar pil
       "Modifier.size(28.dp).clip(RoundedCornerShape(7.dp))" in panel
       and ".height(32.dp)" in panel
       and ".size(pillHeight - 4.dp)" in root)
+check("panel renders synchronously on open (no blank jerk frame)",
+      "if (visible || composed)" in anim)
+check("grammar focus after enter slide (no mid-animation window reconfigure)",
+      "kotlinx.coroutines.delay(240)" in panel)
 check("Kotlin unit test exists", TEST.exists())
 
 # --- Optional: real unit test when JDK present -------------------------

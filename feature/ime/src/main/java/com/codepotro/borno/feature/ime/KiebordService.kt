@@ -1165,6 +1165,21 @@ class KiebordService : InputMethodService() {
 
     override fun onComputeInsets(outInsets: Insets) {
         super.onComputeInsets(outInsets)
+        // Panel height changes (Grammar ABC/compact) can make the
+        // system restore the teal dim behind the IME window for a
+        // few frames (frame-checked device video 2026-12-12:
+        // whole-screen teal on Grammar open). onComputeInsets runs
+        // on every layout change; re-clear ONLY if it came back,
+        // so this never relayout-loops.
+        try {
+            val win = window?.window
+            if (win != null && (win.attributes.flags and
+                    WindowManager.LayoutParams.FLAG_DIM_BEHIND != 0 ||
+                    win.attributes.dimAmount != 0f)
+            ) {
+                enforceOpaqueNoDimWindow()
+            }
+        } catch (_: Exception) {}
         val decorView = window?.window?.decorView ?: return
         val decorHeight = decorView.height
         if (decorHeight <= 0) return

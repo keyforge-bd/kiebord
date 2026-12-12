@@ -190,6 +190,11 @@ fun GrammarPanelView(
     // steal focus and the cursor disappeared with keys on
     // (device 2026-12-12). Buttons are also non-focusable now.
     LaunchedEffect(keysOpen) {
+        // Focus after the enter slide: requesting focus in the
+        // same frame as the layout swap made the IME window
+        // reconfigure mid-animation (teal flash/jerk frames,
+        // device video 2026-12-12). Cursor overlay shows meanwhile.
+        kotlinx.coroutines.delay(240)
         if (!isSensitive) runCatching { textFocus.requestFocus() }
     }
     // Keys below the panel edited the text (root routed them
