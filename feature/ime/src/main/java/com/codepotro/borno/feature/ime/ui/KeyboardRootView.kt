@@ -764,6 +764,15 @@ fun KeyboardRootView(
     // ABC behaviour (user 2026-12-12): Grammar opens panel-only,
     // keys do NOT open directly; ABC tap shows keys below panel.
     var grammarKeysOpen by remember { mutableStateOf(false) }
+    // Grammar exit animation (device 2026-12-12, "animation
+    // still wrong"): the panel stays composed while it sinks
+    // out, so heights/layout must keep the OPEN values until
+    // the exit finishes. Before, closing flipped isGrammarOpen
+    // at once: panel height collapsed to 200dp, toolbar+keys
+    // restored under the sinking panel, total height jumped =
+    // flicker/overlap, unlike the other panels.
+    var grammarShown by remember { mutableStateOf(false) }
+    var grammarLastKeysOpen by remember { mutableStateOf(false) }
     var grammarSourceText by remember { mutableStateOf("") }
     // Keys below the Grammar panel edit its text (user 2026-12-12):
     // root bumps this after each routed key, panel re-syncs.
@@ -1859,11 +1868,17 @@ fun KeyboardRootView(
     // after ABC tap the compact panel (2-line boxes, no A
     // logo, Check at right side, no bottom row) above keys at 200dp and
     // the keyboard grows taller, keys below editing panel text.
-    val isGrammarPanelOnly = grammarPanelOnly(isGrammarOpen, grammarKeysOpen)
+    // Effective layout holds through the exit slide (see
+    // grammarShown above): same panel animation as the other
+    // panels, exit finishes before keyboard heights swap back.
+    val grammarComposed = isGrammarOpen || grammarShown
+    val grammarEffectiveKeysOpen =
+        if (isGrammarOpen) grammarKeysOpen else grammarLastKeysOpen
+    val isGrammarPanelOnly = grammarPanelOnly(grammarComposed, grammarEffectiveKeysOpen)
     val grammarPanelHeight = if (isGrammarPanelOnly) committedKeyboardHeight else 200.dp
     val committedTotalHeight = popupHeadroomDp + totalBottomPadding + when {
         isGrammarPanelOnly -> grammarPanelHeight
-        isGrammarOpen -> committedKeyboardHeight + grammarPanelHeight
+        grammarComposed -> committedKeyboardHeight + grammarPanelHeight
         else -> committedKeyboardHeight
     }
     val dragKeyboardHeight = calculateTotalKeyboardHeight(dragRowHeight)
@@ -2354,7 +2369,10 @@ fun KeyboardRootView(
             // on top, ABC keys below it, keyboard taller overall.
             // Same panel animation as the other panels (user
             // 2026-12-12): default 12dp slide enter/exit.
-            PanelAnimatedVisibility(visible = isGrammarOpen) {
+            PanelAnimatedVisibility(
+                visible = isGrammarOpen,
+                onShownChange = { grammarShown = it }
+            ) {
                 GrammarPanelView(
                     sourceText = grammarSourceText,
                     isSensitive = isPasswordField || isIncognitoMode,
@@ -2367,15 +2385,18 @@ fun KeyboardRootView(
                     // keys shown the toolbar pill already shows
                     // it (duplicate pill, device 2026-12-12).
                     screenshotThumbnail = if (isPasswordField || isIncognitoMode ||
-                        grammarKeysOpen
+                        grammarEffectiveKeysOpen
                     ) null
                         else recentScreenshotManager?.pendingScreenshot?.thumbnail,
                     onScreenshotTap = onScreenshotTap,
                     onScreenshotDismiss = { recentScreenshotManager?.dismiss() },
                     height = grammarPanelHeight,
                     textVersion = grammarTextVersion,
-                    keysOpen = grammarKeysOpen,
-                    onAbcTap = { grammarKeysOpen = !grammarKeysOpen },
+                    keysOpen = grammarEffectiveKeysOpen,
+                    onAbcTap = {
+                        grammarKeysOpen = !grammarKeysOpen
+                        grammarLastKeysOpen = grammarKeysOpen
+                    },
                     modifier = Modifier.padding(start = topBarStartInset, end = topBarEndInset),
                     onClose = { isGrammarOpen = false; grammarKeysOpen = false },
                     onApply = { corrected -> onReplaceTextBeforeCursor(grammarSourceText, corrected) }

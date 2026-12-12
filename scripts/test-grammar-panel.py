@@ -112,7 +112,7 @@ check("compact panel height with keys (200dp, no bottom row)",
       "else 200.dp" in root)
 check("screenshot pill NOT duplicated (header full-only, toolbar with keys)",
       "!keysOpen && !isSensitive && screenshotThumbnail != null" in panel
-      and "grammarKeysOpen" in root.split("screenshotThumbnail = if")[1][:200])
+      and "grammarEffectiveKeysOpen" in root.split("screenshotThumbnail = if")[1][:200])
 check("paste into panel field (BasicTextField onValueChange)",
       "BasicTextField" in panel and "onValueChange" in panel
       and "Type or paste text here" in panel)
@@ -127,7 +127,12 @@ check("backspace cuts source, result stays (resultFor gate on Apply)",
       "resultFor == editedText" in panel
       and "GrammarSession.result," in root)
 check("Grammar uses same panel animation as others (default slide)",
-      "PanelAnimatedVisibility(visible = isGrammarOpen) {" in root)
+      "visible = isGrammarOpen," in root
+      and "onShownChange = { grammarShown = it }" in root)
+check("exit slide keeps open layout/heights (no height jump/overlap on close)",
+      "val grammarComposed = isGrammarOpen || grammarShown" in root
+      and "grammarPanelOnly(grammarComposed, grammarEffectiveKeysOpen)" in root
+      and "keysOpen = grammarEffectiveKeysOpen" in root)
 check("cursor stays with keys on (buttons non-focusable + refocus on ABC toggle)",
       panel.count("focusProperties { canFocus = false }") >= 7
       and "LaunchedEffect(keysOpen)" in panel)
