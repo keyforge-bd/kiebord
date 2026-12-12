@@ -170,7 +170,6 @@ private val LANGUAGES = listOf(
     LangOption(TranslateLanguage.VIETNAMESE, "Vietnamese"),
     LangOption(TranslateLanguage.WELSH, "Welsh")
 )
-)
 
 
 /**
