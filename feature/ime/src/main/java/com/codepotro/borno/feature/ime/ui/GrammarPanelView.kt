@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -186,7 +187,7 @@ fun GrammarPanelView(
     )
     val showApply = !isSensitive && result != null && result != editedText
     // 14sp text, 4 lines visible in both boxes (user 2026-12-12).
-    val textBoxHeight = 92.dp
+    val textBoxHeight = 84.dp
 
     Column(
         modifier = modifier
@@ -346,7 +347,7 @@ fun GrammarPanelView(
                 .height(textBoxHeight)
                 .clip(RoundedCornerShape(12.dp))
                 .background(surfaceBg)
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
             if (isSensitive) {
                 Text(
@@ -401,7 +402,7 @@ fun GrammarPanelView(
                 .height(textBoxHeight)
                 .clip(RoundedCornerShape(12.dp))
                 .background(surfaceBg)
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
             Text(
                 text = if (isSensitive) {
@@ -549,6 +550,92 @@ fun GrammarPanelView(
                         maxLines = 1
                     )
                 }
+            }
+        }
+
+        // Bottom row like the emoji panel (user 2026-12-12):
+        // ABC (back to keys, normal place) | space | backspace.
+        // Space/backspace edit the Grammar text at the cursor.
+        Row(
+            modifier = Modifier.fillMaxWidth().height(44.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(64.dp)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(surfaceBg)
+                    .clickable(onClick = onClose),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "ABC",
+                    color = surfaceFg,
+                    fontFamily = fontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    maxLines = 1
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(surfaceBg)
+                    .clickable(enabled = !isSensitive) {
+                        val sel = fieldValue.selection
+                        val newText = fieldValue.text.replaceRange(sel.start, sel.end, " ")
+                        fieldValue = TextFieldValue(newText, TextRange(sel.start + 1))
+                        editedText = newText
+                        result = null
+                        status = ""
+                    },
+                contentAlignment = Alignment.Center
+            ) {}
+            Box(
+                modifier = Modifier
+                    .width(64.dp)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(surfaceBg)
+                    .clickable(enabled = !isSensitive) {
+                        val sel = fieldValue.selection
+                        if (!sel.collapsed) {
+                            val newText = fieldValue.text.removeRange(sel.start, sel.end)
+                            fieldValue = TextFieldValue(newText, TextRange(sel.start))
+                            editedText = newText
+                            result = null
+                            status = ""
+                        } else if (sel.start > 0) {
+                            // Delete one grapheme-ish unit: step back
+                            // over combining marks so Bangla kar/virama
+                            // do not leave a broken half behind.
+                            var from = sel.start - 1
+                            while (from > 0 &&
+                                Character.getType(fieldValue.text[from]) in
+                                intArrayOf(
+                                    Character.NON_SPACING_MARK.toInt(),
+                                    Character.COMBINING_SPACING_MARK.toInt()
+                                )
+                            ) from--
+                            val newText = fieldValue.text.removeRange(from, sel.start)
+                            fieldValue = TextFieldValue(newText, TextRange(from))
+                            editedText = newText
+                            result = null
+                            status = ""
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.Backspace,
+                    contentDescription = "Backspace",
+                    tint = surfaceFg,
+                    modifier = Modifier.size(22.dp)
+                )
             }
         }
     }
