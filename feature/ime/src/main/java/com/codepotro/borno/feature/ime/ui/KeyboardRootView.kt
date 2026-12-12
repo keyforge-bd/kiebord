@@ -762,6 +762,9 @@ fun KeyboardRootView(
     var isResizerOpen by remember { mutableStateOf(false) }
     var isGrammarOpen by remember { mutableStateOf(false) }
     var grammarSourceText by remember { mutableStateOf("") }
+    // Keys below the Grammar panel edit its text (user 2026-12-12):
+    // root bumps this after each routed key, panel re-syncs.
+    var grammarTextVersion by remember { mutableIntStateOf(0) }
 
     // "Keep Translator Open" setting: session holder survives keyboard
     // hide/reopen (composition disposal) within the process.
@@ -1108,7 +1111,37 @@ fun KeyboardRootView(
         if (voiceInputState is VoiceInputState.Listening) {
             onDismissVoiceTyping()
         }
-        if (isTranslateOpen && !isEmojiSearchOpen && key.type != KeyType.SHIFT && key.type != KeyType.SYMBOLS &&
+        if (isGrammarOpen && !isPasswordField && !isIncognitoMode &&
+            (key.type == KeyType.CHARACTER || key.type == KeyType.SPACE ||
+                key.type == KeyType.DELETE)
+        ) {
+            // Keys below the Grammar panel edit the panel text.
+            val current = com.codepotro.borno.feature.ime.ui.GrammarSession.text
+            val updated = when (key.type) {
+                KeyType.CHARACTER -> {
+                    val text = key.textToCommit(shiftState)
+                    if (isStaleCrossScriptKey(layout.id, text)) current else current + text
+                }
+                KeyType.SPACE -> current + " "
+                else -> if (current.isEmpty()) current else {
+                    var from = current.length - 1
+                    while (from > 0 &&
+                        Character.getType(current[from]) in intArrayOf(
+                            Character.NON_SPACING_MARK.toInt(),
+                            Character.COMBINING_SPACING_MARK.toInt()
+                        )
+                    ) from--
+                    current.removeRange(from, current.length)
+                }
+            }
+            if (updated != current) {
+                com.codepotro.borno.feature.ime.ui.GrammarSession.save(updated, null, "", "")
+                grammarTextVersion++
+            }
+            if (key.type == KeyType.CHARACTER && shiftState == ShiftState.ONE_SHOT) {
+                onConsumeOneShotShift()
+            }
+        } else if (isTranslateOpen && !isEmojiSearchOpen && key.type != KeyType.SHIFT && key.type != KeyType.SYMBOLS &&
             key.type != KeyType.SWITCH_LANGUAGE && key.type != KeyType.EMOJI
         ) {
             // Gboard-style: typing edits the translator source text, not the editor.
@@ -1761,7 +1794,11 @@ fun KeyboardRootView(
     }
 
     val committedKeyboardHeight = toolbarHeight + keyboardContentHeight + effectiveEmojiRowHeight
-    val committedTotalHeight = popupHeadroomDp + committedKeyboardHeight + totalBottomPadding
+    // Grammar panel sits above the keys (user 2026-12-12): the
+    // keyboard grows taller by the panel height, keys stay below.
+    val grammarPanelHeight = 312.dp
+    val committedTotalHeight = popupHeadroomDp + committedKeyboardHeight +
+        totalBottomPadding + if (isGrammarOpen) grammarPanelHeight else 0.dp
     val dragKeyboardHeight = calculateTotalKeyboardHeight(dragRowHeight)
     val dragBottomPadding = keyboardBottomPadding(effectiveNavBarBottom, dragChinPadding)
     val dragTotalHeight = popupHeadroomDp + dragKeyboardHeight + dragBottomPadding
@@ -2050,7 +2087,6 @@ fun KeyboardRootView(
         val activePanel = when {
             isTextEditOpen -> "textedit"
             isClipboardOpen -> "clipboard"
-            isGrammarOpen -> "grammar"
             isEmojiOpen -> "emoji"
             else -> "keyboard"
         }
@@ -2173,38 +2209,6 @@ fun KeyboardRootView(
             )
           }
           } // key(panel)
-        } else if (panel == "grammar") {
-          key(panel) {
-          PanelAnimatedVisibility(
-            visible = !panelExiting,
-            modifier = Modifier.matchParentSize().zIndex(5f),
-            contentModifier = Modifier.fillMaxSize()
-                .then(if (containerBgBrush != null) Modifier.background(containerBgBrush) else Modifier.background(colorScheme.containerBackground.copy(alpha = 1f)))
-                .consumePanelTapsOnly(),
-            slideDistance = toolbarHeight + keyboardContentHeight + 90.dp,
-            contentAlignment = Alignment.BottomCenter,
-            onExitFinished = { keyboardRiseOnReturn = false; displayedPanel = "keyboard"; panelExiting = false },
-            enterSlide = panelEnterSlide
-          ) {
-            GrammarPanelView(
-                sourceText = grammarSourceText,
-                isSensitive = isPasswordField || isIncognitoMode,
-                geminiModel = translatorGeminiModel,
-                groqModel = translatorGroqModel,
-                cloudMode = grammarCloudMode,
-                cloudProvider = grammarCloudProvider,
-                onModeChange = onGrammarModeChange,
-                screenshotThumbnail = if (isPasswordField || isIncognitoMode) null
-                    else recentScreenshotManager?.pendingScreenshot?.thumbnail,
-                onScreenshotTap = onScreenshotTap,
-                onScreenshotDismiss = { recentScreenshotManager?.dismiss() },
-                height = toolbarHeight + keyboardContentHeight,
-                modifier = Modifier.padding(start = topBarStartInset, end = topBarEndInset),
-                onClose = { isGrammarOpen = false },
-                onApply = { corrected -> onReplaceTextBeforeCursor(grammarSourceText, corrected) }
-            )
-          }
-          }
         } else if (panel == "emoji") {
           key(panel) {
           PanelAnimatedVisibility(
@@ -2277,6 +2281,28 @@ fun KeyboardRootView(
           // it they stack and the toolbar hides behind the number row).
           PanelSlideIn(modifier = Modifier.fillMaxWidth(), animate = keyboardRiseOnReturn) {
           Column(modifier = Modifier.fillMaxWidth()) {
+            // Grammar slot above the keys (user 2026-12-12): panel
+            // on top, ABC keys below it, keyboard taller overall.
+            PanelAnimatedVisibility(visible = isGrammarOpen, enterSlide = false, exitSlide = false) {
+                GrammarPanelView(
+                    sourceText = grammarSourceText,
+                    isSensitive = isPasswordField || isIncognitoMode,
+                    geminiModel = translatorGeminiModel,
+                    groqModel = translatorGroqModel,
+                    cloudMode = grammarCloudMode,
+                    cloudProvider = grammarCloudProvider,
+                    onModeChange = onGrammarModeChange,
+                    screenshotThumbnail = if (isPasswordField || isIncognitoMode) null
+                        else recentScreenshotManager?.pendingScreenshot?.thumbnail,
+                    onScreenshotTap = onScreenshotTap,
+                    onScreenshotDismiss = { recentScreenshotManager?.dismiss() },
+                    height = grammarPanelHeight,
+                    textVersion = grammarTextVersion,
+                    modifier = Modifier.padding(start = topBarStartInset, end = topBarEndInset),
+                    onClose = { isGrammarOpen = false },
+                    onApply = { corrected -> onReplaceTextBeforeCursor(grammarSourceText, corrected) }
+                )
+            }
             // Translator slot: height changes ONCE to its final value;
             // the card rises/sinks inside its clipped slot (v34 slide,
             // alpha always 1). No per-frame window resize = no flash.

@@ -82,6 +82,7 @@ fun GrammarPanelView(
     geminiModel: String,
     groqModel: String,
     height: Dp,
+    textVersion: Int = 0,
     modifier: Modifier = Modifier,
     cloudMode: Boolean = false,
     cloudProvider: String = "gemini",
@@ -162,6 +163,18 @@ fun GrammarPanelView(
     }
     LaunchedEffect(Unit) {
         if (!isSensitive) runCatching { textFocus.requestFocus() }
+    }
+    // Keys below the panel edited the text (root routed them
+    // through GrammarSession): re-sync field + cursor to end.
+    LaunchedEffect(textVersion) {
+        if (textVersion > 0 && GrammarSession.text != editedText) {
+            editedText = GrammarSession.text
+            fieldValue = TextFieldValue(
+                GrammarSession.text, TextRange(GrammarSession.text.length)
+            )
+            result = null
+            status = ""
+        }
     }
     // Clear (or any external reset) empties the field + cursor too.
     LaunchedEffect(editedText) {
@@ -567,7 +580,7 @@ private fun opaque(color: Color, fallback: Color): Color =
  * keyboard off/on for 3 minutes, then are forgotten. In-process
  * only, never written to disk; sensitive fields never save.
  */
-internal object GrammarSession {
+object GrammarSession {
     private const val TTL_MS = 3 * 60 * 1000L
     var text: String = ""
         private set
