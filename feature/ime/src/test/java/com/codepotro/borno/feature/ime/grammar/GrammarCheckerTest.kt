@@ -255,7 +255,7 @@ class GrammarCheckerTest {
     }
 
     @Test
-    fun spellingPackLeavesContractionsAndRomanBanglaAlone() {
+    fun spellingPackLeavesContractionsAlone() {
         // Real-pack shapes: no contractions in the pack, and
         // "donut"/"lemon" are the nearest neighbours that used
         // to mangle correct text (bug hunt 2026-12-12).
@@ -266,14 +266,6 @@ class GrammarCheckerTest {
         assertEquals(
             "I don't know",
             GrammarChecker.correct("i dont know", words)
-        )
-        assertEquals(
-            "Ami valo achi",
-            GrammarChecker.correct("ami valo achi", words)
-        )
-        assertEquals(
-            "Tumi kemon acho",
-            GrammarChecker.correct("tumi kemon acho", words)
         )
     }
 }

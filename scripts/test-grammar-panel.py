@@ -191,6 +191,8 @@ check("no focus gain/loss in IME window (back-flash root cause removed)",
 check("large chips + status beside + change reason line",
       "Change: ${shown.original}" in panel
       and "if (!keysOpen && statusLine.isNotBlank())" in panel)
+check("spelling-correction guard closed (no roman-Bangla marker block)",
+      "ROMAN_BANGLA_MARKERS" not in (ROOT / "feature/ime/src/main/java/com/codepotro/borno/feature/ime/grammar/GrammarChecker.kt").read_text(encoding="utf-8"))
 check("Kotlin unit test exists", TEST.exists())
 
 # --- Optional: real unit test when JDK present -------------------------
