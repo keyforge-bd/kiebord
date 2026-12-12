@@ -29,6 +29,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PANEL = ROOT / "feature/ime/src/main/java/com/codepotro/borno/feature/ime/ui/GrammarPanelView.kt"
 ROOTVIEW = ROOT / "feature/ime/src/main/java/com/codepotro/borno/feature/ime/ui/KeyboardRootView.kt"
+TRANSLATE = ROOT / "feature/ime/src/main/java/com/codepotro/borno/feature/ime/ui/TranslatePanelView.kt"
 ANIM = ROOT / "feature/ime/src/main/java/com/codepotro/borno/feature/ime/ui/PanelAnimation.kt"
 TEST = ROOT / "feature/ime/src/test/java/com/codepotro/borno/feature/ime/ui/GrammarPanelBehaviorTest.kt"
 
@@ -44,6 +45,7 @@ def check(name, ok, detail=""):
 panel = PANEL.read_text(encoding="utf-8")
 root = ROOTVIEW.read_text(encoding="utf-8")
 anim = ANIM.read_text(encoding="utf-8")
+translate = TRANSLATE.read_text(encoding="utf-8")
 
 # --- 1. ABC behaviour -------------------------------------------------
 check("grammarKeysOpen state exists, default false (keys not direct)",
@@ -114,6 +116,9 @@ check("paste into panel field (BasicTextField onValueChange)",
       and "Type or paste text here" in panel)
 check("enterSlide=false is truly instant (snapTo, no 12dp slide flicker)",
       "progress.snapTo(1f)" in anim)
+check("translator cursor blink in draw layer (open/back flicker)",
+      translate.count("graphicsLayer { alpha = cursorAlpha }") >= 2
+      and "accent.copy(alpha = cursorAlpha)" not in translate)
 check("Kotlin unit test exists", TEST.exists())
 
 # --- Optional: real unit test when JDK present -------------------------

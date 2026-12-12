@@ -1085,7 +1085,11 @@ private fun TranslateTypingBar(
             fun Cursor() {
                 Box(
                     Modifier.width(2.dp).height((19 * scale).dp)
-                        .background(accent.copy(alpha = cursorAlpha))
+                        // Blink alpha in draw layer: reading it in
+                        // composition recomposed the bar every frame
+                        // (translator flicker, device 2026-12-12).
+                        .graphicsLayer { alpha = cursorAlpha }
+                        .background(accent)
                 )
             }
             Box(
@@ -1151,7 +1155,8 @@ private fun TranslateTypingBar(
                             Modifier
                                 .offset { IntOffset(cursorX.toInt(), cursorY.toInt()) }
                                 .width(2.dp).height((19 * scale).dp)
-                                .background(accent.copy(alpha = cursorAlpha))
+                                .graphicsLayer { alpha = cursorAlpha }
+                                .background(accent)
                         )
                     }
                 }
