@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -1215,19 +1216,30 @@ private fun TranslateLanguagePopup(
                             )
                         }
                         val options = if (sectionForSource) listOf(AUTO_LANGUAGE) + LANGUAGES else LANGUAGES
-                        options.chunked(4).forEach { row ->
-                            Spacer(Modifier.height(6.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                row.forEach { lang ->
-                                    val selected = lang == if (sectionForSource) source else effectiveTarget
-                                    LangPill(lang.label,
-                                        if (selected) accent else colorScheme.keyBackground,
-                                        if (selected) onAccent else colorScheme.keyForeground,
-                                        Modifier.weight(1f)) {
-                                        onSelectLanguage(lang, sectionForSource)
+                        // FROM 2 rows / TO 2 rows, horizontal scroll
+                        // (user 2026-12-12): columns of two pills
+                        // scroll sideways, popup height stays short
+                        // even with all 59 languages.
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                        ) {
+                            options.chunked(2).forEach { column ->
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    column.forEach { lang ->
+                                        val selected = lang == if (sectionForSource) source else effectiveTarget
+                                        LangPill(lang.label,
+                                            if (selected) accent else colorScheme.keyBackground,
+                                            if (selected) onAccent else colorScheme.keyForeground,
+                                            Modifier.width(96.dp)) {
+                                            onSelectLanguage(lang, sectionForSource)
+                                        }
                                     }
+                                    if (column.size == 1) Spacer(Modifier.height(36.dp))
                                 }
-                                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                         }
