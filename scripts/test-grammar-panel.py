@@ -29,6 +29,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PANEL = ROOT / "feature/ime/src/main/java/com/codepotro/borno/feature/ime/ui/GrammarPanelView.kt"
 ROOTVIEW = ROOT / "feature/ime/src/main/java/com/codepotro/borno/feature/ime/ui/KeyboardRootView.kt"
+ANIM = ROOT / "feature/ime/src/main/java/com/codepotro/borno/feature/ime/ui/PanelAnimation.kt"
 TEST = ROOT / "feature/ime/src/test/java/com/codepotro/borno/feature/ime/ui/GrammarPanelBehaviorTest.kt"
 
 failures = []
@@ -42,6 +43,7 @@ def check(name, ok, detail=""):
 
 panel = PANEL.read_text(encoding="utf-8")
 root = ROOTVIEW.read_text(encoding="utf-8")
+anim = ANIM.read_text(encoding="utf-8")
 
 # --- 1. ABC behaviour -------------------------------------------------
 check("grammarKeysOpen state exists, default false (keys not direct)",
@@ -77,7 +79,10 @@ for g, a, want, label in seq:
 check("blinking cursor overlay for empty field",
       "grammarCursorBar" in panel and "cursorAlpha" in panel)
 check("cursor brush high-contrast (surfaceFg, not accent)",
-      "SolidColor(surfaceFg.copy(alpha = cursorAlpha))" in panel)
+      "SolidColor(surfaceFg)" in panel)
+check("cursor blink alpha read in draw layer, not composition (no per-frame panel recompose/flicker)",
+      "graphicsLayer { alpha = cursorAlpha }" in panel
+      and "surfaceFg.copy(alpha = cursorAlpha)" not in panel)
 check("tap on text box requests focus (cursor placement)",
       "textFocus.requestFocus()" in panel and "clickable" in panel)
 
@@ -89,8 +94,14 @@ check("character keys route to panel text",
       "grammarAppendKey" in root and "grammarDeleteKey" in root)
 check("panel re-syncs after routed key (textVersion)",
       "grammarTextVersion++" in root and "LaunchedEffect(textVersion)" in panel)
-check("compact when keys shown: 2-line text boxes",
-      "if (keysOpen) 48.dp else 84.dp" in panel)
+check("text boxes flexible weight (never squash button row)",
+      panel.count(".weight(1f)") >= 2 and ".height(textBoxHeight)" not in panel)
+check("status slot always reserved 18dp one line (no Check layout shift)",
+      ".height(18.dp)" in panel and "if (statusLine.isNotBlank())" not in panel)
+check("button row fixed 44dp",
+      "Modifier.fillMaxWidth().height(44.dp)" in panel)
+check("compact hides Your-text label so 248dp fits with status slot",
+      "if (!keysOpen) {" in panel)
 check("compact when keys shown: A logo removed from header",
       "if (!keysOpen)" in panel)
 check("compact panel height with keys (248dp)",
@@ -101,6 +112,8 @@ check("screenshot pill in compact header like before",
 check("paste into panel field (BasicTextField onValueChange)",
       "BasicTextField" in panel and "onValueChange" in panel
       and "Type or paste text here" in panel)
+check("enterSlide=false is truly instant (snapTo, no 12dp slide flicker)",
+      "progress.snapTo(1f)" in anim)
 check("Kotlin unit test exists", TEST.exists())
 
 # --- Optional: real unit test when JDK present -------------------------

@@ -124,9 +124,18 @@ fun PanelAnimatedVisibility(
         if (visible) {
             composed = true
             onShownChange(true)
-            val enterMs = (PANEL_ENTER_MS * abs(1f - progress.value)).roundToInt()
-                .coerceAtLeast(1)
-            progress.animateTo(1f, tween(enterMs, easing = PanelEnterEasing))
+            if (!enterSlide) {
+                // Slot-height panels (grammar/translator/search):
+                // enterSlide=false must be truly instant. It only
+                // set the INITIAL progress before, so every open
+                // still slid 12dp inside the slot = panel flicker
+                // (device 2026-12-12).
+                progress.snapTo(1f)
+            } else {
+                val enterMs = (PANEL_ENTER_MS * abs(1f - progress.value)).roundToInt()
+                    .coerceAtLeast(1)
+                progress.animateTo(1f, tween(enterMs, easing = PanelEnterEasing))
+            }
         } else if (composed && !exitSlide) {
             composed = false
             onShownChange(false)

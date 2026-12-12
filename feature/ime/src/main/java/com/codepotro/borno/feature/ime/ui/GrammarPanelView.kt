@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -209,9 +210,11 @@ fun GrammarPanelView(
         label = "grammarCursorAlpha"
     )
     val showApply = !isSensitive && result != null && result != editedText
-    // 14sp text: 4 lines panel-only; compact 2 lines each when
-    // keys are shown below (user 2026-12-12).
-    val textBoxHeight = if (keysOpen) 48.dp else 84.dp
+    // 14sp text boxes are flexible (weight) so the fixed-height
+    // panel always fits exactly: panel-only ~4 lines, compact
+    // (keys shown) ~2 lines. Fixed 84/48dp boxes + the status
+    // line appearing after Check overflowed the panel and
+    // squashed the ABC/Clear/Check row (device 2026-12-12).
 
     Column(
         modifier = modifier
@@ -322,17 +325,19 @@ fun GrammarPanelView(
             }
         }
 
-        Text(
-            text = "Your text",
-            color = mutedFg,
-            fontFamily = fontFamily,
-            fontSize = 12.sp,
-            maxLines = 1
-        )
+        if (!keysOpen) {
+            Text(
+                text = "Your text",
+                color = mutedFg,
+                fontFamily = fontFamily,
+                fontSize = 12.sp,
+                maxLines = 1
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(textBoxHeight)
+                .weight(1f)
                 .clip(RoundedCornerShape(12.dp))
                 .background(surfaceBg)
                 // Tap anywhere in the box places focus/cursor in
@@ -369,7 +374,7 @@ fun GrammarPanelView(
                     ),
                     // High-contrast brush: the accent-coloured
                     // cursor did not show on device (2026-12-12).
-                    cursorBrush = SolidColor(surfaceFg.copy(alpha = cursorAlpha)),
+                    cursorBrush = SolidColor(surfaceFg),
                     modifier = Modifier
                         .fillMaxSize()
                         .focusRequester(textFocus)
@@ -387,8 +392,9 @@ fun GrammarPanelView(
                                         .padding(top = 2.dp, end = 3.dp)
                                         .width(2.dp)
                                         .height(17.dp)
+                                        .graphicsLayer { alpha = cursorAlpha }
                                         .background(
-                                            surfaceFg.copy(alpha = cursorAlpha),
+                                            surfaceFg,
                                             RoundedCornerShape(1.dp)
                                         )
                                         .testTag("grammarCursorBar")
@@ -412,7 +418,7 @@ fun GrammarPanelView(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(textBoxHeight)
+                .weight(1f)
                 .clip(RoundedCornerShape(12.dp))
                 .background(surfaceBg)
                 .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -437,22 +443,23 @@ fun GrammarPanelView(
             )
         }
 
+        // Status slot is ALWAYS reserved (fixed 18dp, one line):
+        // appearing only after Check shifted/squashed everything
+        // below it in the fixed-height panel (device 2026-12-12,
+        // buttons crushed + panel flicker/jump).
         val statusLine = listOf(resultProvider, status)
             .filter { it.isNotBlank() }
             .joinToString(" • ")
-        if (statusLine.isNotBlank()) {
-            Text(
-                text = statusLine,
-                color = mutedFg,
-                fontFamily = fontFamily,
-                fontSize = 12.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        Spacer(Modifier.weight(1f))
+        Text(
+            text = statusLine,
+            color = mutedFg,
+            fontFamily = fontFamily,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().height(18.dp)
+        )
 
         // Bottom one row (user 2026-12-12): ABC | Clear | Check | Apply.
         Row(
