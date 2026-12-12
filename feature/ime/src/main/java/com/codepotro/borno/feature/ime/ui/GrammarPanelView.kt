@@ -468,7 +468,11 @@ fun GrammarPanelView(
                         bitmap = screenshotThumbnail.asImageBitmap(),
                         contentDescription = "Recent screenshot",
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(28.dp).clip(RoundedCornerShape(7.dp))
+                        // Wider preview (user 2026-12-12): a square
+                        // 28dp crop showed almost nothing of the
+                        // screenshot; 48x28 keeps header height.
+                        modifier = Modifier.width(48.dp).height(28.dp)
+                            .clip(RoundedCornerShape(7.dp))
                     )
                     Box(
                         modifier = Modifier

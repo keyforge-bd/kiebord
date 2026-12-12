@@ -169,8 +169,8 @@ check("full Apply splits bottom row equally, height fixed 44dp",
       "if (showApply) ApplyButton(Modifier.weight(1f))" in panel
       and "Modifier.fillMaxWidth().height(44.dp)" in panel
       and "committedKeyboardHeight else 165.dp" in root)
-check("screenshot pill preview bigger (grammar 28dp thumb/32dp pill, toolbar pillHeight-4)",
-      "Modifier.size(28.dp).clip(RoundedCornerShape(7.dp))" in panel
+check("screenshot pill preview bigger (grammar 48x28dp thumb/32dp pill, toolbar pillHeight-4)",
+      "Modifier.width(48.dp).height(28.dp)" in panel
       and ".height(32.dp)" in panel
       and ".size(pillHeight - 4.dp)" in root)
 check("panel renders synchronously on open (no blank jerk frame)",
