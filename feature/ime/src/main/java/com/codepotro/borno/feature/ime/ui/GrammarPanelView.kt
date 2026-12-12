@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -166,6 +167,7 @@ fun GrammarPanelView(
     )
     val mutedFg = headerFg.copy(alpha = 0.65f)
 
+    val textBoxMaxHeight = if (keysOpen) 48.dp else 66.dp
     val canCheck = !isSensitive && editedText.isNotBlank() && !checking
     val canClear = !checking && (editedText.isNotEmpty() || result != null)
     fun clearAll() {
@@ -224,11 +226,10 @@ fun GrammarPanelView(
         label = "grammarCursorAlpha"
     )
     val showApply = !isSensitive && result != null && result != editedText && resultFor == editedText
-    // 14sp text boxes are flexible (weight) so the fixed-height
-    // panel always fits exactly: panel-only ~4 lines, compact
-    // (keys shown) ~2 lines. Fixed 84/48dp boxes + the status
-    // line appearing after Check overflowed the panel and
-    // squashed the ABC/Clear/Check row (device 2026-12-12).
+    // 14sp text boxes: full panel 3 lines (66dp), compact
+    // (keys shown) 2 lines (48dp), flexible below that so the
+    // fixed-height panel + reserved status line never squash
+    // the button row (device 2026-12-12).
 
     Column(
         modifier = modifier
@@ -355,7 +356,8 @@ fun GrammarPanelView(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
+                .weight(1f, fill = false)
+                .heightIn(max = textBoxMaxHeight)
                 .clip(RoundedCornerShape(12.dp))
                 .background(surfaceBg)
                 // Tap anywhere in the box places focus/cursor in
@@ -436,7 +438,8 @@ fun GrammarPanelView(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
+                .weight(1f, fill = false)
+                .heightIn(max = textBoxMaxHeight)
                 .clip(RoundedCornerShape(12.dp))
                 .background(surfaceBg)
                 .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -478,6 +481,8 @@ fun GrammarPanelView(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth().height(18.dp)
         )
+
+        Spacer(Modifier.weight(1f))
 
         // Bottom one row (user 2026-12-12): ABC | Clear | Check | Apply,
         // all buttons the SAME size (weight 1f, 44dp) in compact

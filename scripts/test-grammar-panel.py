@@ -129,6 +129,9 @@ check("Grammar uses same panel animation as others (default slide)",
 check("cursor stays with keys on (buttons non-focusable + refocus on ABC toggle)",
       panel.count("focusProperties { canFocus = false }") >= 7
       and "LaunchedEffect(keysOpen)" in panel)
+check("full panel 3-line boxes, compact 2-line, status never compresses",
+      "if (keysOpen) 48.dp else 66.dp" in panel
+      and "heightIn(max = textBoxMaxHeight)" in panel)
 check("Kotlin unit test exists", TEST.exists())
 
 # --- Optional: real unit test when JDK present -------------------------
