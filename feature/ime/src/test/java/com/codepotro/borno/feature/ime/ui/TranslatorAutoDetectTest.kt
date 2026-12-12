@@ -34,6 +34,19 @@ class TranslatorAutoDetectTest {
     }
 
     @Test
+    fun newLanguageScriptsDetect() {
+        // Bug hunt 2026-12-12: these fell through to English.
+        assertEquals("zh", detectTranslateLanguage("你好世界"))
+        assertEquals("ja", detectTranslateLanguage("こんにちは"))
+        assertEquals("ja", detectTranslateLanguage("今日はいい天気です"))
+        assertEquals("ko", detectTranslateLanguage("한국어"))
+        assertEquals("th", detectTranslateLanguage("สวัสดี"))
+        assertEquals("el", detectTranslateLanguage("Ελληνικά"))
+        assertEquals("ru", detectTranslateLanguage("Русский"))
+        assertEquals("he", detectTranslateLanguage("שלום"))
+    }
+
+    @Test
     fun emptyIsNull() {
         assertNull(detectTranslateLanguage(""))
         assertNull(detectTranslateLanguage("   "))

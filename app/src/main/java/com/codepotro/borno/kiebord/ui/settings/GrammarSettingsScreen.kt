@@ -65,6 +65,7 @@ fun GrammarSettingsScreen(
 
     var packInstalled by remember { mutableStateOf(GrammarEnPack.isInstalled(context)) }
     var downloading by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(0) }
     var downloadError by remember { mutableStateOf(false) }
 
@@ -94,10 +95,19 @@ fun GrammarSettingsScreen(
     }
 
     fun deletePack() {
+        // Guard like downloading: a queued second delete could
+        // run after a reinstall and delete the fresh pack while
+        // the UI showed Installed (bug hunt 2026-12-12).
+        if (deleting || downloading) return
+        deleting = true
         scope.launch {
-            withContext(Dispatchers.IO) { GrammarEnPack.delete(context) }
-            packInstalled = false
-            downloadError = false
+            try {
+                withContext(Dispatchers.IO) { GrammarEnPack.delete(context) }
+                packInstalled = false
+                downloadError = false
+            } finally {
+                deleting = false
+            }
         }
     }
 
@@ -217,7 +227,7 @@ fun GrammarSettingsScreen(
                 Spacer(modifier = Modifier.width(8.dp))
                 Button(
                     onClick = { if (packInstalled) deletePack() else downloadPack() },
-                    enabled = !downloading,
+                    enabled = !downloading && !deleting,
                     shape = CircleShape,
                     modifier = Modifier.height(36.dp),
                     colors = ButtonDefaults.buttonColors(

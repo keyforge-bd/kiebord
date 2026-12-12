@@ -69,7 +69,18 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                 prefs[PreferencesKeys.ENABLED_LAYOUT_ORDER] != null
         )
 
-    private val TRANSLATOR_LANG_CODES = setOf("auto", "bn", "en", "hi", "ar", "ur", "es", "fr", "de")
+    // All 59 ML Kit translator languages + auto (bug hunt
+    // 2026-12-12: the old 8-language set silently rewrote every
+    // new pick, e.g. Chinese/Italian, back to Auto->Bangla on
+    // reopen). Keep in sync with LANGUAGES in TranslatePanelView.
+    private val TRANSLATOR_LANG_CODES = setOf(
+        "auto", "bn", "en", "af", "sq", "ar", "be", "bg", "ca", "zh",
+        "hr", "cs", "da", "nl", "eo", "et", "fi", "fr", "gl", "ka",
+        "de", "el", "gu", "ht", "he", "hi", "hu", "is", "id", "ga",
+        "it", "ja", "kn", "ko", "lv", "lt", "mk", "ms", "mt", "mr",
+        "no", "fa", "pl", "pt", "ro", "ru", "sk", "sl", "es", "sw",
+        "sv", "tl", "ta", "te", "th", "tr", "uk", "ur", "vi", "cy"
+    )
 
     private object PreferencesKeys {
         val THEME = stringPreferencesKey("pref_theme")

@@ -114,7 +114,28 @@ object GrammarEnPack {
         }
     }
 
+    // Parsed pack cache: re-reading + re-parsing 80k lines on
+    // every Check was pure waste (bug hunt 2026-12-12).
+    @Volatile
+    private var cachedWords: Map<String, Int>? = null
+
+    /** Parsed word -> frequency map, cached per process. */
+    fun words(context: Context): Map<String, Int>? {
+        cachedWords?.let { return it }
+        val parsed = runCatching {
+            wordsFile(context).readLines().mapNotNull { line ->
+                val parts = line.split('\t')
+                if (parts.size == 2) {
+                    parts[0] to (parts[1].toIntOrNull() ?: 0)
+                } else null
+            }.toMap()
+        }.getOrNull()
+        if (!parsed.isNullOrEmpty()) cachedWords = parsed
+        return parsed
+    }
+
     fun delete(context: Context) {
+        cachedWords = null
         synchronized(installLock) {
             packDir(context).deleteRecursively()
         }

@@ -1044,14 +1044,42 @@ fun KeyboardRootView(
         refreshTranslateInput()
     }
 
+    // Grammar panel key routing (bug hunt 2026-12-12): every
+    // input path edits the panel text while it is open, never
+    // the editor behind it. Raw keystrokes transliterate as a
+    // run on Bangla phonetic layouts, like the translator.
+    fun grammarEdit(updated: String, keepRawSuffix: Boolean = false) {
+        if (updated != com.codepotro.borno.feature.ime.ui.GrammarSession.text) {
+            com.codepotro.borno.feature.ime.ui.GrammarSession.save(
+                updated, null, "", "",
+                baseText = grammarSourceText,
+                keepRawSuffix = keepRawSuffix
+            )
+            grammarTextVersion++
+        }
+    }
+    fun grammarAppendKey(raw: String) =
+        grammarEdit(
+            com.codepotro.borno.feature.ime.ui.GrammarSession.appendKey(raw) { transliterateTranslateRaw(it) },
+            keepRawSuffix = true
+        )
+    fun grammarAppendDirect(direct: String) =
+        grammarEdit(com.codepotro.borno.feature.ime.ui.GrammarSession.appendDirect(direct))
+    fun grammarDeleteKey() =
+        grammarEdit(
+            com.codepotro.borno.feature.ime.ui.GrammarSession.deleteKey { transliterateTranslateRaw(it) },
+            keepRawSuffix = true
+        )
+
     // Hardware keyboard isolation: while translator/emoji-search/a
     // panel owns input, physical keys route here instead of the
     // editor behind the surface. Panels without a text target
     // swallow keys (consumed, no editor edit).
     val hardwareIsolated = isTranslateOpen || isEmojiSearchOpen ||
+        isGrammarOpen ||
         isClipboardOpen || isTextEditOpen || isEmojiOpen ||
         isToolsDrawerOpen || isResizerOpen || isLanguagePickerOpen
-    LaunchedEffect(hardwareIsolated, isTranslateOpen, isEmojiSearchOpen, inputSessionId, layout.id) {
+    LaunchedEffect(hardwareIsolated, isTranslateOpen, isEmojiSearchOpen, isGrammarOpen, inputSessionId, layout.id) {
         if (!hardwareIsolated) {
             onHardwareIsolatedKeySinkChange(null)
         } else {
@@ -1087,6 +1115,18 @@ fun KeyboardRootView(
                         }
                         else -> true
                     }
+                    isGrammarOpen -> when (action) {
+                        "CHAR" -> {
+                            if (!isPasswordField && !isIncognitoMode &&
+                                !isStaleCrossScriptKey(layout.id, text)
+                            ) grammarAppendDirect(text)
+                            true
+                        }
+                        "SPACE" -> { grammarAppendDirect(" "); true }
+                        "DELETE" -> { grammarDeleteKey(); true }
+                        "ENTER" -> { grammarAppendDirect("\n"); true }
+                        else -> true
+                    }
                     else -> true // panel open: swallow, never editor
                 }
             }
@@ -1111,35 +1151,30 @@ fun KeyboardRootView(
         if (voiceInputState is VoiceInputState.Listening) {
             onDismissVoiceTyping()
         }
-        if (isGrammarOpen && !isPasswordField && !isIncognitoMode &&
-            (key.type == KeyType.CHARACTER || key.type == KeyType.SPACE ||
-                key.type == KeyType.DELETE)
+        if (isGrammarOpen && key.type != KeyType.SHIFT &&
+            key.type != KeyType.SYMBOLS &&
+            key.type != KeyType.SWITCH_LANGUAGE && key.type != KeyType.EMOJI
         ) {
-            // Keys below the Grammar panel edit the panel text.
-            val current = com.codepotro.borno.feature.ime.ui.GrammarSession.text
-            val updated = when (key.type) {
-                KeyType.CHARACTER -> {
-                    val text = key.textToCommit(shiftState)
-                    if (isStaleCrossScriptKey(layout.id, text)) current else current + text
+            // Keys below the Grammar panel edit the panel text,
+            // never the editor (bug hunt 2026-12-12: the keys
+            // were non-interactive, and Enter/other keys leaked
+            // to the editor). Sensitive fields: swallow only.
+            if (!isPasswordField && !isIncognitoMode) {
+                when (key.type) {
+                    KeyType.CHARACTER -> {
+                        val text = key.textToCommit(shiftState)
+                        if (!isStaleCrossScriptKey(layout.id, text)) {
+                            grammarAppendKey(text)
+                        }
+                        if (shiftState == ShiftState.ONE_SHOT) {
+                            onConsumeOneShotShift()
+                        }
+                    }
+                    KeyType.SPACE -> grammarAppendKey(" ")
+                    KeyType.DELETE -> grammarDeleteKey()
+                    KeyType.ACTION -> grammarAppendDirect("\n")
+                    else -> Unit // swallow, never editor
                 }
-                KeyType.SPACE -> current + " "
-                else -> if (current.isEmpty()) current else {
-                    var from = current.length - 1
-                    while (from > 0 &&
-                        Character.getType(current[from]) in intArrayOf(
-                            Character.NON_SPACING_MARK.toInt(),
-                            Character.COMBINING_SPACING_MARK.toInt()
-                        )
-                    ) from--
-                    current.removeRange(from, current.length)
-                }
-            }
-            if (updated != current) {
-                com.codepotro.borno.feature.ime.ui.GrammarSession.save(updated, null, "", "")
-                grammarTextVersion++
-            }
-            if (key.type == KeyType.CHARACTER && shiftState == ShiftState.ONE_SHOT) {
-                onConsumeOneShotShift()
             }
         } else if (isTranslateOpen && !isEmojiSearchOpen && key.type != KeyType.SHIFT && key.type != KeyType.SYMBOLS &&
             key.type != KeyType.SWITCH_LANGUAGE && key.type != KeyType.EMOJI
@@ -1235,6 +1270,14 @@ fun KeyboardRootView(
             isEmojiSearchOpen && key.type == KeyType.DELETE ->
                 emojiSearchQuery = emojiSearchQuery.dropLast(1)
             isTranslateOpen && key.type == KeyType.DELETE -> deleteTranslateSourceChar()
+            isGrammarOpen && key.type == KeyType.DELETE -> grammarDeleteKey()
+            isGrammarOpen && key.type == KeyType.CHARACTER -> {
+                val text = longPressChar()
+                if (!text.startsWith("ACTION_") && !text.startsWith("action:") &&
+                    !isStaleCrossScriptKey(layout.id, text) &&
+                    !isPasswordField && !isIncognitoMode
+                ) grammarAppendKey(text)
+            }
             isEmojiSearchOpen && key.type == KeyType.CHARACTER -> {
                 val text = longPressChar()
                 if (!text.startsWith("ACTION_") && !text.startsWith("action:") &&
@@ -1247,22 +1290,29 @@ fun KeyboardRootView(
                     !isStaleCrossScriptKey(layout.id, text)
                 ) insertTranslateSource(text)
             }
-            isTranslateOpen || isEmojiSearchOpen -> Unit // never editor
+            isTranslateOpen || isEmojiSearchOpen || isGrammarOpen -> Unit // never editor
             else -> onKeyLongPress(key)
         }
     }
     val handleDeleteSwipeMoveUnified: (Float) -> Unit = { deltaX ->
-        if (!isTranslateOpen && !isEmojiSearchOpen) onDeleteSwipeMove(deltaX)
+        if (!isTranslateOpen && !isEmojiSearchOpen && !isGrammarOpen) {
+            onDeleteSwipeMove(deltaX)
+        }
     }
     val handleDeleteSwipeEndUnified: () -> Unit = {
         when {
             isEmojiSearchOpen -> deleteEmojiSearchWord()
             isTranslateOpen -> deleteTranslateSourceWord()
+            isGrammarOpen -> grammarEdit(
+                com.codepotro.borno.feature.ime.ui.GrammarSession.deleteWord()
+            )
             else -> onDeleteSwipeEnd()
         }
     }
     val handleDeleteSwipeCancelUnified: () -> Unit = {
-        if (!isTranslateOpen && !isEmojiSearchOpen) onDeleteSwipeCancel()
+        if (!isTranslateOpen && !isEmojiSearchOpen && !isGrammarOpen) {
+            onDeleteSwipeCancel()
+        }
     }
     val handleFastDeleteUnified: () -> Unit = {
         when {
@@ -1270,6 +1320,7 @@ fun KeyboardRootView(
                 translateRawInput = ""; translateCursorRaw = 0; refreshTranslateInput()
             }
             isEmojiSearchOpen -> emojiSearchQuery = ""
+            isGrammarOpen -> grammarEdit("")
             else -> onFastDelete()
         }
     }
@@ -2774,11 +2825,12 @@ fun KeyboardRootView(
                                         }
                                     }
                                     isTranslateOpen -> insertTranslateSource(candidate.text + " ")
+                                    isGrammarOpen -> grammarAppendDirect(candidate.text + " ")
                                     else -> onCandidateSelect(candidate)
                                 }
                             },
                             onCandidateLongClick = { candidate ->
-                                if (!isEmojiSearchOpen && !isTranslateOpen && candidate.text.isNotBlank()) {
+                                if (!isEmojiSearchOpen && !isTranslateOpen && !isGrammarOpen && candidate.text.isNotBlank()) {
                                     isEditingExistingMapping = hasPersonalMapping(candidate.text)
                                     longPressedCandidateTarget = candidate
                                 }
@@ -3030,7 +3082,9 @@ fun KeyboardRootView(
                         .height(keyboardContentHeight)
                         .padding(start = keyboardStartInset, end = keyboardEndInset)
                 ) {
-                    val isAnyPanelOpen = (isSuggestionsExpanded && suggestions.isNotEmpty()) || isToolsDrawerOpen || isClipboardOpen || isGrammarOpen || isEmojiOpen
+                    // Grammar sits ABOVE the keys and the keys edit its
+                    // text, so it must not disable them (bug hunt 2026-12-12).
+                    val isAnyPanelOpen = (isSuggestionsExpanded && suggestions.isNotEmpty()) || isToolsDrawerOpen || isClipboardOpen || isEmojiOpen
                     val areKeysInteractive = isKeysInteractive && !isAnyPanelOpen
                     var keyboardColumnCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
@@ -3812,7 +3866,7 @@ fun KeyboardRootView(
                                         val minGestureDistPx = with(density) { 48.dp.toPx() }
                                         if (trail.size >= 4 && totalDist >= minGestureDistPx) {
                                             val glideWord = liveGestureCandidate
-                                            if (isTranslateOpen || isEmojiSearchOpen) {
+                                            if (isTranslateOpen || isEmojiSearchOpen || isGrammarOpen) {
                                                 // Decode the FINAL trail (the
                                                 // live candidate is throttled
                                                 // and may be stale/null on a
@@ -3823,6 +3877,7 @@ fun KeyboardRootView(
                                                 val centroids = cachedCentroids
                                                 val keyWidthPx = cachedKeyWidthPx
                                                 val toEmojiSearch = isEmojiSearchOpen
+                                                val toGrammar = isGrammarOpen
                                                 coroutineScope.launch(Dispatchers.Default) {
                                                     val decoded = if (centroids.isNotEmpty()) {
                                                         onGestureLivePredict?.invoke(trail, centroids, keyWidthPx)
@@ -3841,6 +3896,10 @@ fun KeyboardRootView(
                                                                     } else {
                                                                         emojiSearchQuery + " " + word
                                                                     }
+                                                                }
+                                                            } else if (toGrammar) {
+                                                                if (isGrammarOpen) {
+                                                                    grammarAppendDirect(word + " ")
                                                                 }
                                                             } else if (isTranslateOpen) {
                                                                 insertTranslateSource(word + " ")
@@ -3930,10 +3989,14 @@ fun KeyboardRootView(
                     candidates = suggestions,
                     onCandidateClick = { candidate ->
                         isSuggestionsExpanded = false
-                        if (isTranslateOpen) insertTranslateSource(candidate.text + " ") else onCandidateSelect(candidate)
+                        when {
+                            isTranslateOpen -> insertTranslateSource(candidate.text + " ")
+                            isGrammarOpen -> grammarAppendDirect(candidate.text + " ")
+                            else -> onCandidateSelect(candidate)
+                        }
                     },
                     onCandidateLongClick = { candidate ->
-                        if (!isEmojiSearchOpen && !isTranslateOpen && candidate.text.isNotBlank()) {
+                        if (!isEmojiSearchOpen && !isTranslateOpen && !isGrammarOpen && candidate.text.isNotBlank()) {
                             isEditingExistingMapping = hasPersonalMapping(candidate.text)
                             longPressedCandidateTarget = candidate
                         }

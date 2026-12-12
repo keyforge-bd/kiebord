@@ -56,30 +56,39 @@ object GrammarChecker {
         return leading + result + trailing
     }
 
-    private fun fixSpelling(text: String, wordFreq: Map<String, Int>): String =
-        Regex("[A-Za-z']+").replace(text) { m ->
+    private fun fixSpelling(text: String, wordFreq: Map<String, Int>): String {
+        // Length buckets + per-word memo: scanning all 80k pack
+        // words for every unknown word made a paragraph check
+        // take seconds (bug hunt 2026-12-12).
+        val byLength = wordFreq.entries.groupBy { it.key.length }
+        val memo = mutableMapOf<String, String>()
+        return Regex("[A-Za-z']+").replace(text) { m ->
             val w = m.value
             val lower = w.lowercase()
             when {
                 w.length < 2 || w.any { it.isUpperCase() } -> w
                 lower in wordFreq -> w
-                else -> {
+                else -> memo.getOrPut(lower) {
                     val maxDist = if (w.length <= 4) 1 else 2
                     var best: String? = null
-                    var bestScore = -1
-                    for ((cand, freq) in wordFreq) {
-                        if (kotlin.math.abs(cand.length - w.length) > maxDist) continue
-                        if (cand.first() != lower.first() &&
-                            editDistance(lower, cand, maxDist) > maxDist) continue
-                        val d = editDistance(lower, cand, maxDist)
-                        if (d > maxDist) continue
-                        val score = freq - d * 1000
-                        if (score > bestScore) { bestScore = score; best = cand }
+                    // Pack frequencies are 27..222, so every real
+                    // score (freq - d*1000) is negative: starting
+                    // at -1 meant no candidate ever won and the
+                    // pack corrected nothing (bug hunt 2026-12-12).
+                    var bestScore = Int.MIN_VALUE
+                    for (len in (w.length - maxDist)..(w.length + maxDist)) {
+                        for ((cand, freq) in byLength[len].orEmpty()) {
+                            val d = editDistance(lower, cand, maxDist)
+                            if (d > maxDist) continue
+                            val score = freq - d * 1000
+                            if (score > bestScore) { bestScore = score; best = cand }
+                        }
                     }
                     best ?: w
                 }
             }
         }
+    }
 
     private fun editDistance(a: String, b: String, max: Int): Int {
         var prev = IntArray(b.length + 1) { it }

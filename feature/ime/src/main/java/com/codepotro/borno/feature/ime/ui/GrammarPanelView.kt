@@ -103,8 +103,12 @@ fun GrammarPanelView(
     // 3-minute memory (user 2026-12-12): keyboard off/on within
     // 3 minutes restores the panel text + result; after that it
     // is forgotten. Sensitive fields never save or restore.
+    // Restore only for the SAME captured text: restoring into a
+    // different field made Apply delete that field's text and
+    // insert the old field's correction (bug hunt 2026-12-12).
     val restore = !isSensitive && GrammarSession.fresh() &&
-        GrammarSession.text.isNotBlank()
+        GrammarSession.text.isNotBlank() &&
+        sourceText == GrammarSession.baseText
     var editedText by remember(sourceText) {
         mutableStateOf(if (restore) GrammarSession.text else sourceText)
     }
@@ -119,7 +123,7 @@ fun GrammarPanelView(
     }
     LaunchedEffect(editedText, result, resultProvider, status) {
         if (!isSensitive) {
-            GrammarSession.save(editedText, result, resultProvider, status)
+            GrammarSession.save(editedText, result, resultProvider, status, sourceText)
         }
     }
     var checking by remember(sourceText) { mutableStateOf(false) }
@@ -474,18 +478,17 @@ fun GrammarPanelView(
                                     // Bundled pack: installs offline on
                                     // first use, no download needed.
                                     val words = if (GrammarEnPack.ensureInstalled(context)) {
-                                        runCatching {
-                                            GrammarEnPack.wordsFile(context)
-                                                .readLines()
-                                                .mapNotNull { line ->
-                                                    val parts = line.split('\t')
-                                                    if (parts.size == 2) {
-                                                        parts[0] to (parts[1].toIntOrNull() ?: 0)
-                                                    } else null
-                                                }.toMap()
-                                        }.getOrNull()
+                                        GrammarEnPack.words(context)
                                     } else null
                                     GrammarChecker.correct(text, words)
+                                }
+                                // Edited while checking: the result
+                                // belongs to the old text, discard it
+                                // instead of resurrecting it over
+                                // the edit (bug hunt 2026-12-12).
+                                if (editedText != text) {
+                                    checking = false
+                                    return@launch
                                 }
                                 result = corrected
                                 resultProvider = "On-device"
@@ -509,6 +512,7 @@ fun GrammarPanelView(
                                         geminiModel = geminiModel,
                                         groqModel = groqModel
                                     )
+                                    if (editedText != text) return@launch
                                     result = cloudResult.corrected
                                     resultProvider = "Cloud"
                                     status = when {
@@ -547,6 +551,7 @@ fun GrammarPanelView(
                         .clickable {
                             val corrected = result ?: return@clickable
                             if (onApply(corrected)) {
+                                GrammarSession.clear()
                                 onClose()
                             } else {
                                 result = null
@@ -584,6 +589,18 @@ object GrammarSession {
     private const val TTL_MS = 3 * 60 * 1000L
     var text: String = ""
         private set
+    // Editor text captured when Grammar was opened; the 3-minute
+    // restore and Apply are only valid for this exact base.
+    var baseText: String = ""
+        private set
+    // Raw keystrokes typed with the keys below the panel since
+    // the last direct edit, and the display text before them.
+    // Bangla phonetic layouts commit Latin letters; the display
+    // suffix is transliterated from the whole raw run, exactly
+    // like the translator (single chars cannot transliterate).
+    private var rawSuffix: String = ""
+    private var suffixBase: String = ""
+
     var result: String? = null
         private set
     var provider: String = ""
@@ -597,17 +614,77 @@ object GrammarSession {
 
     fun clear() {
         text = ""
+        baseText = ""
+        rawSuffix = ""
+        suffixBase = ""
         result = null
         provider = ""
         status = ""
         savedAt = 0L
     }
 
-    fun save(text: String, result: String?, provider: String, status: String) {
+    fun save(
+        text: String,
+        result: String?,
+        provider: String,
+        status: String,
+        baseText: String = this.baseText,
+        keepRawSuffix: Boolean = false
+    ) {
+        // A direct panel edit (paste / field typing) invalidates
+        // the raw keystroke run; key routing passes keepRawSuffix.
+        if (!keepRawSuffix && text != this.text) {
+            rawSuffix = ""
+            suffixBase = text
+        }
         this.text = text
+        this.baseText = baseText
         this.result = result
         this.provider = provider
         this.status = status
         savedAt = System.currentTimeMillis()
+    }
+
+    /** One key below the panel: append raw, re-transliterate run. */
+    fun appendKey(raw: String, transliterate: (String) -> String): String {
+        if (rawSuffix.isEmpty()) suffixBase = text
+        rawSuffix += raw
+        return suffixBase + transliterate(rawSuffix)
+    }
+
+    /** Direct text (hardware key, gesture word, suggestion). */
+    fun appendDirect(direct: String): String {
+        rawSuffix = ""
+        suffixBase = text + direct
+        return suffixBase
+    }
+
+    /** Backspace: drop one raw keystroke, else one grapheme. */
+    fun deleteKey(transliterate: (String) -> String): String {
+        if (rawSuffix.isNotEmpty()) {
+            rawSuffix = rawSuffix.dropLast(1)
+            return suffixBase + transliterate(rawSuffix)
+        }
+        if (text.isEmpty()) return text
+        var from = text.length - 1
+        while (from > 0 &&
+            Character.getType(text[from]) in intArrayOf(
+                Character.NON_SPACING_MARK.toInt(),
+                Character.COMBINING_SPACING_MARK.toInt()
+            )
+        ) from--
+        val updated = text.removeRange(from, text.length)
+        suffixBase = updated
+        return updated
+    }
+
+    /** Delete-swipe: drop the last word of the panel text. */
+    fun deleteWord(): String {
+        rawSuffix = ""
+        val trimmed = text.trimEnd()
+        val cut = trimmed.lastIndexOf(' ')
+        val updated = if (cut >= 0) trimmed.substring(0, cut + 1) else ""
+        suffixBase = updated
+        return updated
     }
 }

@@ -182,24 +182,58 @@ internal fun detectTranslateLanguage(text: String): String? {
     val t = text.trim()
     if (t.isEmpty()) return null
     var bengali = 0; var devanagari = 0; var arabic = 0; var latin = 0
+    // Unambiguous scripts of the other advertised languages
+    // (bug hunt 2026-12-12: Chinese/Japanese/Korean/Thai/etc.
+    // fell through to English under Auto).
+    var han = 0; var kana = 0; var hangul = 0; var thai = 0
+    var greek = 0; var hebrew = 0; var georgian = 0; var cyrillic = 0
+    var gujarati = 0; var kannada = 0; var tamil = 0; var telugu = 0
     for (c in t) {
         when (c) {
             in '\u0980'..'\u09FF' -> bengali++
             in '\u0900'..'\u097F' -> devanagari++
             in '\u0600'..'\u06FF', in '\u0750'..'\u077F', in '\uFB50'..'\uFDFF' -> arabic++
+            in '\u4E00'..'\u9FFF', in '\u3400'..'\u4DBF' -> han++
+            in '\u3040'..'\u30FF' -> kana++
+            in '\uAC00'..'\uD7AF', in '\u1100'..'\u11FF' -> hangul++
+            in '\u0E00'..'\u0E7F' -> thai++
+            in '\u0370'..'\u03FF' -> greek++
+            in '\u0590'..'\u05FF' -> hebrew++
+            in '\u10A0'..'\u10FF' -> georgian++
+            in '\u0400'..'\u04FF' -> cyrillic++
+            in '\u0A80'..'\u0AFF' -> gujarati++
+            in '\u0C80'..'\u0CFF' -> kannada++
+            in '\u0B80'..'\u0BFF' -> tamil++
+            in '\u0C00'..'\u0C7F' -> telugu++
             in 'a'..'z', in 'A'..'Z', in '\u00C0'..'\u024F' -> latin++
         }
     }
-    val scriptMax = maxOf(bengali, devanagari, arabic)
-    if (scriptMax > 0 && scriptMax >= latin) {
-        return when (scriptMax) {
-            bengali -> TranslateLanguage.BENGALI
-            devanagari -> TranslateLanguage.HINDI
-            // Urdu-specific letters (ٹ ڈ ڑ ے ھ) vs plain Arabic.
-            else -> if (t.any { it in "\u0679\u0688\u0691\u06D2\u06BE" })
-                TranslateLanguage.URDU else TranslateLanguage.ARABIC
-        }
-    }
+    val scriptCounts = listOf(
+        bengali to TranslateLanguage.BENGALI,
+        devanagari to TranslateLanguage.HINDI,
+        // Urdu-specific letters vs plain Arabic.
+        arabic to if (t.any { it in "\u0679\u0688\u0691\u06D2\u06BE" })
+            TranslateLanguage.URDU else TranslateLanguage.ARABIC,
+        // Kana wins over Han: Japanese mixes both, Chinese has
+        // no kana, so kana presence decides before the majority.
+        kana to TranslateLanguage.JAPANESE,
+        han to TranslateLanguage.CHINESE,
+        hangul to TranslateLanguage.KOREAN,
+        thai to TranslateLanguage.THAI,
+        greek to TranslateLanguage.GREEK,
+        hebrew to TranslateLanguage.HEBREW,
+        georgian to TranslateLanguage.GEORGIAN,
+        // Cyrillic is shared (Russian/Ukrainian/Belarusian/
+        // Bulgarian/Macedonian); Russian is the best default.
+        cyrillic to TranslateLanguage.RUSSIAN,
+        gujarati to TranslateLanguage.GUJARATI,
+        kannada to TranslateLanguage.KANNADA,
+        tamil to TranslateLanguage.TAMIL,
+        telugu to TranslateLanguage.TELUGU
+    )
+    val (scriptMax, scriptLang) = scriptCounts.maxByOrNull { it.first }!!
+    if (kana > 0 && kana + han >= latin) return TranslateLanguage.JAPANESE
+    if (scriptMax > 0 && scriptMax >= latin) return scriptLang
     if (latin == 0) return null
     // Latin script: score stopwords; English is the default.
     val words = t.lowercase().split(Regex("[^a-z\u00e0-\u024f]+")).filter { it.isNotEmpty() }.toSet()
@@ -341,6 +375,15 @@ fun TranslateHeaderView(
     // selected mode applies only when the provider logo is tapped
     // (regenerate). appliedMode is what translation actually uses.
     var appliedMode by remember { mutableStateOf(translationMode) }
+    // Saved mode can arrive after first composition (DataStore
+    // not emitted yet at IME start): without re-sync a saved
+    // Literal still sent cloud requests until the logo tap
+    // (bug hunt 2026-12-12). Once the user changes mode in the
+    // popup, the logo-tap rule owns appliedMode again.
+    var modeTouchedByUser by remember { mutableStateOf(false) }
+    LaunchedEffect(translationMode) {
+        if (!modeTouchedByUser) appliedMode = translationMode
+    }
     var regenCounter by remember { mutableStateOf(0) }
     var consumedRegen by remember { mutableStateOf(0) }
     var packRetry by remember { mutableStateOf(0) }
@@ -750,6 +793,10 @@ fun TranslateHeaderView(
         if (result != null) {
             com.codepotro.borno.data.ProviderQuotaState.recordSuccess(
                 context, activeProvider, System.currentTimeMillis())
+            // Cap the cache: keys embed the full source text,
+            // unbounded growth in a long-lived IME process
+            // (bug hunt 2026-12-12).
+            if (geminiCache.size > 50) geminiCache.clear()
             geminiCache[resultCacheKey] = result
             // Auto-mode fallback success must also answer the
             // primary key lookup, else re-typing the same text
@@ -934,7 +981,10 @@ fun TranslateHeaderView(
                     }
                     if (!compactBar || !sectionForSource) pickerForSource = null
                 },
-                onTranslationModeChange = onTranslationModeChange
+                onTranslationModeChange = { mode ->
+                    modeTouchedByUser = true
+                    onTranslationModeChange(mode)
+                }
             )
         }
         if (!compactBar) {
@@ -1220,11 +1270,24 @@ private fun TranslateLanguagePopup(
                         // scroll sideways, popup height stays short
                         // even with all 59 languages.
                         Spacer(Modifier.height(6.dp))
+                        // Open scrolled to the selected language:
+                        // with 59 languages in 2 rows the current
+                        // pick was off-screen (bug hunt 2026-12-12).
+                        val selectedLang =
+                            if (sectionForSource) source else effectiveTarget
+                        val selectedColumn =
+                            (options.indexOf(selectedLang).coerceAtLeast(0)) / 2
+                        val rowDensity = LocalDensity.current
+                        val rowScroll = rememberScrollState(
+                            initial = with(rowDensity) {
+                                (selectedColumn * 102).dp.roundToPx()
+                            }
+                        )
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
+                                .horizontalScroll(rowScroll)
                         ) {
                             options.chunked(2).forEach { column ->
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
