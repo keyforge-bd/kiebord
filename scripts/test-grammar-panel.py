@@ -95,6 +95,12 @@ check("compact when keys shown: A logo removed from header",
       "if (!keysOpen)" in panel)
 check("compact panel height with keys (248dp)",
       "else 248.dp" in root)
+check("screenshot pill in compact header like before",
+      "screenshotThumbnail != null" in panel and "onScreenshotTap" in panel
+      and "keysOpen && screenshotThumbnail" not in panel)
+check("paste into panel field (BasicTextField onValueChange)",
+      "BasicTextField" in panel and "onValueChange" in panel
+      and "Type or paste text here" in panel)
 check("Kotlin unit test exists", TEST.exists())
 
 # --- Optional: real unit test when JDK present -------------------------
