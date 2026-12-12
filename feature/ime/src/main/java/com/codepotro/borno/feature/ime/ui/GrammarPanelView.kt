@@ -293,27 +293,6 @@ fun GrammarPanelView(
                     }
                 }
             }
-            Spacer(Modifier.width(8.dp))
-            // Clear/New right of the segmented control (user
-            // 2026-12-12): wipes text, result and 3-min memory.
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(surfaceBg)
-                    .clickable(enabled = canClear) { clearAll() }
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Clear",
-                    color = if (canClear) surfaceFg else surfaceFg.copy(alpha = 0.5f),
-                    fontFamily = fontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
         }
 
         Text(
@@ -423,7 +402,7 @@ fun GrammarPanelView(
 
         Spacer(Modifier.weight(1f))
 
-        // Bottom one row (user 2026-12-12): ABC | Check | Apply.
+        // Bottom one row (user 2026-12-12): ABC | Clear | Check | Apply.
         Row(
             modifier = Modifier.fillMaxWidth().height(44.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -444,6 +423,27 @@ fun GrammarPanelView(
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp,
                     maxLines = 1
+                )
+            }
+            // Clear in the bottom row (user 2026-12-12): wipes
+            // text, result and the 3-minute memory.
+            Box(
+                modifier = Modifier
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(surfaceBg)
+                    .clickable(enabled = canClear) { clearAll() }
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Clear",
+                    color = if (canClear) surfaceFg else surfaceFg.copy(alpha = 0.5f),
+                    fontFamily = fontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
             Box(
