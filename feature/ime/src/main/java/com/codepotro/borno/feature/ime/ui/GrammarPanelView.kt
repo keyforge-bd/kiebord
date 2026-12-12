@@ -354,12 +354,22 @@ fun GrammarPanelView(
             .fillMaxWidth()
             .height(height)
             .background(panelBg)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            // Compact header (user 2026-12-12): less empty space
+            // above/below the On-device|Cloud segmented control —
+            // top padding 8->4dp and header gap 8->5dp with keys
+            // shown; full panel unchanged. Panel height drops by
+            // the same total in KeyboardRootView (200->187dp) so
+            // no slack reappears above the status line.
+            .padding(
+                start = 12.dp, end = 12.dp,
+                top = if (keysOpen) 4.dp else 8.dp, bottom = 8.dp
+            ),
+        verticalArrangement = Arrangement.spacedBy(if (keysOpen) 5.dp else 8.dp)
     ) {
         // Header: back + Grammar + segmented On-device|Cloud right.
         Row(
-            modifier = Modifier.fillMaxWidth().height(40.dp),
+            modifier = Modifier.fillMaxWidth()
+                .height(if (keysOpen) 34.dp else 40.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -434,7 +444,7 @@ fun GrammarPanelView(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
                     .background(surfaceBg)
-                    .padding(3.dp),
+                    .padding(if (keysOpen) 2.dp else 3.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 listOf(false to "On-device", true to "Cloud").forEach { (isCloud, label) ->
@@ -448,7 +458,10 @@ fun GrammarPanelView(
                                 cloud = isCloud
                                 onModeChange(isCloud)
                             }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                            .padding(
+                                horizontal = 10.dp,
+                                vertical = if (keysOpen) 5.dp else 7.dp
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(

@@ -1875,7 +1875,7 @@ fun KeyboardRootView(
     val grammarEffectiveKeysOpen =
         if (isGrammarOpen) grammarKeysOpen else grammarLastKeysOpen
     val isGrammarPanelOnly = grammarPanelOnly(grammarComposed, grammarEffectiveKeysOpen)
-    val grammarPanelHeight = if (isGrammarPanelOnly) committedKeyboardHeight else 200.dp
+    val grammarPanelHeight = if (isGrammarPanelOnly) committedKeyboardHeight else 187.dp
     val committedTotalHeight = popupHeadroomDp + totalBottomPadding + when {
         isGrammarPanelOnly -> grammarPanelHeight
         grammarComposed -> committedKeyboardHeight + grammarPanelHeight
