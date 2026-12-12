@@ -595,6 +595,9 @@ fun GrammarPanelView(
         val statusLine = listOf(resultProvider, status)
             .filter { it.isNotBlank() }
             .joinToString(" • ")
+        // Compact: status sits bottom-left (user approved
+        // 2026-12-12); full: status right under the boxes.
+        if (keysOpen) Spacer(Modifier.weight(1f))
         Text(
             text = statusLine,
             color = mutedFg,
@@ -605,7 +608,7 @@ fun GrammarPanelView(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth().height(18.dp)
         )
-        Spacer(Modifier.weight(1f))
+        if (!keysOpen) Spacer(Modifier.weight(1f))
         }
         if (keysOpen) {
             Column(

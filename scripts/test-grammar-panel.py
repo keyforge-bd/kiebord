@@ -139,6 +139,8 @@ check("no ABC button in compact (keys shown)",
 check("compact Check/Apply at right side of boxes, no bottom row",
       "CheckButton(Modifier.fillMaxWidth())" in panel
       and "if (!keysOpen) Row(" in panel)
+check("compact status bottom-left",
+      "if (keysOpen) Spacer(Modifier.weight(1f))" in panel)
 check("Kotlin unit test exists", TEST.exists())
 
 # --- Optional: real unit test when JDK present -------------------------
