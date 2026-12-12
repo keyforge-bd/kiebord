@@ -117,6 +117,31 @@ internal object VoiceRestartPolicy {
         (400L shl (consecutiveFailures - 1).coerceIn(0, 4)).coerceAtMost(8000L)
 
     /**
+     * Clean final (null) and silence errors leave the recognizer
+     * idle, so the next phrase reuses the SAME recognizer
+     * instance instead of destroy+recreate (user 2026-12-12:
+     * mic reconnect/reset hoise, Gboard smooth). Destroying and
+     * recreating after every phrase was the visible reset: mic
+     * gap, status flip, lost first words. Hard errors (network,
+     * audio, busy/client race, language/locale change) still
+     * destroy+recreate, and a busy/client answer to a reused
+     * instance falls into that path, so reuse cannot loop.
+     */
+    fun reuseRecognizer(error: Int?): Boolean =
+        error == null || isSilence(error)
+
+    /**
+     * "Reconnecting..." only for a prolonged failure, never for
+     * the first transient errors (user 2026-12-12: bar bar
+     * reconnecting hoy). One network blip or one BN locale
+     * fallback step recovering in a second must keep the steady
+     * "Speak now" status; flashing Reconnecting on every blip
+     * is what made dictation feel like it kept resetting.
+     */
+    fun showReconnecting(consecutiveFailures: Int): Boolean =
+        consecutiveFailures >= 3
+
+    /**
      * An empty utterance (silence, empty final) must not dismiss
      * the session while continuous listening restarts; dismissal
      * is only for explicit stop / missing permission.

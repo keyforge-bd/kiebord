@@ -1178,6 +1178,47 @@ class VoicePunctuationTest {
     }
 
     @Test
+    fun micReconnectResetReuseAndSteadyStatus() {
+        // User 2026-12-12: BN text ashe kintu mic reconnect/
+        // reset hoise, Gboard smooth. Clean final and silence
+        // reuse the idle recognizer (no destroy+recreate reset);
+        // hard errors still recreate so reuse cannot loop and
+        // the BN locale fallback chain is untouched.
+        assertTrue(VoiceRestartPolicy.reuseRecognizer(null))
+        assertTrue(
+            VoiceRestartPolicy.reuseRecognizer(
+                VoiceRestartPolicy.ERROR_NO_MATCH
+            )
+        )
+        assertTrue(
+            VoiceRestartPolicy.reuseRecognizer(
+                VoiceRestartPolicy.ERROR_SPEECH_TIMEOUT
+            )
+        )
+        for (error in listOf(
+            VoiceRestartPolicy.ERROR_NETWORK,
+            VoiceRestartPolicy.ERROR_SERVER,
+            VoiceRestartPolicy.ERROR_AUDIO,
+            VoiceRestartPolicy.ERROR_RECOGNIZER_BUSY,
+            VoiceRestartPolicy.ERROR_CLIENT,
+            VoiceRestartPolicy.ERROR_TOO_MANY_REQUESTS,
+            VoiceRestartPolicy.ERROR_LANGUAGE_NOT_SUPPORTED
+        )) {
+            assertFalse(
+                "error=$error must recreate, not reuse",
+                VoiceRestartPolicy.reuseRecognizer(error)
+            )
+        }
+        // Reconnecting... only on prolonged failure, never on
+        // the first transient blips / BN fallback steps.
+        assertFalse(VoiceRestartPolicy.showReconnecting(0))
+        assertFalse(VoiceRestartPolicy.showReconnecting(1))
+        assertFalse(VoiceRestartPolicy.showReconnecting(2))
+        assertTrue(VoiceRestartPolicy.showReconnecting(3))
+        assertTrue(VoiceRestartPolicy.showReconnecting(9))
+    }
+
+    @Test
     fun banglaLocaleFallbackOnHeardSpeechButNoText() {
         // User 2026-12-12: Bangla shune kintu lekha othe na.
         // Unsupported bn-BD does not always raise a language

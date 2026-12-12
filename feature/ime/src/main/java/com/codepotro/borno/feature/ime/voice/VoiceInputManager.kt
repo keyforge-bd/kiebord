@@ -60,11 +60,30 @@ class VoiceInputManager(private val context: Context) {
     // AND bn-IN both died with ERROR_NETWORK, zero BN text,
     // while EN worked): 0=bn-BD, 1=bn-IN, 2=bn, 3=bn-IN on the
     // default recognizer instead of the explicit Google
-    // component. Kept across mic taps (companion) so a working
-    // step is not re-discovered through 5s failures each time.
+    // component. Kept across mic taps (companion) AND persisted
+    // across keyboard process restarts (user 2026-12-12: mic
+    // reconnect/reset hoise): in-memory only meant every process
+    // restart re-discovered the working BN step through network
+    // -error reconnect cycles before Bangla text appeared.
     private var localeFallbackStep: Int
-        get() = banglaFallbackStep
-        set(value) { banglaFallbackStep = value }
+        get() {
+            if (banglaFallbackStep < 0) {
+                banglaFallbackStep = try {
+                    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .getInt(PREF_BN_FALLBACK_STEP, 0).coerceIn(0, 3)
+                } catch (_: Exception) {
+                    0
+                }
+            }
+            return banglaFallbackStep
+        }
+        set(value) {
+            banglaFallbackStep = value
+            try {
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putInt(PREF_BN_FALLBACK_STEP, value).apply()
+            } catch (_: Exception) {}
+        }
     // Speech heard (onBeginningOfSpeech) but session ended with
     // no partial/final text: bn-BD unsupported on this device
     // shows up exactly like this (mic hears, no lekha).
@@ -121,6 +140,12 @@ class VoiceInputManager(private val context: Context) {
         // has hung, so deferring on any activity deferred the
         // hang restart forever. Progress callbacks (ready /
         // beginning / partial / end) re-arm with a fresh cap.
+        // Waiting-for-speech arms (ready/silence) pass no hard
+        // cap: RMS alive there means the mic is simply open in a
+        // thinking pause, and the forced restart at the cap was
+        // a periodic mic reset every ~50s (user 2026-12-12).
+        // The recognizer's own silence timeout ends such a
+        // session; the watchdog still fires if callbacks stop.
         hardDeadlineMs: Long =
             System.currentTimeMillis() + delayMs + WATCHDOG_MAX_DEFERRAL_MS
     ) {
@@ -335,7 +360,7 @@ class VoiceInputManager(private val context: Context) {
                 startListening(intent)
             }
             logVoice("start session=$sessionId lang=$currentLanguage locale=$currentLocaleTag step=$localeFallbackStep")
-            armWatchdog(sessionId, WATCHDOG_READY_MS)
+            armWatchdog(sessionId, WATCHDOG_READY_MS, Long.MAX_VALUE)
         } catch (e: Exception) {
             // A create/start failure (audio device busy right
             // after the previous recognizer was destroyed is the
@@ -353,7 +378,9 @@ class VoiceInputManager(private val context: Context) {
                 return
             }
             consecutiveErrorCount++
-            setListening("Reconnecting...")
+            if (VoiceRestartPolicy.showReconnecting(consecutiveErrorCount)) {
+                setListening("Reconnecting...")
+            }
             restartListening(
                 delayMs = VoiceRestartPolicy.restartDelayMs(
                     SpeechRecognizer.ERROR_AUDIO, consecutiveErrorCount
@@ -363,27 +390,40 @@ class VoiceInputManager(private val context: Context) {
     }
 
     /**
-     * Continuous restart for the next phrase. Destroy the old
-     * recognizer FIRST, wait, then create a new one: destroying
-     * and creating in the same moment raced the audio device
-     * and earned ERROR_AUDIO / ERROR_TOO_MANY_REQUESTS, which
-     * used to stop dictation after a pause (user 2026-12-11:
-     * kotha bola bondho korle mic bondho hoye jay). The mic UI
-     * stays Listening for the whole restart.
+     * Continuous restart for the next phrase.
+     *
+     * Clean final / silence (reuse=true): the recognizer is
+     * idle, so start the next phrase on the SAME instance after
+     * a short delay. Destroy+recreate after every phrase was
+     * the visible mic reconnect/reset (user 2026-12-12) — mic
+     * gap, status flip, first words lost. If the reused
+     * instance answers BUSY/CLIENT or throws, that path below
+     * destroy+recreates, so reuse cannot loop or break BN
+     * (same intent, same persisted locale step).
+     *
+     * Hard errors (reuse=false): destroy the old recognizer
+     * FIRST, wait, then create a new one: destroying and
+     * creating in the same moment raced the audio device and
+     * earned ERROR_AUDIO / ERROR_TOO_MANY_REQUESTS, which used
+     * to stop dictation after a pause (user 2026-12-11: kotha
+     * bola bondho korle mic bondho hoye jay). The mic UI stays
+     * Listening for the whole restart.
      */
-    private fun restartListening(delayMs: Long = 300L) {
+    private fun restartListening(delayMs: Long = 300L, reuse: Boolean = false) {
         pendingRestartRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingRestartRunnable = null
         if (!isListeningActive) return
         val intent = currentIntent ?: return
         cancelWatchdog()
-        // Invalidate the old listener and release the recognizer
-        // now; creation happens after the delay below.
+        // Invalidate the old listener now; the next session
+        // (reused or recreated) gets a fresh id below.
         activeSessionId++
-        try {
-            speechRecognizer?.destroy()
-        } catch (_: Exception) {}
-        speechRecognizer = null
+        if (!reuse || speechRecognizer == null) {
+            try {
+                speechRecognizer?.destroy()
+            } catch (_: Exception) {}
+            speechRecognizer = null
+        }
         if (_state.value !is VoiceInputState.Listening) {
             setListening("Speak now")
         }
@@ -391,8 +431,31 @@ class VoiceInputManager(private val context: Context) {
             pendingRestartRunnable = null
             if (!isListeningActive) return@Runnable
             lastEmittedPartial = ""
-            initAndStart(intent)
-            if (isListeningActive) {
+            val existing = speechRecognizer
+            if (reuse && existing != null) {
+                val sessionId = ++activeSessionId
+                try {
+                    touchVoiceActivity()
+                    existing.setRecognitionListener(createListener(sessionId))
+                    existing.startListening(intent)
+                    logVoice(
+                        "reuse restart session=$sessionId " +
+                            "locale=$currentLocaleTag step=$localeFallbackStep"
+                    )
+                    armWatchdog(sessionId, WATCHDOG_READY_MS, Long.MAX_VALUE)
+                } catch (e: Exception) {
+                    // Reused instance refused: fall back to the
+                    // proven destroy+recreate path, same intent.
+                    logVoice("reuse failed ${e.javaClass.simpleName}, recreating")
+                    initAndStart(intent)
+                }
+            } else {
+                initAndStart(intent)
+            }
+            if (isListeningActive &&
+                (_state.value as? VoiceInputState.Listening)?.statusText ==
+                "Reconnecting..."
+            ) {
                 setListening("Speak now")
             }
         }
@@ -410,8 +473,15 @@ class VoiceInputManager(private val context: Context) {
                 // the backoff always return its floor and a
                 // persistent failure restart-looped at minimum
                 // delay. Only a final result proves recovery.
-                armWatchdog(sessionId, WATCHDOG_SILENCE_MS)
-                setListening("Speak now")
+                armWatchdog(sessionId, WATCHDOG_SILENCE_MS, Long.MAX_VALUE)
+                // Steady status: ready after every phrase restart
+                // flipping the bar text was part of the reset
+                // feel. Only clear a prolonged-failure notice.
+                if ((_state.value as? VoiceInputState.Listening)?.statusText ==
+                    "Reconnecting..."
+                ) {
+                    setListening("Speak now")
+                }
             }
 
             override fun onBeginningOfSpeech() {
@@ -438,7 +508,10 @@ class VoiceInputManager(private val context: Context) {
                 if (sessionId != activeSessionId || !isListeningActive) return
                 touchVoiceActivity()
                 armWatchdog(sessionId, WATCHDOG_TRANSCRIBE_MS)
-                setListening("Transcribing...")
+                // No "Transcribing..." flip: status churn every
+                // phrase read as mic reset (user 2026-12-12).
+                // Status stays Listening... until the final
+                // returns it to Speak now for the next phrase.
             }
 
             override fun onError(error: Int) {
@@ -490,13 +563,21 @@ class VoiceInputManager(private val context: Context) {
                 // mic Listening until the user stops. No error cap
                 // turns the mic off; backoff only spaces retries.
                 endUtterance(restarting = true)
-                setListening(
-                    if (error == SpeechRecognizer.ERROR_NETWORK ||
+                // Steady status (user 2026-12-12: bar bar
+                // reconnecting): silence returns to Speak now for
+                // the next phrase; a transient network/server
+                // blip keeps the current status and only a
+                // prolonged failure shows Reconnecting...
+                when {
+                    VoiceRestartPolicy.isSilence(error) ->
+                        setListening("Speak now")
+                    (error == SpeechRecognizer.ERROR_NETWORK ||
                         error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
                         error == SpeechRecognizer.ERROR_SERVER ||
-                        error == SpeechRecognizer.ERROR_TOO_MANY_REQUESTS
-                    ) "Reconnecting..." else "Speak now"
-                )
+                        error == SpeechRecognizer.ERROR_TOO_MANY_REQUESTS) &&
+                        VoiceRestartPolicy.showReconnecting(consecutiveErrorCount) ->
+                        setListening("Reconnecting...")
+                }
                 // bn-BD is not installed/supported on every device:
                 // a language error there must not loop forever
                 // hearing nothing, and neither may heard-speech-
@@ -507,6 +588,7 @@ class VoiceInputManager(private val context: Context) {
                     heardNoResultErrorCount++
                 }
                 speechHeardSinceResult = false
+                var localeFellBack = false
                 if (currentLanguage.lowercase(Locale.ROOT) == "bn" &&
                     localeFallbackStep < 3 &&
                     VoiceRestartPolicy.shouldFallbackBanglaLocale(
@@ -514,6 +596,7 @@ class VoiceInputManager(private val context: Context) {
                     )
                 ) {
                     val from = currentLocaleTag
+                    localeFellBack = true
                     localeFallbackStep++
                     currentLocaleTag = banglaLocaleForStep(localeFallbackStep)
                     heardNoResultErrorCount = 0
@@ -532,7 +615,12 @@ class VoiceInputManager(private val context: Context) {
                 restartListening(
                     delayMs = VoiceRestartPolicy.restartDelayMs(
                         error, consecutiveErrorCount
-                    )
+                    ),
+                    // Silence reuses the idle recognizer (no
+                    // reset); a locale fallback step changes
+                    // intent/component, so it must recreate.
+                    reuse = VoiceRestartPolicy.reuseRecognizer(error) &&
+                        !localeFellBack
                 )
             }
 
@@ -562,7 +650,10 @@ class VoiceInputManager(private val context: Context) {
                 if (isListeningActive) {
                     setListening("Speak now")
                     restartListening(
-                        delayMs = VoiceRestartPolicy.restartDelayMs(null, 0)
+                        delayMs = VoiceRestartPolicy.restartDelayMs(null, 0),
+                        // Clean final: reuse the idle recognizer
+                        // for the next phrase, no destroy/reset.
+                        reuse = VoiceRestartPolicy.reuseRecognizer(null)
                     )
                 }
             }
@@ -647,8 +738,12 @@ class VoiceInputManager(private val context: Context) {
         @Volatile
         private var activeManagerInstance: VoiceInputManager? = null
 
+        private const val PREFS_NAME = "kiebord_voice"
+        private const val PREF_BN_FALLBACK_STEP = "bn_locale_fallback_step"
+
+        // -1 = not loaded from prefs yet in this process.
         @Volatile
-        private var banglaFallbackStep = 0
+        private var banglaFallbackStep = -1
 
         private var isPendingStart = false
         private var pendingLanguage = "en"
