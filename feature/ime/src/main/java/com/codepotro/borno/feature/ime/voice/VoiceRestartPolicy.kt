@@ -122,4 +122,26 @@ internal object VoiceRestartPolicy {
      * is only for explicit stop / missing permission.
      */
     fun dismissOnEmptyUtterance(restarting: Boolean): Boolean = !restarting
+
+    /**
+     * bn-BD -> bn-IN locale fallback (user 2026-12-12: Bangla
+     * shune kintu lekha othe na). Google recognizer does not
+     * always report ERROR_LANGUAGE_* for an unsupported bn-BD:
+     * on some devices it hears speech (waveform moves) and then
+     * ends every session with NO_MATCH / SPEECH_TIMEOUT / CLIENT
+     * and no text at all. Language errors fall back at once;
+     * heard-speech-but-no-result errors fall back after two in a
+     * row (one can be a mumble). Pure silence never counts, so a
+     * thinking pause does not switch locale.
+     */
+    fun shouldFallbackBanglaLocale(
+        error: Int,
+        consecutiveHeardNoResultErrors: Int
+    ): Boolean =
+        error == ERROR_LANGUAGE_NOT_SUPPORTED ||
+            error == ERROR_LANGUAGE_UNAVAILABLE ||
+            ((error == ERROR_NO_MATCH ||
+                error == ERROR_SPEECH_TIMEOUT ||
+                error == ERROR_CLIENT) &&
+                consecutiveHeardNoResultErrors >= 2)
 }

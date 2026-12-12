@@ -11,7 +11,7 @@ import java.util.zip.ZipInputStream
 
 /**
  * Optional downloadable Bangla punctuation model pack
- * (YellowMIST-Punct-1.0-INN int8 ONNX, Apache-2.0).
+ * (KeyForgePunct pure-real 30k int8 ONNX, test pack).
  *
  * The ~16 MB model is NOT bundled in the APK (user 2026-12-11: the
  * 111 MB build was too big; model as a download pack with the option
@@ -29,29 +29,31 @@ import java.util.zip.ZipInputStream
  */
 object PunctuationPack {
 
-    const val PACK_VERSION = 2
+    const val PACK_VERSION = 3
 
     /** Zip size in bytes, shown in Settings before download. */
-    const val DOWNLOAD_SIZE_BYTES = 15_921_565L
+    const val DOWNLOAD_SIZE_BYTES = 15_925_589L
 
     private const val PACK_URL =
         "https://github.com/keyforge-bd/kiebord-releases/releases/download/" +
-            "punct-pack-v2/kiebord-punct-pack-v2.zip"
+            "punct-pack-v3/kiebord-punct-pack-v3.zip"
     private const val PACK_SHA256 =
-        "0be17e970a214e7c23b39c279789fee92766193558622aae23ef9abdcda8139e"
+        "9c24fcfcf444b392f5e693a2d65ba683e0c6ed647bfd4e9fc4f765a9b41bfbcb"
 
     private const val MODEL_NAME = "model.int8.onnx"
     private const val VOCAB_NAME = "vocab.json"
     private const val NOTICE_NAME = "NOTICE.txt"
+    private const val CARD_NAME = "MODEL_CARD.md"
     private const val MARKER_NAME = "pack-version.txt"
 
     private val EXPECTED_SIZES = mapOf(
         MODEL_NAME to 15_915_895L,
         VOCAB_NAME to 4_966L,
-        NOTICE_NAME to 384L
+        NOTICE_NAME to 590L,
+        CARD_NAME to 3_716L
     )
     private val EXPECTED_SHA256 = mapOf(
-        MODEL_NAME to "43840e096d96bd59987863a901a95866f3415a7b8f8da3b47a79e0cee4b37c43",
+        MODEL_NAME to "0921f8c37754a910cee743e2c68ff153c584f91ff7db46259390d8c2ad54471d",
         VOCAB_NAME to "c56271e5ee2fde873fc7b8845981f7e6700124172463dfa39928274a451a7bed"
     )
 

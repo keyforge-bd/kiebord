@@ -77,6 +77,11 @@ class VoiceInputManager(private val context: Context) {
     private var currentLanguage = "en"
     private var currentLocaleTag = "en-US"
     private var localeFallbackTried = false
+    // Speech heard (onBeginningOfSpeech) but session ended with
+    // no partial/final text: bn-BD unsupported on this device
+    // shows up exactly like this (waveform moves, no lekha).
+    private var speechHeardSinceResult = false
+    private var heardNoResultErrorCount = 0
     private var currentIntent: Intent? = null
     private var activeSessionId: Long = 0L
     private var lastEmittedPartial: String = ""
@@ -242,6 +247,8 @@ class VoiceInputManager(private val context: Context) {
     fun start(layoutLanguage: String) {
         currentLanguage = layoutLanguage
         localeFallbackTried = false
+        speechHeardSinceResult = false
+        heardNoResultErrorCount = 0
         consecutiveErrorCount = 0
         cancelPendingCallbacks()
         lastEmittedPartial = ""
@@ -286,6 +293,10 @@ class VoiceInputManager(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
+            // Force the requested language: without this Google
+            // may silently recognise in the device language and
+            // return nothing usable for Bangla dictation.
+            putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, true)
             putExtra("android.speech.extra.DICTATION_MODE", true)
             // Longer silence tolerance so a thinking pause does
             // not end the session every few seconds (recognizers
@@ -403,6 +414,7 @@ class VoiceInputManager(private val context: Context) {
 
             override fun onBeginningOfSpeech() {
                 if (sessionId != activeSessionId || !isListeningActive) return
+                speechHeardSinceResult = true
                 touchVoiceActivity()
                 armWatchdog(sessionId, WATCHDOG_SPEECH_MS)
                 setListening("Listening...")
@@ -492,17 +504,29 @@ class VoiceInputManager(private val context: Context) {
                 )
                 // bn-BD is not installed/supported on every device:
                 // a language error there must not loop forever
-                // hearing nothing. Fall back once to bn-IN (same
-                // Bangla recognition) and keep listening.
-                if ((error == VoiceRestartPolicy.ERROR_LANGUAGE_NOT_SUPPORTED ||
-                        error == VoiceRestartPolicy.ERROR_LANGUAGE_UNAVAILABLE) &&
-                    !localeFallbackTried && currentLocaleTag == "bn-BD"
+                // hearing nothing, and neither may heard-speech-
+                // but-no-text NO_MATCH loops (user 2026-12-12:
+                // Bangla shune kintu lekha othe na). Fall back
+                // once to bn-IN (same Bangla recognition).
+                if (speechHeardSinceResult && pendingPartial.isBlank()) {
+                    heardNoResultErrorCount++
+                }
+                speechHeardSinceResult = false
+                if (!localeFallbackTried && currentLocaleTag == "bn-BD" &&
+                    VoiceRestartPolicy.shouldFallbackBanglaLocale(
+                        error, heardNoResultErrorCount
+                    )
                 ) {
                     localeFallbackTried = true
                     currentLocaleTag = "bn-IN"
+                    heardNoResultErrorCount = 0
                     currentIntent?.apply {
                         putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-IN")
                         putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-IN")
+                        putExtra(
+                            RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE,
+                            true
+                        )
                     }
                     logVoice("locale fallback bn-BD -> bn-IN")
                 }
@@ -523,6 +547,10 @@ class VoiceInputManager(private val context: Context) {
                 lastEmittedPartial = ""
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val text = matches?.firstOrNull()?.trim().orEmpty()
+                if (text.isNotBlank() || pendingPartial.isNotBlank()) {
+                    heardNoResultErrorCount = 0
+                }
+                speechHeardSinceResult = false
                 logVoice("final chars=${text.length} listening=$isListeningActive")
                 if (text.isNotBlank()) {
                     onFinalResult?.invoke(text)
@@ -550,6 +578,7 @@ class VoiceInputManager(private val context: Context) {
                     partialResults?.getStringArrayList(EXTRA_UNSTABLE_TEXT)?.firstOrNull()?.trim().orEmpty()
                 }
                 if (text.isNotEmpty()) touchVoiceActivity()
+                if (text.isNotEmpty()) heardNoResultErrorCount = 0
                 if (text.isNotEmpty() && text != lastEmittedPartial) {
                     // Do NOT reset the error cap on a partial: a flaky
                     // network that emits one partial then errors every

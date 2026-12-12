@@ -1177,6 +1177,39 @@ class VoicePunctuationTest {
         )
     }
 
+    @Test
+    fun banglaLocaleFallbackOnHeardSpeechButNoText() {
+        // User 2026-12-12: Bangla shune kintu lekha othe na.
+        // Unsupported bn-BD does not always raise a language
+        // error; heard speech ending in NO_MATCH twice must
+        // fall back to bn-IN, one mumble must not.
+        assertTrue(
+            VoiceRestartPolicy.shouldFallbackBanglaLocale(
+                VoiceRestartPolicy.ERROR_LANGUAGE_NOT_SUPPORTED, 0
+            )
+        )
+        assertTrue(
+            VoiceRestartPolicy.shouldFallbackBanglaLocale(
+                VoiceRestartPolicy.ERROR_NO_MATCH, 2
+            )
+        )
+        assertTrue(
+            VoiceRestartPolicy.shouldFallbackBanglaLocale(
+                VoiceRestartPolicy.ERROR_CLIENT, 3
+            )
+        )
+        assertFalse(
+            VoiceRestartPolicy.shouldFallbackBanglaLocale(
+                VoiceRestartPolicy.ERROR_NO_MATCH, 1
+            )
+        )
+        assertFalse(
+            VoiceRestartPolicy.shouldFallbackBanglaLocale(
+                VoiceRestartPolicy.ERROR_AUDIO, 5
+            )
+        )
+    }
+
     // Gemini voice mode (2026-12-11): fallback first, async
     // punctuation-only revision, quota guard.
     @Test

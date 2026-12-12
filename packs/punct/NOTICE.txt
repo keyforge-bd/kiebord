@@ -1,6 +1,7 @@
-Bangla voice punctuation model: YellowMIST encoder fine-tune (10k steps, int8 ONNX)
+Bangla voice punctuation model: KeyForgePunct pure-real-data 30k fine-tune (int8 ONNX)
 Base: https://huggingface.co/olaverse/YellowMIST-Encoder-15M-INN (Apache License 2.0)
-Training data: Tatoeba Bengali (CC BY 2.0 FR), public-domain books via bn.wikisource,
-Ben-10 real voice transcripts (CC0), own synthetic/grammar sentences.
+Training data: public-domain books via bn.wikisource, Ben-10 (CC0), Common Voice (CC0),
+Tatoeba Bengali (CC BY 2.0 FR), Google SVQ (CC BY 4.0). No synthetic sentences.
 Inference runtime: ONNX Runtime (Microsoft), MIT License.
-Licence: Apache License 2.0, copyright (c) 2026 Dhrubo Majumder (keyforge-bd), https://github.com/keyforge-bd. See LICENSE-KeyForgePunct.txt and MODEL_CARD.md in this pack.
+Use: inside the Kiebord keyboard only; not licensed for use outside Kiebord.
+Copyright (c) 2026 Dhrubo Majumder (keyforge-bd), https://github.com/keyforge-bd. See MODEL_CARD.md in this pack.
