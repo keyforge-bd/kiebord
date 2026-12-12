@@ -4794,7 +4794,10 @@ private fun SpeakNowBar(
             // quota line takes the same slot instead of growing
             // the bar.
             Box(
-                Modifier.height(18.dp),
+                // Horizontal padding (user 2026-12-12): wave was
+                // touching the provider/mic icons on both sides,
+                // so shorten it a little with a clear gap.
+                Modifier.height(18.dp).padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center
             ) {
                 if (errorStatus.isNotEmpty()) {
