@@ -114,6 +114,9 @@ data class KiebordPreferences(
     // with the model already downloaded default to YellowMIST in the
     // repository (their previous behaviour); everyone else Pause.
     val voicePunctuationMode: String = VOICE_PUNCTUATION_PAUSE,
+    // Grammar tool: ondevice or cloud; cloud provider gemini/groq.
+    val grammarMode: String = GRAMMAR_ON_DEVICE,
+    val grammarCloudProvider: String = "gemini",
 
     val autoDeleteRecentClips: Boolean = false,
     val autoDeleteRecentClipsDurationHours: Int = 24,
@@ -191,6 +194,8 @@ data class KiebordPreferences(
     companion object {
         /** Layouts whose key positions follow Bijoy order (Traditional default ON). */
         val TRADITIONAL_DEFAULT_LAYOUTS = setOf("bn_national", "bn_national_2004")
+        const val GRAMMAR_ON_DEVICE = "ondevice"
+        const val GRAMMAR_CLOUD = "cloud"
         const val VOICE_PROVIDER_GOOGLE = "google"
         const val VOICE_PUNCTUATION_GOOGLE = "google"
         const val VOICE_PUNCTUATION_PAUSE = "pause"

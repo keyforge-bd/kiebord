@@ -146,6 +146,8 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
         val VOICE_TYPING_ENABLED = booleanPreferencesKey("pref_voice_typing_enabled")
         val VOICE_TYPING_PROVIDER = stringPreferencesKey("pref_voice_typing_provider")
         val VOICE_PUNCTUATION_MODE = stringPreferencesKey("pref_voice_punctuation_mode")
+        val GRAMMAR_MODE = stringPreferencesKey("pref_grammar_mode")
+        val GRAMMAR_CLOUD_PROVIDER = stringPreferencesKey("pref_grammar_cloud_provider")
         val AUTO_DELETE_RECENT_CLIPS = booleanPreferencesKey("pref_auto_delete_recent_clips")
         val AUTO_DELETE_RECENT_CLIPS_DURATION_HOURS = intPreferencesKey("pref_auto_delete_recent_clips_duration_hours")
         val SHOW_RECENT_SCREENSHOT = booleanPreferencesKey("pref_show_recent_screenshot")
@@ -326,6 +328,11 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
                     } else {
                         KiebordPreferences.VOICE_PUNCTUATION_GOOGLE
                     },
+                grammarMode = prefs[PreferencesKeys.GRAMMAR_MODE]
+                    ?.takeIf { it in setOf(KiebordPreferences.GRAMMAR_ON_DEVICE, KiebordPreferences.GRAMMAR_CLOUD) }
+                    ?: KiebordPreferences.GRAMMAR_ON_DEVICE,
+                grammarCloudProvider = prefs[PreferencesKeys.GRAMMAR_CLOUD_PROVIDER]
+                    ?.takeIf { it in setOf("gemini", "groq") } ?: "gemini",
                 autoDeleteRecentClips = prefs[PreferencesKeys.AUTO_DELETE_RECENT_CLIPS] ?: fastCache.getBoolean("auto_delete_recent_clips", false),
                 autoDeleteRecentClipsDurationHours = prefs[PreferencesKeys.AUTO_DELETE_RECENT_CLIPS_DURATION_HOURS] ?: fastCache.getInt("auto_delete_recent_clips_duration_hours", 24),
                 showRecentScreenshot = prefs[PreferencesKeys.SHOW_RECENT_SCREENSHOT] ?: fastCache.getBoolean("show_recent_screenshot", false),
@@ -812,6 +819,16 @@ class KiebordPreferencesRepository private constructor(private val context: Cont
     suspend fun updateVoicePunctuationMode(mode: String) {
         if (mode !in KiebordPreferences.VOICE_PUNCTUATION_MODES) return
         context.kiebordDataStore.edit { it[PreferencesKeys.VOICE_PUNCTUATION_MODE] = mode }
+    }
+
+    suspend fun updateGrammarMode(mode: String) {
+        if (mode !in setOf(KiebordPreferences.GRAMMAR_ON_DEVICE, KiebordPreferences.GRAMMAR_CLOUD)) return
+        context.kiebordDataStore.edit { it[PreferencesKeys.GRAMMAR_MODE] = mode }
+    }
+
+    suspend fun updateGrammarCloudProvider(provider: String) {
+        if (provider !in setOf("gemini", "groq")) return
+        context.kiebordDataStore.edit { it[PreferencesKeys.GRAMMAR_CLOUD_PROVIDER] = provider }
     }
 
     suspend fun updateAutoDeleteRecentClips(enabled: Boolean) {

@@ -195,6 +195,7 @@ fun SettingsUnifiedTopBar(
         is SettingsScreen.Clipboard -> "Clipboard"
         is SettingsScreen.ClipboardManager -> "Manage Clips"
         is SettingsScreen.VoiceTyping -> "Voice Typing"
+        is SettingsScreen.Grammar -> "Grammar"
         is SettingsScreen.BackupRestore -> "Backup & Restore"
         is SettingsScreen.About -> "About Kiebord"
         is SettingsScreen.Onboarding -> "Setup Wizard"
@@ -215,6 +216,7 @@ fun SettingsUnifiedTopBar(
         is SettingsScreen.Clipboard -> "Clipboard preferences & cleanup"
         is SettingsScreen.ClipboardManager -> "Search, filter & organize clips"
         is SettingsScreen.VoiceTyping -> "Speech recognition & providers"
+        is SettingsScreen.Grammar -> "On-device / Cloud grammar check"
         is SettingsScreen.BackupRestore -> "Import, export & data migration"
         is SettingsScreen.About -> null
         is SettingsScreen.Onboarding -> "Welcome to Kiebord"

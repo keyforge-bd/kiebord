@@ -270,8 +270,14 @@ fun SettingsMainScreen(
             SettingsNavigationItem(
                 title = "Voice Typing",
                 icon = Icons.Outlined.Mic,
-                position = GroupPosition.BOTTOM,
+                position = GroupPosition.MIDDLE,
                 onClick = { onNavigate(SettingsScreen.VoiceTyping) }
+            )
+            SettingsNavigationItem(
+                title = "Grammar",
+                icon = Icons.Outlined.Spellcheck,
+                position = GroupPosition.BOTTOM,
+                onClick = { onNavigate(SettingsScreen.Grammar) }
             )
         }
 

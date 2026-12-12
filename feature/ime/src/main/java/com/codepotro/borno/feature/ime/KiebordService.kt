@@ -1428,12 +1428,36 @@ class KiebordService : InputMethodService() {
                             updateSuggestions()
                         }
                     },
+                    grammarCloudMode = preferencesState.grammarMode ==
+                        KiebordPreferences.GRAMMAR_CLOUD,
+                    grammarCloudProvider = preferencesState.grammarCloudProvider,
+                    onGrammarModeChange = { cloud ->
+                        serviceScope.launch {
+                            preferencesRepo.updateGrammarMode(
+                                if (cloud) KiebordPreferences.GRAMMAR_CLOUD
+                                else KiebordPreferences.GRAMMAR_ON_DEVICE
+                            )
+                        }
+                    },
                     onReplaceTextBeforeCursor = { original, corrected ->
                         // Grammar Apply: replace ONLY if the editor
                         // still ends with the exact text captured when
                         // Grammar was opened; never blind-delete.
                         var applied = false
-                        if (original.isNotEmpty() && corrected.isNotBlank() &&
+                        if (original.isEmpty() && corrected.isNotBlank() &&
+                            !isSensitiveOrNumberEditor()) {
+                            // Direct text typed in the Grammar panel:
+                            // insert the correction at the cursor.
+                            captureEdit {
+                                finishComposing()
+                                val ic = currentInputConnection
+                                if (ic != null) {
+                                    ic.commitText(corrected, 1)
+                                    applied = true
+                                    updateSuggestions()
+                                }
+                            }
+                        } else if (original.isNotEmpty() && corrected.isNotBlank() &&
                             !isSensitiveOrNumberEditor()) {
                             captureEdit {
                                 finishComposing()

@@ -18,7 +18,16 @@ package com.codepotro.borno.feature.ime.grammar
  */
 object GrammarChecker {
 
-    fun correct(text: String): String {
+    fun correct(text: String): String = correct(text, null)
+
+    /**
+     * [wordFreq] = downloaded English spelling pack (word ->
+     * frequency). Unknown lowercase English words get the
+     * closest pack word within edit distance 2 (1 for short
+     * words), highest frequency wins. Capitalized words are
+     * left alone (names), as are words already in the pack.
+     */
+    fun correct(text: String, wordFreq: Map<String, Int>?): String {
         if (text.isBlank()) return text
         val leading = text.takeWhile { it.isWhitespace() }
         val trailing = text.takeLastWhile { it.isWhitespace() }
@@ -30,6 +39,7 @@ object GrammarChecker {
         result = normalizeSpacing(result)
         result = applyPhraseFixes(result)
         result = applyWordFixes(result)
+        if (!wordFreq.isNullOrEmpty()) result = fixSpelling(result, wordFreq)
         result = fixArticles(result)
         result = fixVerbAgreement(result)
         result = removeDoubledWords(result)
@@ -44,6 +54,52 @@ object GrammarChecker {
             result = result.replace(placeholder(index), span)
         }
         return leading + result + trailing
+    }
+
+    private fun fixSpelling(text: String, wordFreq: Map<String, Int>): String =
+        Regex("[A-Za-z']+").replace(text) { m ->
+            val w = m.value
+            val lower = w.lowercase()
+            when {
+                w.length < 2 || w.any { it.isUpperCase() } -> w
+                lower in wordFreq -> w
+                else -> {
+                    val maxDist = if (w.length <= 4) 1 else 2
+                    var best: String? = null
+                    var bestScore = -1
+                    for ((cand, freq) in wordFreq) {
+                        if (kotlin.math.abs(cand.length - w.length) > maxDist) continue
+                        if (cand.first() != lower.first() &&
+                            editDistance(lower, cand, maxDist) > maxDist) continue
+                        val d = editDistance(lower, cand, maxDist)
+                        if (d > maxDist) continue
+                        val score = freq - d * 1000
+                        if (score > bestScore) { bestScore = score; best = cand }
+                    }
+                    best ?: w
+                }
+            }
+        }
+
+    private fun editDistance(a: String, b: String, max: Int): Int {
+        var prev = IntArray(b.length + 1) { it }
+        var prevPrev: IntArray? = null
+        for (i in 1..a.length) {
+            val cur = IntArray(b.length + 1); cur[0] = i
+            var rowMin = cur[0]
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+                // Adjacent transposition (yuo -> you).
+                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                    cur[j] = minOf(cur[j], (prevPrev?.get(j - 2) ?: Int.MAX_VALUE - 1) + 1)
+                }
+                rowMin = minOf(rowMin, cur[j])
+            }
+            if (rowMin > max) return max + 1
+            prevPrev = prev; prev = cur
+        }
+        return prev[b.length]
     }
 
     // ------------------------------------------------ spacing

@@ -217,4 +217,14 @@ class GrammarCheckerTest {
             assertEquals(once, GrammarChecker.correct(once))
         }
     }
+    @Test
+    fun spellingPackFixesTypos() {
+        val words = mapOf("what" to 163, "are" to 193, "you" to 171, "doing" to 164)
+        assertEquals(
+            "What are you doing?",
+            GrammarChecker.correct("whot ar yuo doin?", words)
+        )
+        // Capitalized names and known words untouched.
+        assertEquals("Rahim is here", GrammarChecker.correct("Rahim is here", words))
+    }
 }

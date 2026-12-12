@@ -1,22 +1,28 @@
 package com.codepotro.borno.feature.ime.ui
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,39 +35,34 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.codepotro.borno.data.grammar.GrammarEnPack
 import com.codepotro.borno.feature.ime.grammar.GrammarChecker
 import com.codepotro.borno.feature.ime.grammar.GrammarCloudChecker
 import com.codepotro.borno.theme.KiebordTheme
 import com.codepotro.borno.theme.ThemeColorUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-
-private enum class GrammarMode(val label: String, val provider: String?) {
-    ON_DEVICE("On-device", null),
-    GEMINI("Gemini", "gemini"),
-    GROQ("Groq", "groq")
-}
+import kotlinx.coroutines.withContext
 
 /**
- * Grammar check panel. Shows [sourceText], lets the user pick
- * On-device (default) / Gemini / Groq, and runs a check ONLY
- * when the Check button is tapped — opening the panel or
- * switching chips never sends anything anywhere. Check is
- * disabled for empty text and in sensitive fields, where the
- * source is not shown either.
- *
- * A differing result gets an Apply button: [onApply] returns
- * true when the correction was written back (panel closes),
- * false when the field text has changed since the check
- * (panel stays open and says so instead of overwriting).
- *
- * Opaque panel in the keyboard theme colors; no animation.
+ * Grammar panel (user 2026-12-12): header back + "Grammar" +
+ * On-device|Cloud segmented control on the right (no provider
+ * names in the panel; Gemini/Groq choice lives in Settings >
+ * Grammar). Source text is editable directly in the panel
+ * (14sp, 3 lines visible, scrolls), result below it the same.
+ * Check runs only on tap. Recent-screenshot pill shows inside
+ * the panel too, since the panel covers the toolbar.
  */
 @Composable
 fun GrammarPanelView(
@@ -71,6 +72,12 @@ fun GrammarPanelView(
     groqModel: String,
     height: Dp,
     modifier: Modifier = Modifier,
+    cloudMode: Boolean = false,
+    cloudProvider: String = "gemini",
+    onModeChange: (Boolean) -> Unit = {},
+    screenshotThumbnail: Bitmap? = null,
+    onScreenshotTap: () -> Unit = {},
+    onScreenshotDismiss: () -> Unit = {},
     onClose: () -> Unit,
     onApply: (String) -> Boolean
 ) {
@@ -80,9 +87,8 @@ fun GrammarPanelView(
     val scope = rememberCoroutineScope()
     val cloudChecker = remember(context) { GrammarCloudChecker(context) }
 
-    var mode by remember { mutableStateOf(GrammarMode.ON_DEVICE) }
-    // Keyed on the source: a new field/selection must not keep
-    // showing (or applying) the previous text's correction.
+    var cloud by remember(cloudMode) { mutableStateOf(cloudMode) }
+    var editedText by remember(sourceText) { mutableStateOf(sourceText) }
     var result by remember(sourceText) { mutableStateOf<String?>(null) }
     var resultProvider by remember(sourceText) { mutableStateOf("") }
     var status by remember(sourceText) { mutableStateOf("") }
@@ -108,10 +114,10 @@ fun GrammarPanelView(
     )
     val mutedFg = headerFg.copy(alpha = 0.65f)
 
-    val canCheck = !isSensitive && sourceText.isNotBlank() && !checking
-    // Sensitive can flip on for the same source text: a result
-    // checked before that must not stay visible or applicable.
-    val showApply = !isSensitive && result != null && result != sourceText
+    val canCheck = !isSensitive && editedText.isNotBlank() && !checking
+    val showApply = !isSensitive && result != null && result != editedText
+    // 14sp text, 3 lines visible (user 2026-12-12).
+    val textBoxHeight = 74.dp
 
     Column(
         modifier = modifier
@@ -121,13 +127,10 @@ fun GrammarPanelView(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Header: back + title
+        // Header: back + Grammar + segmented On-device|Cloud right.
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(40.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.fillMaxWidth().height(40.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
@@ -144,6 +147,7 @@ fun GrammarPanelView(
                     modifier = Modifier.size(20.dp)
                 )
             }
+            Spacer(Modifier.width(10.dp))
             Text(
                 text = "Grammar",
                 color = headerFg,
@@ -153,9 +157,92 @@ fun GrammarPanelView(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            Spacer(Modifier.weight(1f))
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(surfaceBg)
+                    .padding(3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(false to "On-device", true to "Cloud").forEach { (isCloud, label) ->
+                    val selected = cloud == isCloud
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (selected) accentBg else Color.Transparent)
+                            .clickable(enabled = !checking) {
+                                cloud = isCloud
+                                onModeChange(isCloud)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) accentFg else surfaceFg,
+                            fontFamily = fontFamily,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
         }
 
-        // Source text (never shown for sensitive fields)
+        // Screenshot pill inside the panel (panel covers toolbar).
+        if (!isSensitive && screenshotThumbnail != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .height(35.dp)
+                        .clip(CircleShape)
+                        .background(surfaceBg)
+                        .clickable(onClick = onScreenshotTap)
+                        .padding(start = 4.dp, end = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Image(
+                        bitmap = screenshotThumbnail.asImageBitmap(),
+                        contentDescription = "Recent screenshot",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(27.dp).clip(RoundedCornerShape(6.dp))
+                    )
+                    Text(
+                        text = "Screenshot",
+                        color = surfaceFg,
+                        fontFamily = fontFamily,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(35.dp)
+                        .clip(CircleShape)
+                        .background(surfaceBg)
+                        .clickable(onClick = onScreenshotDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Dismiss screenshot",
+                        tint = surfaceFg,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
         Text(
             text = "Your text",
             color = mutedFg,
@@ -166,74 +253,58 @@ fun GrammarPanelView(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(0.85f)
+                .height(textBoxHeight)
                 .clip(RoundedCornerShape(12.dp))
                 .background(surfaceBg)
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
-            Text(
-                text = when {
-                    isSensitive ->
-                        "Hidden — grammar check is unavailable in sensitive fields"
-                    sourceText.isBlank() -> "No text to check"
-                    else -> sourceText
-                },
-                color = if (isSensitive || sourceText.isBlank()) {
-                    surfaceFg.copy(alpha = 0.65f)
-                } else {
-                    surfaceFg
-                },
-                fontFamily = fontFamily,
-                fontSize = 15.sp,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-            )
-        }
-
-        // Mode chips
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(38.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            GrammarMode.entries.forEach { entry ->
-                val selected = entry == mode
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(19.dp))
-                        .background(if (selected) accentBg else surfaceBg)
-                        .clickable(enabled = !checking) { mode = entry }
-                        .padding(horizontal = 4.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = entry.label,
-                        color = if (selected) accentFg else surfaceFg,
+            if (isSensitive) {
+                Text(
+                    text = "Hidden — grammar check is unavailable in sensitive fields",
+                    color = surfaceFg.copy(alpha = 0.65f),
+                    fontFamily = fontFamily,
+                    fontSize = 14.sp,
+                    lineHeight = 19.sp
+                )
+            } else {
+                BasicTextField(
+                    value = editedText,
+                    onValueChange = {
+                        editedText = it
+                        result = null
+                        status = ""
+                    },
+                    textStyle = TextStyle(
+                        color = surfaceFg,
                         fontFamily = fontFamily,
-                        fontWeight = if (selected) {
-                            FontWeight.SemiBold
-                        } else {
-                            FontWeight.Normal
-                        },
                         fontSize = 14.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
-                }
+                        lineHeight = 19.sp
+                    ),
+                    cursorBrush = SolidColor(accentBg),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState()),
+                    decorationBox = { inner ->
+                        if (editedText.isEmpty()) {
+                            Text(
+                                text = "Type or paste text here",
+                                color = surfaceFg.copy(alpha = 0.5f),
+                                fontFamily = fontFamily,
+                                fontSize = 14.sp,
+                                lineHeight = 19.sp
+                            )
+                        }
+                        inner()
+                    }
+                )
             }
         }
 
-        // Result
+        // Result, same 14sp / 3-line scroll box.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1.15f)
+                .height(textBoxHeight)
                 .clip(RoundedCornerShape(12.dp))
                 .background(surfaceBg)
                 .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -245,26 +316,19 @@ fun GrammarPanelView(
                     result
                 } ?: when {
                     checking -> "Checking…"
-                    mode == GrammarMode.ON_DEVICE ->
-                        "Tap Check for on-device correction"
-                    else ->
-                        "Tap Check — this text is sent to ${mode.label} " +
-                            "only when you tap"
+                    cloud -> "Tap Check — this text is sent to the cloud only when you tap"
+                    else -> "Tap Check for on-device correction"
                 },
-                color = if (result != null) {
-                    surfaceFg
-                } else {
-                    surfaceFg.copy(alpha = 0.65f)
-                },
+                color = if (result != null) surfaceFg else surfaceFg.copy(alpha = 0.65f),
                 fontFamily = fontFamily,
-                fontSize = 15.sp,
+                fontSize = 14.sp,
+                lineHeight = 19.sp,
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
             )
         }
 
-        // Provider / status line
         val statusLine = listOf(resultProvider, status)
             .filter { it.isNotBlank() }
             .joinToString(" • ")
@@ -280,11 +344,10 @@ fun GrammarPanelView(
             )
         }
 
-        // Check / Apply
+        Spacer(Modifier.weight(1f))
+
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(44.dp),
+            modifier = Modifier.fillMaxWidth().height(44.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
@@ -294,42 +357,56 @@ fun GrammarPanelView(
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (canCheck) accentBg else surfaceBg)
                     .clickable(enabled = canCheck) {
-                        val provider = mode.provider
-                        if (provider == null) {
-                            val corrected = GrammarChecker.correct(sourceText)
-                            result = corrected
-                            resultProvider = "On-device"
-                            status = if (corrected == sourceText) {
-                                "No changes needed"
-                            } else {
-                                "Checked on-device"
+                        val text = editedText
+                        if (!cloud) {
+                            checking = true
+                            scope.launch {
+                                val corrected = withContext(Dispatchers.Default) {
+                                    val words = if (GrammarEnPack.isInstalled(context)) {
+                                        runCatching {
+                                            GrammarEnPack.wordsFile(context)
+                                                .readLines()
+                                                .mapNotNull { line ->
+                                                    val parts = line.split('\t')
+                                                    if (parts.size == 2) {
+                                                        parts[0] to (parts[1].toIntOrNull() ?: 0)
+                                                    } else null
+                                                }.toMap()
+                                        }.getOrNull()
+                                    } else null
+                                    GrammarChecker.correct(text, words)
+                                }
+                                result = corrected
+                                resultProvider = "On-device"
+                                status = if (corrected == text) {
+                                    "No changes needed"
+                                } else {
+                                    "Checked on-device"
+                                }
+                                checking = false
                             }
                         } else {
                             checking = true
                             result = null
-                            resultProvider = mode.label
+                            resultProvider = "Cloud"
                             status = ""
                             scope.launch {
                                 try {
-                                    val cloud = cloudChecker.correct(
-                                        text = sourceText,
-                                        preferredProvider = provider,
+                                    val cloudResult = cloudChecker.correct(
+                                        text = text,
+                                        preferredProvider = cloudProvider,
                                         geminiModel = geminiModel,
                                         groqModel = groqModel
                                     )
-                                    result = cloud.corrected
-                                    resultProvider = when (cloud.provider) {
-                                        "gemini" -> "Gemini"
-                                        "groq" -> "Groq"
-                                        else -> mode.label
-                                    }
+                                    result = cloudResult.corrected
+                                    resultProvider = "Cloud"
                                     status = when {
-                                        cloud.corrected == null -> cloud.status
-                                        cloud.corrected == sourceText ->
-                                            listOf(cloud.status, "No changes needed")
+                                        cloudResult.corrected == null -> cloudResult.status
+                                        cloudResult.corrected == text ->
+                                            listOf(cloudResult.status, "No changes needed")
                                                 .filter { it.isNotBlank() }
                                                 .joinToString(" • ")
-                                        else -> cloud.status
+                                        else -> cloudResult.status
                                     }
                                 } finally {
                                     checking = false
@@ -341,15 +418,12 @@ fun GrammarPanelView(
             ) {
                 Text(
                     text = if (checking) "Checking…" else "Check",
-                    color = if (canCheck) {
-                        accentFg
-                    } else {
-                        surfaceFg.copy(alpha = 0.5f)
-                    },
+                    color = if (canCheck) accentFg else surfaceFg.copy(alpha = 0.5f),
                     fontFamily = fontFamily,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 15.sp,
-                    maxLines = 1
+                    maxLines = 1,
+                    textAlign = TextAlign.Center
                 )
             }
             if (showApply) {
@@ -364,9 +438,6 @@ fun GrammarPanelView(
                             if (onApply(corrected)) {
                                 onClose()
                             } else {
-                                // Field moved on since the check:
-                                // drop the stale correction instead
-                                // of overwriting newer text.
                                 result = null
                                 status = "Text changed — check again"
                             }

@@ -83,6 +83,7 @@ import com.codepotro.borno.kiebord.ui.settings.SettingsMainScreen
 import com.codepotro.borno.kiebord.ui.settings.SettingsScreen
 import com.codepotro.borno.kiebord.ui.settings.SettingsUnifiedTopBar
 import com.codepotro.borno.kiebord.ui.settings.SmartGesturesScreen
+import com.codepotro.borno.kiebord.ui.settings.GrammarSettingsScreen
 import com.codepotro.borno.kiebord.ui.settings.VoiceTypingScreen
 import com.codepotro.borno.feature.ime.clipboard.SandboxedClipboardManager
 import com.codepotro.borno.data.dictionary.BornoSuggestionChoiceRepository
@@ -911,6 +912,18 @@ fun KiebordSettingsApp(
                             },
                             onUpdateVoicePunctuationMode = { mode ->
                                 scope.launch { preferencesRepo.updateVoicePunctuationMode(mode) }
+                            }
+                        )
+                    }
+
+                    is SettingsScreen.Grammar -> {
+                        GrammarSettingsScreen(
+                            preferences = preferences,
+                            onUpdateGrammarMode = { mode ->
+                                scope.launch { preferencesRepo.updateGrammarMode(mode) }
+                            },
+                            onUpdateGrammarCloudProvider = { provider ->
+                                scope.launch { preferencesRepo.updateGrammarCloudProvider(provider) }
                             }
                         )
                     }
