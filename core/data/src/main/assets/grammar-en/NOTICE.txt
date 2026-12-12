@@ -1,0 +1,4 @@
+English spelling pack for Kiebord Grammar (on-device).
+Word list with frequencies extracted from the English dictionary
+already shipped in Kiebord (GPL-3.0, same licence as the app).
+Used only on-device for spelling correction in the Grammar tool.

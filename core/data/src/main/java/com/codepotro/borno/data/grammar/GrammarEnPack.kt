@@ -66,6 +66,54 @@ object GrammarEnPack {
     // the same tmp zip and staging dir, corrupting both installs.
     private val installLock = Any()
 
+    /**
+     * The pack also ships inside the APK (assets/grammar-en, ~1 MB
+     * compressed) so install never depends on the network: the
+     * user's phone could not resolve github.com (private DNS),
+     * which made every download fail (2026-12-12). Install from
+     * the bundled copy first; the network zip stays as fallback.
+     */
+    fun ensureInstalled(context: Context): Boolean {
+        if (isInstalled(context)) return true
+        synchronized(installLock) {
+            if (isInstalled(context)) return true
+            return installFromBundled(context)
+        }
+    }
+
+    private fun installFromBundled(context: Context): Boolean {
+        val dir = packDir(context)
+        val parent = dir.parentFile ?: return false
+        val staging = File(parent, dir.name + ".staging")
+        staging.deleteRecursively()
+        if (!staging.mkdirs()) return false
+        return try {
+            for ((name, size) in EXPECTED_SIZES) {
+                val out = File(staging, name)
+                context.assets.open("grammar-en/$name").use { input ->
+                    out.outputStream().use { input.copyTo(it) }
+                }
+                if (out.length() != size) return false
+            }
+            for ((name, sha) in EXPECTED_SHA256) {
+                if (sha256(File(staging, name)) != sha) return false
+            }
+            File(staging, MARKER_NAME).writeText(PACK_VERSION.toString())
+            dir.deleteRecursively()
+            if (!staging.renameTo(dir)) {
+                dir.mkdirs()
+                staging.listFiles()?.forEach { it.copyTo(File(dir, it.name), overwrite = true) }
+            }
+            val ok = isInstalledIn(dir)
+            if (ok) DebugLog.log(context, "grammar en pack installed from bundle")
+            ok
+        } catch (_: Throwable) {
+            false
+        } finally {
+            staging.deleteRecursively()
+        }
+    }
+
     fun delete(context: Context) {
         synchronized(installLock) {
             packDir(context).deleteRecursively()
@@ -83,6 +131,11 @@ object GrammarEnPack {
             // A concurrent download (screen left and re-entered)
             // already installed it while this call waited.
             if (isInstalled(context)) {
+                onProgress(100)
+                return
+            }
+            // Bundled copy first: instant, offline, no DNS needed.
+            if (installFromBundled(context)) {
                 onProgress(100)
                 return
             }

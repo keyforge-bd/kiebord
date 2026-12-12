@@ -201,8 +201,8 @@ fun GrammarSettingsScreen(
                                 "On-device English spelling correction runs offline. " +
                                     "Delete returns on-device to rules only."
                             else ->
-                                "English spelling correction on-device, fully offline " +
-                                    "after download (about 1 MB)."
+                                "English spelling correction on-device. Built into " +
+                                    "the app — installs offline, no internet needed."
                         },
                         fontSize = 12.sp,
                         lineHeight = 17.sp,

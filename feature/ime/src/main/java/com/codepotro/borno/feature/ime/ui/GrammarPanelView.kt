@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,7 +61,7 @@ import kotlinx.coroutines.withContext
  * On-device|Cloud segmented control on the right (no provider
  * names in the panel; Gemini/Groq choice lives in Settings >
  * Grammar). Source text is editable directly in the panel
- * (14sp, 3 lines visible, scrolls), result below it the same.
+ * (14sp, 4 lines visible, scrolls), result below it the same.
  * Check runs only on tap. Recent-screenshot pill shows inside
  * the panel too, since the panel covers the toolbar.
  */
@@ -88,10 +89,28 @@ fun GrammarPanelView(
     val cloudChecker = remember(context) { GrammarCloudChecker(context) }
 
     var cloud by remember(cloudMode) { mutableStateOf(cloudMode) }
-    var editedText by remember(sourceText) { mutableStateOf(sourceText) }
-    var result by remember(sourceText) { mutableStateOf<String?>(null) }
-    var resultProvider by remember(sourceText) { mutableStateOf("") }
-    var status by remember(sourceText) { mutableStateOf("") }
+    // 3-minute memory (user 2026-12-12): keyboard off/on within
+    // 3 minutes restores the panel text + result; after that it
+    // is forgotten. Sensitive fields never save or restore.
+    val restore = !isSensitive && GrammarSession.fresh() &&
+        GrammarSession.text.isNotBlank()
+    var editedText by remember(sourceText) {
+        mutableStateOf(if (restore) GrammarSession.text else sourceText)
+    }
+    var result by remember(sourceText) {
+        mutableStateOf(if (restore) GrammarSession.result else null)
+    }
+    var resultProvider by remember(sourceText) {
+        mutableStateOf(if (restore) GrammarSession.provider else "")
+    }
+    var status by remember(sourceText) {
+        mutableStateOf(if (restore) GrammarSession.status else "")
+    }
+    LaunchedEffect(editedText, result, resultProvider, status) {
+        if (!isSensitive) {
+            GrammarSession.save(editedText, result, resultProvider, status)
+        }
+    }
     var checking by remember(sourceText) { mutableStateOf(false) }
 
     val panelBg = opaque(colorScheme.containerBackground, Color(0xFF1B1B1F))
@@ -116,8 +135,8 @@ fun GrammarPanelView(
 
     val canCheck = !isSensitive && editedText.isNotBlank() && !checking
     val showApply = !isSensitive && result != null && result != editedText
-    // 14sp text, 3 lines visible (user 2026-12-12).
-    val textBoxHeight = 74.dp
+    // 14sp text, 4 lines visible in both boxes (user 2026-12-12).
+    val textBoxHeight = 92.dp
 
     Column(
         modifier = modifier
@@ -264,7 +283,7 @@ fun GrammarPanelView(
                     color = surfaceFg.copy(alpha = 0.65f),
                     fontFamily = fontFamily,
                     fontSize = 14.sp,
-                    lineHeight = 19.sp
+                    lineHeight = 18.sp
                 )
             } else {
                 BasicTextField(
@@ -278,7 +297,7 @@ fun GrammarPanelView(
                         color = surfaceFg,
                         fontFamily = fontFamily,
                         fontSize = 14.sp,
-                        lineHeight = 19.sp
+                        lineHeight = 18.sp
                     ),
                     cursorBrush = SolidColor(accentBg),
                     modifier = Modifier
@@ -291,7 +310,7 @@ fun GrammarPanelView(
                                 color = surfaceFg.copy(alpha = 0.5f),
                                 fontFamily = fontFamily,
                                 fontSize = 14.sp,
-                                lineHeight = 19.sp
+                                lineHeight = 18.sp
                             )
                         }
                         inner()
@@ -300,7 +319,7 @@ fun GrammarPanelView(
             }
         }
 
-        // Result, same 14sp / 3-line scroll box.
+        // Result, same 14sp / 4-line scroll box.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -322,7 +341,7 @@ fun GrammarPanelView(
                 color = if (result != null) surfaceFg else surfaceFg.copy(alpha = 0.65f),
                 fontFamily = fontFamily,
                 fontSize = 14.sp,
-                lineHeight = 19.sp,
+                lineHeight = 18.sp,
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
@@ -362,7 +381,9 @@ fun GrammarPanelView(
                             checking = true
                             scope.launch {
                                 val corrected = withContext(Dispatchers.Default) {
-                                    val words = if (GrammarEnPack.isInstalled(context)) {
+                                    // Bundled pack: installs offline on
+                                    // first use, no download needed.
+                                    val words = if (GrammarEnPack.ensureInstalled(context)) {
                                         runCatching {
                                             GrammarEnPack.wordsFile(context)
                                                 .readLines()
@@ -461,3 +482,33 @@ fun GrammarPanelView(
 /** Theme colors can be translucent; the panel itself is opaque. */
 private fun opaque(color: Color, fallback: Color): Color =
     if (color == Color.Unspecified) fallback else color.copy(alpha = 1f)
+
+
+/**
+ * Grammar panel memory (user 2026-12-12): text + result survive
+ * keyboard off/on for 3 minutes, then are forgotten. In-process
+ * only, never written to disk; sensitive fields never save.
+ */
+internal object GrammarSession {
+    private const val TTL_MS = 3 * 60 * 1000L
+    var text: String = ""
+        private set
+    var result: String? = null
+        private set
+    var provider: String = ""
+        private set
+    var status: String = ""
+        private set
+    private var savedAt: Long = 0L
+
+    fun fresh(): Boolean =
+        savedAt != 0L && System.currentTimeMillis() - savedAt < TTL_MS
+
+    fun save(text: String, result: String?, provider: String, status: String) {
+        this.text = text
+        this.result = result
+        this.provider = provider
+        this.status = status
+        savedAt = System.currentTimeMillis()
+    }
+}
