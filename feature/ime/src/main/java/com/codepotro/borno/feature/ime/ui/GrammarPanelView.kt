@@ -491,10 +491,10 @@ fun GrammarPanelView(
             modifier = Modifier.fillMaxWidth().height(44.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // ABC toggles the keys below the panel (user
-            // 2026-12-12): Grammar opens panel-only, keys appear
-            // only after ABC is tapped; tap again hides them.
-            Box(
+            // ABC shows the keys below the panel, full panel
+            // only — no ABC in compact (keys shown) (user
+            // 2026-12-12). Back closes the panel from compact.
+            if (!keysOpen) Box(
                 modifier = Modifier
                     .weight(1f)
                     .height(44.dp)

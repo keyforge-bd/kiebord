@@ -134,6 +134,8 @@ check("full panel 3-line boxes, compact 2-line, status never compresses",
       and "heightIn(max = textBoxMaxHeight)" in panel)
 check("no Clear button in compact (keys shown)",
       "if (!keysOpen) Box(" in panel)
+check("no ABC button in compact (keys shown)",
+      panel.count("if (!keysOpen) Box(") >= 2)
 check("Kotlin unit test exists", TEST.exists())
 
 # --- Optional: real unit test when JDK present -------------------------
