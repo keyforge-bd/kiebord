@@ -153,6 +153,17 @@ check("compact Check/Apply at right side of boxes, no bottom row",
       and "if (!keysOpen) Row(" in panel)
 check("compact status bottom-left",
       "if (keysOpen) Spacer(Modifier.weight(1f))" in panel)
+check("Apply ALWAYS after Check, even no-changes (resultFor gate only)",
+      "val showApply = !isSensitive && result != null && resultFor == editedText" in panel
+      and "result != editedText" not in panel)
+check("full Apply splits bottom row equally, height fixed 44dp",
+      "if (showApply) ApplyButton(Modifier.weight(1f))" in panel
+      and "Modifier.fillMaxWidth().height(44.dp)" in panel
+      and "committedKeyboardHeight else 187.dp" in root)
+check("screenshot pill preview bigger (grammar 28dp thumb/36dp pill, toolbar pillHeight-4)",
+      "Modifier.size(28.dp).clip(RoundedCornerShape(7.dp))" in panel
+      and ".height(36.dp)" in panel
+      and ".size(pillHeight - 4.dp)" in root)
 check("Kotlin unit test exists", TEST.exists())
 
 # --- Optional: real unit test when JDK present -------------------------

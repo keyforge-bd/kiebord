@@ -2679,7 +2679,7 @@ fun KeyboardRootView(
                                     .clip(CircleShape)
                                     .background(colorScheme.keyBackground)
                                     .clickable { onScreenshotTap() }
-                                    .padding(start = 4.dp, end = 14.dp),
+                                    .padding(start = 2.dp, end = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
@@ -2690,8 +2690,8 @@ fun KeyboardRootView(
                                         contentDescription = "Recent screenshot",
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
-                                            .size(pillHeight - 8.dp)
-                                            .clip(RoundedCornerShape(6.dp))
+                                            .size(pillHeight - 4.dp)
+                                            .clip(RoundedCornerShape(7.dp))
                                     )
                                 }
                                 Text(

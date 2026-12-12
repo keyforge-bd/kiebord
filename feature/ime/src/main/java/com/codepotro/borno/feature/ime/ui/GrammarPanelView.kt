@@ -225,7 +225,10 @@ fun GrammarPanelView(
         ),
         label = "grammarCursorAlpha"
     )
-    val showApply = !isSensitive && result != null && result != editedText && resultFor == editedText
+    // Apply ALWAYS shows after Check (user 2026-12-12), even
+    // when no changes were needed; it hides only if the source
+    // is edited after the check (resultFor mismatch).
+    val showApply = !isSensitive && result != null && resultFor == editedText
     // 14sp text boxes: full panel 3 lines (66dp), compact
     // (keys shown) 2 lines (48dp), FIXED height. They used to
     // be weight(1f, fill=false) sharing the column with the
@@ -407,7 +410,7 @@ fun GrammarPanelView(
                 Spacer(Modifier.width(8.dp))
                 Row(
                     modifier = Modifier
-                        .height(32.dp)
+                        .height(36.dp)
                         .clip(CircleShape)
                         .background(surfaceBg)
                         .focusProperties { canFocus = false }
@@ -420,7 +423,7 @@ fun GrammarPanelView(
                         bitmap = screenshotThumbnail.asImageBitmap(),
                         contentDescription = "Recent screenshot",
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(24.dp).clip(RoundedCornerShape(6.dp))
+                        modifier = Modifier.size(28.dp).clip(RoundedCornerShape(7.dp))
                     )
                     Box(
                         modifier = Modifier
