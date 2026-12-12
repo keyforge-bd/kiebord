@@ -96,8 +96,10 @@ check("character keys route to panel text",
       "grammarAppendKey" in root and "grammarDeleteKey" in root)
 check("panel re-syncs after routed key (textVersion)",
       "grammarTextVersion++" in root and "LaunchedEffect(textVersion)" in panel)
-check("text boxes flexible weight (never squash button row)",
-      panel.count(".weight(1f)") >= 2 and ".height(textBoxHeight)" not in panel)
+check("text boxes FIXED height, no weight (weight+spacer clipped full text)",
+      panel.count(".height(textBoxHeight)") == 2
+      and "weight(1f, fill = false)" not in panel
+      and "fillMaxHeight()" in panel)
 check("status slot always reserved 18dp one line (no Check layout shift)",
       ".height(18.dp)" in panel and "if (statusLine.isNotBlank())" not in panel)
 check("button row fixed 44dp",
@@ -108,9 +110,9 @@ check("compact when keys shown: A logo removed from header",
       "if (!keysOpen)" in panel)
 check("compact panel height with keys (200dp, no bottom row)",
       "else 200.dp" in root)
-check("screenshot pill in compact header like before",
-      "screenshotThumbnail != null" in panel and "onScreenshotTap" in panel
-      and "keysOpen && screenshotThumbnail" not in panel)
+check("screenshot pill NOT duplicated (header full-only, toolbar with keys)",
+      "!keysOpen && !isSensitive && screenshotThumbnail != null" in panel
+      and "grammarKeysOpen" in root.split("screenshotThumbnail = if")[1][:200])
 check("paste into panel field (BasicTextField onValueChange)",
       "BasicTextField" in panel and "onValueChange" in panel
       and "Type or paste text here" in panel)
@@ -131,7 +133,7 @@ check("cursor stays with keys on (buttons non-focusable + refocus on ABC toggle)
       and "LaunchedEffect(keysOpen)" in panel)
 check("full panel 3-line boxes, compact 2-line, status never compresses",
       "if (keysOpen) 48.dp else 66.dp" in panel
-      and "heightIn(max = textBoxMaxHeight)" in panel)
+      and panel.count("vertical = 4.dp") >= 2)
 check("no Clear button in compact (keys shown)",
       "if (!keysOpen) Box(" in panel)
 check("no ABC button in compact (keys shown)",

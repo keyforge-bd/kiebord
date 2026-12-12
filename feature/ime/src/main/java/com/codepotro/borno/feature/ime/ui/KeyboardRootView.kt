@@ -2363,7 +2363,12 @@ fun KeyboardRootView(
                     cloudMode = grammarCloudMode,
                     cloudProvider = grammarCloudProvider,
                     onModeChange = onGrammarModeChange,
-                    screenshotThumbnail = if (isPasswordField || isIncognitoMode) null
+                    // Header pill only in panel-only mode; with
+                    // keys shown the toolbar pill already shows
+                    // it (duplicate pill, device 2026-12-12).
+                    screenshotThumbnail = if (isPasswordField || isIncognitoMode ||
+                        grammarKeysOpen
+                    ) null
                         else recentScreenshotManager?.pendingScreenshot?.thumbnail,
                     onScreenshotTap = onScreenshotTap,
                     onScreenshotDismiss = { recentScreenshotManager?.dismiss() },

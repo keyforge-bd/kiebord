@@ -14,10 +14,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -167,7 +167,7 @@ fun GrammarPanelView(
     )
     val mutedFg = headerFg.copy(alpha = 0.65f)
 
-    val textBoxMaxHeight = if (keysOpen) 48.dp else 66.dp
+    val textBoxHeight = if (keysOpen) 48.dp else 66.dp
     val canCheck = !isSensitive && editedText.isNotBlank() && !checking
     val canClear = !checking && (editedText.isNotEmpty() || result != null)
     fun clearAll() {
@@ -227,9 +227,11 @@ fun GrammarPanelView(
     )
     val showApply = !isSensitive && result != null && result != editedText && resultFor == editedText
     // 14sp text boxes: full panel 3 lines (66dp), compact
-    // (keys shown) 2 lines (48dp), flexible below that so the
-    // fixed-height panel + reserved status line never squash
-    // the button row (device 2026-12-12).
+    // (keys shown) 2 lines (48dp), FIXED height. They used to
+    // be weight(1f, fill=false) sharing the column with the
+    // spacer, which shrank each box below its lines and
+    // clipped the text (device 2026-12-12); the spacer alone
+    // absorbs the slack now, buttons stay 44dp.
 
 
     @Composable
@@ -387,8 +389,11 @@ fun GrammarPanelView(
                     modifier = Modifier.size(24.dp)
                 )
             }
-            // Screenshot pill beside the Grammar icon in the header.
-            if (!isSensitive && screenshotThumbnail != null) {
+            // Screenshot pill beside the Grammar icon in the header,
+            // panel-only mode only: with keys shown the toolbar
+            // screenshot pill is already visible below, and both
+            // together duplicated it (device 2026-12-12).
+            if (!keysOpen && !isSensitive && screenshotThumbnail != null) {
                 Spacer(Modifier.width(8.dp))
                 Row(
                     modifier = Modifier
@@ -465,7 +470,7 @@ fun GrammarPanelView(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
         Column(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
         if (!keysOpen) {
@@ -480,8 +485,7 @@ fun GrammarPanelView(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f, fill = false)
-                .heightIn(max = textBoxMaxHeight)
+                .height(textBoxHeight)
                 .clip(RoundedCornerShape(12.dp))
                 .background(surfaceBg)
                 // Tap anywhere in the box places focus/cursor in
@@ -489,7 +493,7 @@ fun GrammarPanelView(
                 .clickable(enabled = !isSensitive) {
                     runCatching { textFocus.requestFocus() }
                 }
-                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
             if (isSensitive) {
                 Text(
@@ -562,11 +566,10 @@ fun GrammarPanelView(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f, fill = false)
-                .heightIn(max = textBoxMaxHeight)
+                .height(textBoxHeight)
                 .clip(RoundedCornerShape(12.dp))
                 .background(surfaceBg)
-                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
             Text(
                 text = if (isSensitive) {
