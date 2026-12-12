@@ -513,9 +513,9 @@ fun GrammarPanelView(
                     maxLines = 1
                 )
             }
-            // Clear in the bottom row (user 2026-12-12): wipes
-            // text, result and the 3-minute memory.
-            Box(
+            // Clear in the bottom row, full panel only — no
+            // Clear in compact (keys shown) (user 2026-12-12).
+            if (!keysOpen) Box(
                 modifier = Modifier
                     .weight(1f)
                     .height(44.dp)
