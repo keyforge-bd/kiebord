@@ -5,7 +5,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -334,10 +333,6 @@ class VoiceInputManager(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
         }
         currentIntent = intent
-        if (layoutLanguage.lowercase(Locale.ROOT) == "bn") {
-            logRecognitionSupport(intent)
-        }
-
         initAndStart(intent)
     }
 
@@ -345,50 +340,6 @@ class VoiceInputManager(private val context: Context) {
         0 -> "bn-BD"
         2 -> "bn"
         else -> "bn-IN"
-    }
-
-    /**
-     * Numbers-only diagnostic (next bug log): which Bangla
-     * locales the recognizer claims to support / have on
-     * device, so a still-failing BN session is diagnosable
-     * instead of another guess. No text, no audio.
-     */
-    private fun logRecognitionSupport(intent: Intent) {
-        if (Build.VERSION.SDK_INT < 33) return
-        try {
-            val recognizer = createSpeechRecognizer()
-            recognizer.checkRecognitionSupport(
-                intent,
-                { it.run() },
-                object : SpeechRecognizer.RecognitionSupportCallback {
-                    override fun onSupportResult(
-                        support: SpeechRecognizer.RecognitionSupport
-                    ) {
-                        val installed = support.installedOnDeviceLanguages
-                        val pending = support.pendingOnDeviceLanguages
-                        val supported = support.supportedOnDeviceLanguages
-                        val online = support.onlineLanguages
-                        fun bn(list: List<String>) =
-                            list.filter { it.startsWith("bn") }
-                        logVoice(
-                            "support installed=${bn(installed)} " +
-                                "pending=${bn(pending)} " +
-                                "supportedOnDevice=${bn(supported)} " +
-                                "online=${bn(online)} " +
-                                "onlineCount=${online.size}"
-                        )
-                        recognizer.destroy()
-                    }
-
-                    override fun onError(error: Int) {
-                        logVoice("support check error=$error")
-                        recognizer.destroy()
-                    }
-                }
-            )
-        } catch (e: Exception) {
-            logVoice("support check failed ${e.javaClass.simpleName}")
-        }
     }
 
     private fun initAndStart(intent: Intent) {
