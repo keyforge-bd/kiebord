@@ -253,4 +253,27 @@ class GrammarCheckerTest {
         // Capitalized names and known words untouched.
         assertEquals("Rahim is here", GrammarChecker.correct("Rahim is here", words))
     }
+
+    @Test
+    fun spellingPackLeavesContractionsAndRomanBanglaAlone() {
+        // Real-pack shapes: no contractions in the pack, and
+        // "donut"/"lemon" are the nearest neighbours that used
+        // to mangle correct text (bug hunt 2026-12-12).
+        val words = mapOf(
+            "know" to 170, "donut" to 88, "lemon" to 114,
+            "am" to 182, "ache" to 98, "echo" to 103, "tum" to 85
+        )
+        assertEquals(
+            "I don't know",
+            GrammarChecker.correct("i dont know", words)
+        )
+        assertEquals(
+            "Ami valo achi",
+            GrammarChecker.correct("ami valo achi", words)
+        )
+        assertEquals(
+            "Tumi kemon acho",
+            GrammarChecker.correct("tumi kemon acho", words)
+        )
+    }
 }

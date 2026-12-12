@@ -293,8 +293,17 @@ fun GrammarPanelView(
                 .clickable(enabled = canCheck) {
                     val text = editedText
                     if (!cloud) {
+                        // Same cap as cloud: unbounded paste ran
+                        // ~340 regex passes + pack scans with no
+                        // way to cancel, sticking "Checking..."
+                        // (bug hunt 2026-12-12).
+                        if (text.length > 4000) {
+                            status = "Text too long — check a shorter part"
+                            return@clickable
+                        }
                         checking = true
                         scope.launch {
+                          try {
                             val corrected = withContext(Dispatchers.Default) {
                                 // Bundled pack: installs offline on
                                 // first use, no download needed.
@@ -307,10 +316,7 @@ fun GrammarPanelView(
                             // belongs to the old text, discard it
                             // instead of resurrecting it over
                             // the edit (bug hunt 2026-12-12).
-                            if (editedText != text) {
-                                checking = false
-                                return@launch
-                            }
+                            if (editedText != text) return@launch
                             result = corrected
                             resultFor = text
                             resultProvider = "On-device"
@@ -319,7 +325,13 @@ fun GrammarPanelView(
                             } else {
                                 "Checked on-device"
                             }
+                          } catch (_: Exception) {
+                            status = "Check failed — try again"
+                          } finally {
+                            // Any failure used to leave checking=true
+                            // for the whole panel session.
                             checking = false
+                          }
                         }
                     } else {
                         checking = true
@@ -885,13 +897,14 @@ object GrammarSession {
             return suffixBase + transliterate(rawSuffix)
         }
         if (text.isEmpty()) return text
-        var from = text.length - 1
-        while (from > 0 &&
-            Character.getType(text[from]) in intArrayOf(
-                Character.NON_SPACING_MARK.toInt(),
-                Character.COMBINING_SPACING_MARK.toInt()
-            )
-        ) from--
+        // Grapheme boundary, like the translator delete: removing
+        // one UTF-16 unit split emoji surrogate pairs / ZWJ
+        // sequences and Apply inserted the broken half
+        // (bug hunt 2026-12-12).
+        val iterator = java.text.BreakIterator.getCharacterInstance()
+        iterator.setText(text)
+        var from = iterator.preceding(text.length)
+        if (from == java.text.BreakIterator.DONE) from = text.length - 1
         val updated = text.removeRange(from, text.length)
         suffixBase = updated
         return updated
@@ -901,7 +914,9 @@ object GrammarSession {
     fun deleteWord(): String {
         rawSuffix = ""
         val trimmed = text.trimEnd()
-        val cut = trimmed.lastIndexOf(' ')
+        // Newline/tab are word separators too: space-only search
+        // wiped the whole multi-line panel text on swipe-delete.
+        val cut = trimmed.lastIndexOfAny(charArrayOf(' ', '\n', '\t'))
         val updated = if (cut >= 0) trimmed.substring(0, cut + 1) else ""
         suffixBase = updated
         return updated

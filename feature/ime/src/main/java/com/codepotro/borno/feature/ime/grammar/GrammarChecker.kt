@@ -118,7 +118,25 @@ object GrammarChecker {
         return leading + result + trailing
     }
 
+    private val ROMAN_BANGLA_MARKERS = setOf(
+        "ami", "tumi", "apni", "amar", "tomar", "apnar", "valo", "bhalo",
+        "achi", "acho", "ache", "kemon", "hobe", "kore", "theke", "jonno",
+        "kintu", "ebong", "ekhon", "tokhon", "khub", "beshi", "jabo",
+        "jabe", "asbo", "asbe", "khabo", "khabe", "bolbo", "bolbe",
+        "dekhbo", "jani", "jano", "bujhlam", "thik", "na", "ki", "keno",
+        "kothay", "kokhon", "kivabe", "shob", "sob", "onek", "ektu",
+        "bhai", "apu", "dada", "mama", "chacha", "baba", "maa", "ma"
+    )
+
     private fun fixSpelling(text: String, wordFreq: Map<String, Int>): String {
+        // Roman Bangla must not be spelling-"corrected" into
+        // English nonsense ("ami valo achi" -> "Am val ache",
+        // "tumi kemon acho" -> "Tum lemon echo" with the real
+        // pack). Two or more roman-Bangla marker words means the
+        // text is Bangla: leave spelling alone, spacing and
+        // capitalization rules still run (bug hunt 2026-12-12).
+        val lowerWords = Regex("[a-z']+").findAll(text).map { it.value }.toList()
+        if (lowerWords.count { it in ROMAN_BANGLA_MARKERS } >= 2) return text
         // Length buckets + per-word memo: scanning all 80k pack
         // words for every unknown word made a paragraph check
         // take seconds (bug hunt 2026-12-12).
@@ -128,7 +146,11 @@ object GrammarChecker {
             val w = m.value
             val lower = w.lowercase()
             when {
-                w.length < 2 || w.any { it.isUpperCase() } -> w
+                // Apostrophe words are contractions/possessives:
+                // the pack has none, so "don't" -> "donut",
+                // "isn't" -> "init", "we've" -> "weave" (bug hunt
+                // 2026-12-12). Word fixes already made them right.
+                w.length < 2 || w.any { it.isUpperCase() } || '\'' in w -> w
                 lower in wordFreq -> w
                 else -> memo.getOrPut(lower) {
                     val maxDist = if (w.length <= 4) 1 else 2

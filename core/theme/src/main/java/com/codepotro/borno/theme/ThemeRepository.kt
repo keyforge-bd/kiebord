@@ -111,6 +111,24 @@ class ThemeRepository private constructor(private val context: Context) {
         return dest.takeIf { it.canonicalFile.parentFile == customThemesDir.canonicalFile }
     }
 
+    /**
+     * One theme id can exist as <id>.bornotheme, <id>.bornothemepack
+     * or a <id>/ package dir. Re-importing in a different format
+     * left the stale representation behind and loadCustomThemes
+     * (unsorted listFiles, last wins) could resurrect the OLD
+     * version on restart. After a successful import, remove the
+     * other representations (bug hunt 2026-12-12).
+     */
+    private fun removeOtherRepresentations(id: String, keepName: String) {
+        for (name in listOf("$id.bornotheme", "$id.bornothemepack", id)) {
+            if (name == keepName) continue
+            val f = safeThemeChild(name) ?: continue
+            try {
+                if (f.isDirectory) f.deleteRecursively() else if (f.exists()) f.delete()
+            } catch (_: Exception) {}
+        }
+    }
+
     private fun canonicalId(id: String): String {
         if (id == "dynamic_adaptive_light_keys") return DynamicKeyboardTheme.THEME_ADAPTIVE_ID
         return if (id.isNotEmpty() && id.all { it.isDigit() }) "borno_$id" else id
@@ -640,6 +658,7 @@ class ThemeRepository private constructor(private val context: Context) {
                     tmp.copyTo(file, overwrite = true)
                     tmp.delete()
                 }
+                removeOtherRepresentations(def.id, file.name)
                 if (richSpec != null) richThemes[def.id] = richSpec
                 customThemes[def.id] = def
                 val scheme = richSpec?.toKeyboardColorScheme() ?: def.toKeyboardColorScheme()
@@ -661,14 +680,24 @@ class ThemeRepository private constructor(private val context: Context) {
 
     fun importRichTheme(spec: KeyboardThemeSpec): ThemeOptionItem {
         val versionedSpec = spec.copy(schemaVersion = 2)
-        richThemes[versionedSpec.id] = versionedSpec
         // Store by theme id, not name+author: two designer themes
         // with the same name overwrote each other's file, and
         // deleting one deleted the survivor's file too.
         val file = requireNotNull(safeThemeChild("${versionedSpec.id}.bornothemepack")) {
             "Invalid theme id: ${versionedSpec.id}"
         }
-        file.writeText(json.encodeToString(KeyboardThemeSpec.serializer(), versionedSpec), Charsets.UTF_8)
+        // Temp + rename, maps committed only after the write:
+        // a truncating writeText + pre-committed maps left memory
+        // and disk disagreeing on disk-full/kill, destroying the
+        // previously working theme (bug hunt 2026-12-12).
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        tmp.writeText(json.encodeToString(KeyboardThemeSpec.serializer(), versionedSpec), Charsets.UTF_8)
+        if (!tmp.renameTo(file)) {
+            tmp.copyTo(file, overwrite = true)
+            tmp.delete()
+        }
+        removeOtherRepresentations(versionedSpec.id, file.name)
+        richThemes[versionedSpec.id] = versionedSpec
         // Remove the legacy name-based file when no other live theme
         // shares that name, or the stale copy reloads on restart.
         val legacyStem = versionedSpec.fileBaseName()
@@ -766,30 +795,50 @@ class ThemeRepository private constructor(private val context: Context) {
     fun importStagedTheme(themeId: String, stagingDir: File): Result<ThemeOptionItem> {
         return runCatching {
             val destDir = requireNotNull(safeThemeChild(themeId)) { "Invalid theme id: $themeId" }
-            if (destDir.exists()) destDir.deleteRecursively()
-            destDir.mkdirs()
-            stagingDir.copyRecursively(destDir, overwrite = true)
-            try { stagingDir.deleteRecursively() } catch (_: Exception) {}
+            // Copy + validate in a temp sibling FIRST: deleting the
+            // old theme before the copy/validation meant a failed
+            // import destroyed the previously working theme
+            // (bug hunt 2026-12-12).
+            val tmpDir = requireNotNull(
+                safeThemeChild("$themeId.importing-${System.currentTimeMillis()}")
+            ) { "Invalid theme id: $themeId" }
+            try {
+                if (tmpDir.exists()) tmpDir.deleteRecursively()
+                tmpDir.mkdirs()
+                stagingDir.copyRecursively(tmpDir, overwrite = true)
+                val spec = ThemeZipUtils.discoverAndNormalizeThemePackage(tmpDir, json)
+                val versionedSpec = spec.copy(schemaVersion = 2, id = themeId)
+                File(tmpDir, "theme.json").writeText(
+                    json.encodeToString(KeyboardThemeSpec.serializer(), versionedSpec),
+                    Charsets.UTF_8
+                )
+                // Validated: swap into place, then commit maps.
+                if (destDir.exists()) destDir.deleteRecursively()
+                if (!tmpDir.renameTo(destDir)) {
+                    destDir.mkdirs()
+                    tmpDir.copyRecursively(destDir, overwrite = true)
+                    tmpDir.deleteRecursively()
+                }
+                try { stagingDir.deleteRecursively() } catch (_: Exception) {}
+                removeOtherRepresentations(themeId, themeId)
+                richThemes[versionedSpec.id] = versionedSpec
+                val def = versionedSpec.toCustomThemeDef()
+                customThemes[versionedSpec.id] = def
+                val scheme = versionedSpec.toKeyboardColorScheme()
+                schemeCache[versionedSpec.id] = scheme
 
-            val spec = ThemeZipUtils.discoverAndNormalizeThemePackage(destDir, json)
-            val versionedSpec = spec.copy(schemaVersion = 2, id = themeId)
-            richThemes[versionedSpec.id] = versionedSpec
-            val def = versionedSpec.toCustomThemeDef()
-            customThemes[versionedSpec.id] = def
-            val scheme = versionedSpec.toKeyboardColorScheme()
-            schemeCache[versionedSpec.id] = scheme
-
-            val themeJsonFile = File(destDir, "theme.json")
-            themeJsonFile.writeText(json.encodeToString(KeyboardThemeSpec.serializer(), versionedSpec), Charsets.UTF_8)
-
-            ThemeOptionItem(
-                id = versionedSpec.id,
-                name = versionedSpec.name,
-                description = "Custom Borno theme (v2)",
-                scheme = scheme,
-                isCustom = true,
-                category = ThemeCategory.CUSTOM
-            )
+                ThemeOptionItem(
+                    id = versionedSpec.id,
+                    name = versionedSpec.name,
+                    description = "Custom Borno theme (v2)",
+                    scheme = scheme,
+                    isCustom = true,
+                    category = ThemeCategory.CUSTOM
+                )
+            } finally {
+                // Failed import: drop the temp copy, old theme intact.
+                try { if (tmpDir.exists()) tmpDir.deleteRecursively() } catch (_: Exception) {}
+            }
         }
     }
 

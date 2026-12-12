@@ -272,6 +272,11 @@ fun TranslateHeaderView(
     groqModel: String = "openai/gpt-oss-20b",
     isPasswordField: Boolean = false,
     isIncognitoMode: Boolean = false,
+    // Number/phone/datetime editor: service blocks composing and
+    // commit there like password fields, but the panel never knew,
+    // so cloud translation still sent the source text and Enter
+    // cleared it without inserting (bug hunt 2026-12-12).
+    isSensitiveEditor: Boolean = false,
     input: String,
     onInputChange: (String) -> Unit,
     confirmRequest: Int,
@@ -463,7 +468,7 @@ fun TranslateHeaderView(
     // after switching field must not land in the new editor (incl.
     // password/incognito, where composing is blocked entirely).
     val currentSession by rememberUpdatedState(sessionKey)
-    val sensitiveEditor = isPasswordField || isIncognitoMode
+    val sensitiveEditor = isPasswordField || isIncognitoMode || isSensitiveEditor
     val currentSensitive by rememberUpdatedState(sensitiveEditor)
     // Keyboard layout must match the source language (Bangla source = Bangla typing).
     // Auto: never force a layout switch — user types Bangla (Avro display
@@ -483,8 +488,8 @@ fun TranslateHeaderView(
     // Gemini/Groq request in Literal; Idiomatic keeps the cloud path.
     // cloudEngine (logo/padding) stays true in Literal so the logo tap
     // can still apply Idiomatic and regenerate — design unchanged.
-    val cloudEngine = (engine == "gemini" || engine == "groq" || engine == "auto") && !isPasswordField && !isIncognitoMode
-    val useGemini = cloudTranslationAllowed(engine, appliedMode, isPasswordField, isIncognitoMode)
+    val cloudEngine = (engine == "gemini" || engine == "groq" || engine == "auto") && !sensitiveEditor
+    val useGemini = cloudTranslationAllowed(engine, appliedMode, isPasswordField, isIncognitoMode, isSensitiveEditor)
     LaunchedEffect(input) { selection = null }
 
     val translator = remember(effectiveSource, effectiveTarget) {
@@ -610,7 +615,7 @@ fun TranslateHeaderView(
     // switch (or returning from Settings with a fixed key/model) left
     // the in-flight result discarded by the session guard below with
     // the indicator stuck on Working and no retry for the same text.
-    LaunchedEffect(input, effectiveSource, effectiveTarget, engine, appliedMode, regenCounter, isPasswordField, isIncognitoMode, sessionKey, geminiModel, groqModel) {
+    LaunchedEffect(input, effectiveSource, effectiveTarget, engine, appliedMode, regenCounter, isPasswordField, isIncognitoMode, isSensitiveEditor, sessionKey, geminiModel, groqModel) {
         val requestSession = sessionKey
         if (sensitiveEditor) {
             // No translation/composing into password/incognito.
@@ -1575,10 +1580,12 @@ internal fun cloudTranslationAllowed(
     engine: String,
     appliedMode: String,
     isPasswordField: Boolean,
-    isIncognitoMode: Boolean
+    isIncognitoMode: Boolean,
+    isSensitiveEditor: Boolean = false
 ): Boolean =
     (engine == "gemini" || engine == "groq" || engine == "auto") &&
-        appliedMode != "literal" && !isPasswordField && !isIncognitoMode
+        appliedMode != "literal" && !isPasswordField && !isIncognitoMode &&
+        !isSensitiveEditor
 
 /**
  * Gemini prompt per translation mode. Idiomatic (bhabanubad) must clearly

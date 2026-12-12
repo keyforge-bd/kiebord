@@ -44,6 +44,8 @@ class GeminiPromptModeTest {
         assertFalse(cloudTranslationAllowed("mlkit", "idiomatic", false, false))
         assertFalse(cloudTranslationAllowed("auto", "idiomatic", true, false))
         assertFalse(cloudTranslationAllowed("auto", "idiomatic", false, true))
+        // Number/phone/datetime editor: no cloud either.
+        assertFalse(cloudTranslationAllowed("auto", "idiomatic", false, false, true))
     }
 
     @Test

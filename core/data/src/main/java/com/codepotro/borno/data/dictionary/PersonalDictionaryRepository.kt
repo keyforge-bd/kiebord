@@ -475,6 +475,27 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
         val list = mutableListOf<PersonalDictionaryEntry>()
 
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            // Deeply nested JSON ([[[[... within the size cap)
+            // recurses in the decoder and StackOverflowError is
+            // not an Exception, so it crashed the app on import
+            // (bug hunt 2026-12-12). Reject absurd nesting first,
+            // ignoring brackets inside strings.
+            var depth = 0
+            var inString = false
+            var escaped = false
+            for (c in trimmed) {
+                when {
+                    escaped -> escaped = false
+                    inString && c == '\\' -> escaped = true
+                    c == '"' -> inString = !inString
+                    !inString && (c == '[' || c == '{') -> {
+                        if (++depth > 64) {
+                            throw IllegalArgumentException("Dictionary file nested too deeply")
+                        }
+                    }
+                    !inString && (c == ']' || c == '}') -> depth--
+                }
+            }
             // Typed decode materialises every entry before the
             // post-parse cap can run (~1M tiny objects in 20MB).
             // Each real entry carries a "word" key; count first.

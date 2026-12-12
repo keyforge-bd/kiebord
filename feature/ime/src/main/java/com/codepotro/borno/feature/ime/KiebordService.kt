@@ -1427,11 +1427,33 @@ class KiebordService : InputMethodService() {
                         if (shiftState == ShiftState.ONE_SHOT) shiftState = ShiftState.UNSHIFTED
                     },
                     isPasswordField = InputModeResolver.isPasswordField(currentEditorInfoState),
+                    isSensitiveEditor = isSensitiveOrNumberEditor(),
                     emojiFontPath = preferencesState.emojiFontPath,
                     keyGapScale = if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) preferencesState.keyGapScaleLandscape else preferencesState.keyGapScalePortrait,
                     rowHeightScale = if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) preferencesState.rowHeightScaleLandscape else preferencesState.rowHeightScalePortrait,
                     onRequestTypedText = {
-                        try { currentInputConnection?.getTextBeforeCursor(500, 0)?.toString() ?: "" } catch (_: Exception) { "" }
+                        // Grammar capture: ask for one extra char so
+                        // truncation is detectable. A raw last-500
+                        // started mid-word/mid-sentence and Apply
+                        // rewrote that fragment (spurious capital,
+                        // "fixed" partial word) 500 chars back
+                        // (bug hunt 2026-12-12). Drop the partial
+                        // first word when truncated; Apply's exact
+                        // suffix check still guards the replace.
+                        try {
+                            val raw = currentInputConnection
+                                ?.getTextBeforeCursor(501, 0)?.toString() ?: ""
+                            if (raw.length <= 500) raw else {
+                                val boundary = raw.indexOfFirst { it.isWhitespace() }
+                                val trimmed = if (boundary in 0..200) {
+                                    raw.substring(boundary + 1)
+                                } else raw.substring(1)
+                                // Never start on a lone low surrogate.
+                                if (trimmed.firstOrNull()?.isLowSurrogate() == true) {
+                                    trimmed.substring(1)
+                                } else trimmed
+                            }
+                        } catch (_: Exception) { "" }
                     },
                     onInsertText = { text ->
                         // Translator insert must never land in a
@@ -3521,7 +3543,11 @@ class KiebordService : InputMethodService() {
         if (::voiceInputManager.isInitialized) {
             voiceInputManager.stop()
         }
-        voiceSessionTracker.reset()
+        // stop() -> onSpeechDismissed flushes the Gemini revision
+        // and keeps tracking while one is pending; resetting here
+        // unconditionally killed that revision on keyboard hide
+        // (mic-tap-off worked, hide did not; bug hunt 2026-12-12).
+        if (pendingGeminiRevisions == 0) voiceSessionTracker.reset()
         lastGestureCommittedWord = ""
         isGestureAlternativeActive = false
         lastSpaceTapTime = 0L

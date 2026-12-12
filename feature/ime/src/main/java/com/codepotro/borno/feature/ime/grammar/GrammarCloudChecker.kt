@@ -196,6 +196,14 @@ class GrammarCloudChecker(private val context: Context) {
             clean = clean.substring(1, clean.lastIndex).trim()
         }
         if (clean.isEmpty()) return null
+        // Truncated (MAX_TOKENS) or refusal replies are far
+        // SHORTER than the source; accepting one let Apply
+        // replace the whole text with a fragment. A real
+        // correction never halves the text (bug hunt 2026-12-12).
+        val sourceTrimmed = source.trim()
+        if (sourceTrimmed.length > 40 && clean.length * 2 < sourceTrimmed.length) {
+            return null
+        }
         val maxLength = maxOf(source.length * 3, source.length + 200)
         if (clean.length > maxLength || clean.length > MAX_CHARS) return null
         return clean

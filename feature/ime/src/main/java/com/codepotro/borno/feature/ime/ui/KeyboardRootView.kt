@@ -428,6 +428,9 @@ fun KeyboardRootView(
     suggestionChoiceFor: (String) -> String? = { null },
     onConsumeOneShotShift: () -> Unit = {},
     isPasswordField: Boolean = false,
+    // Number/phone/datetime editor (service-computed): translator
+    // and grammar must treat it like a password field.
+    isSensitiveEditor: Boolean = false,
     emojiFontPath: String = "",
     keyGapScale: Float = 0.5f,
     rowHeightScale: Float = 1.0f,
@@ -1737,7 +1740,7 @@ fun KeyboardRootView(
             // Keyboard hidden/finished: default translator must not come
             // back (fresh normal keyboard). With "Keep Translator Open"
             // on, translator + its text return as they were.
-            if (isPasswordField || isIncognitoMode) {
+            if (isPasswordField || isIncognitoMode || isSensitiveEditor) {
                 // New editor is sensitive: translator must not stay
                 // open over it or re-send composing text into it.
                 // Close WITHOUT committing; source state is kept so
@@ -1970,7 +1973,7 @@ fun KeyboardRootView(
                     // before cursor for the panel. Nothing is sent
                     // anywhere until Check is tapped in the panel;
                     // general typing is never auto-sent to cloud.
-                    grammarSourceText = if (isPasswordField || isIncognitoMode) "" else onRequestTypedText()
+                    grammarSourceText = if (isPasswordField || isIncognitoMode || isSensitiveEditor) "" else onRequestTypedText()
                     closeOtherSurfaces(KeyboardSurface.GRAMMAR)
                     grammarKeysOpen = false
                     isGrammarOpen = true
@@ -2427,6 +2430,7 @@ fun KeyboardRootView(
                     groqModel = translatorGroqModel,
                     isPasswordField = isPasswordField,
                     isIncognitoMode = isIncognitoMode,
+                    isSensitiveEditor = isSensitiveEditor,
                     input = translateInput,
                     onInputChange = { voiceSegmentStart = -1; voiceSegmentLength = 0; translateRawInput = it; translateCursorRaw = it.length; refreshTranslateInput() },
                     cursorIndex = translateCursorDisplay,

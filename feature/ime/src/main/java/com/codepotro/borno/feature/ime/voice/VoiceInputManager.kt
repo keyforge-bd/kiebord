@@ -718,6 +718,14 @@ class VoiceInputManager(private val context: Context) {
         if (!isListeningActive && _state.value is VoiceInputState.Idle && speechRecognizer == null) return
         isListeningActive = false
         activeSessionId++
+        // Mic off must finalize the on-screen partial like every
+        // other utterance end (watchdog/error/empty final):
+        // dropping it left the fragment unpunctuated, out of the
+        // session segments and out of the Gemini flush, and the
+        // next dictation glued onto it (bug hunt 2026-12-12).
+        // The service handler still drops it if the editor
+        // changed, so editor-switch stops stay safe.
+        val pendingPartial = lastEmittedPartial
         lastEmittedPartial = ""
         flushToneDiagnostic("stop", onlyIfActivity = true)
         cancelPendingCallbacks()
@@ -729,6 +737,9 @@ class VoiceInputManager(private val context: Context) {
                 speechRecognizer = null
             } catch (_: Exception) {}
             _state.value = VoiceInputState.Idle
+            if (pendingPartial.isNotBlank()) {
+                onFinalResult?.invoke(pendingPartial)
+            }
             onSpeechDismissed?.invoke()
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {

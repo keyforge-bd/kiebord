@@ -730,7 +730,20 @@ class SandboxedClipboardManager internal constructor(
 
     private fun writeClipsToFileDirect(snapshotIn: List<ClipboardEntry>) {
         // Sensitive + OTP entries are session-only: never plaintext file.
+        // Total budget too: add/pin only capped per-clip chars and
+        // pin count, so legal use (200 pinned x 100k) wrote a file
+        // over the 20MB load cap and the WHOLE history quarantined
+        // empty on restart. Never write a file load will reject:
+        // keep newest entries within the import char budget
+        // (bug hunt 2026-12-12).
+        var budget = MAX_IMPORT_TOTAL_CHARS
         val snapshot = snapshotIn.filter { !it.isSensitive && !it.isOtp }
+            .filter { entry ->
+                if (entry.text.length <= budget) {
+                    budget -= entry.text.length
+                    true
+                } else false
+            }
         try {
             val sb = StringBuilder()
             sb.append("[\n")
