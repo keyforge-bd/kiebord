@@ -110,7 +110,7 @@ check("compact hides Your-text label so 248dp fits with status slot",
 check("compact when keys shown: A logo removed from header",
       "if (!keysOpen)" in panel)
 check("compact panel height with keys (158dp, no bottom row)",
-      "else 165.dp" in root)
+      "else 158.dp" in root)
 check("header gaps reduced BOTH modes (top 4dp, header 34dp, chip 5dp, gaps 5/6dp)",
       "bottom = if (keysOpen) 2.dp else 8.dp" in panel
       and ".height(34.dp)" in panel
@@ -155,7 +155,7 @@ check("compact Check/Apply at right side of boxes, no bottom row",
       and "if (!keysOpen) Row(" in panel)
 check("compact status bottom-left, NO spacer gap above toolbar",
       "if (keysOpen) Spacer(Modifier.weight(1f))" not in panel
-      and "else 165.dp" in root)
+      and "else 158.dp" in root)
 check("underline wrong words + tap shows suggestion in status slot",
       "GrammarChecker.changes(editedText, corrected)" in panel
       and "TextDecoration.Underline" in panel
@@ -168,7 +168,7 @@ check("Apply ALWAYS after Check, even no-changes (resultFor gate only)",
 check("full Apply splits bottom row equally, height fixed 44dp",
       "if (showApply) ApplyButton(Modifier.weight(1f))" in panel
       and "Modifier.fillMaxWidth().height(44.dp)" in panel
-      and "committedKeyboardHeight else 165.dp" in root)
+      and "committedKeyboardHeight else 158.dp" in root)
 check("screenshot pill preview bigger (grammar 48x28dp thumb/32dp pill, toolbar pillHeight-4)",
       "Modifier.width(48.dp).height(28.dp)" in panel
       and ".height(32.dp)" in panel
