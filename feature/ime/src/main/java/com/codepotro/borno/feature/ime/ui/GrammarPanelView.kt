@@ -369,6 +369,34 @@ fun GrammarPanelView(
             modifier = Modifier.fillMaxWidth().height(44.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Clear/New (user 2026-12-12): wipes text, result and
+            // the 3-minute memory so a fresh check can start.
+            val canClear = !checking &&
+                (editedText.isNotEmpty() || result != null)
+            Box(
+                modifier = Modifier
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(surfaceBg)
+                    .clickable(enabled = canClear) {
+                        editedText = ""
+                        result = null
+                        resultProvider = ""
+                        status = ""
+                        GrammarSession.clear()
+                    }
+                    .padding(horizontal = 18.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Clear",
+                    color = if (canClear) surfaceFg else surfaceFg.copy(alpha = 0.5f),
+                    fontFamily = fontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    maxLines = 1
+                )
+            }
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -503,6 +531,14 @@ internal object GrammarSession {
 
     fun fresh(): Boolean =
         savedAt != 0L && System.currentTimeMillis() - savedAt < TTL_MS
+
+    fun clear() {
+        text = ""
+        result = null
+        provider = ""
+        status = ""
+        savedAt = 0L
+    }
 
     fun save(text: String, result: String?, provider: String, status: String) {
         this.text = text
