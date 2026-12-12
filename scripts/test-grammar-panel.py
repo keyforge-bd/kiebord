@@ -109,14 +109,14 @@ check("compact hides Your-text label so 248dp fits with status slot",
       "if (!keysOpen) {" in panel)
 check("compact when keys shown: A logo removed from header",
       "if (!keysOpen)" in panel)
-check("compact panel height with keys (165dp, no bottom row)",
+check("compact panel height with keys (158dp, no bottom row)",
       "else 165.dp" in root)
 check("header gaps reduced BOTH modes (top 4dp, header 34dp, chip 5dp, gaps 5/6dp)",
       "bottom = if (keysOpen) 2.dp else 8.dp" in panel
       and ".height(34.dp)" in panel
       and "vertical = 5.dp" in panel
-      and "Arrangement.spacedBy(5.dp)" in panel
-      and "if (keysOpen) 4.dp else 6.dp" in panel)
+      and "if (keysOpen) 2.dp else 5.dp" in panel
+      and "if (keysOpen) 2.dp else 6.dp" in panel)
 check("screenshot pill NOT duplicated (header full-only, toolbar with keys)",
       "!keysOpen && !isSensitive && screenshotThumbnail != null" in panel
       and "grammarEffectiveKeysOpen" in root.split("screenshotThumbnail = if")[1][:200])

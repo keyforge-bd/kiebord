@@ -409,10 +409,16 @@ fun GrammarPanelView(
             // KeyboardRootView so no slack reappears above the
             // status line; full height stays keyboard height.
             .padding(
-                start = 12.dp, end = 12.dp, top = 4.dp,
+                start = 12.dp, end = 12.dp,
+                top = if (keysOpen) 2.dp else 4.dp,
                 bottom = if (keysOpen) 2.dp else 8.dp
             ),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+        // Compact: every gap 2dp - header/box, box/box,
+        // box/suggestion-status, status/toolbar (user
+        // 2026-12-12). Full keeps the roomier spacing.
+        verticalArrangement = Arrangement.spacedBy(
+            if (keysOpen) 2.dp else 5.dp
+        )
     ) {
         // Header: back + Grammar + segmented On-device|Cloud right.
         Row(
@@ -534,7 +540,7 @@ fun GrammarPanelView(
         Column(
             modifier = Modifier.weight(1f).fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(
-                if (keysOpen) 4.dp else 6.dp
+                if (keysOpen) 2.dp else 6.dp
             )
         ) {
         if (!keysOpen) {
