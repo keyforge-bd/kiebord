@@ -293,11 +293,9 @@ class VoiceInputManager(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
-            // Force the requested language: without this Google
-            // may silently recognise in the device language and
-            // return nothing usable for Bangla dictation.
-            putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, true)
-            putExtra("android.speech.extra.DICTATION_MODE", true)
+            // No EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE: strict
+            // mode made bn-BD sessions die with ERROR_NETWORK
+            // and no text (device log 2026-12-12).
             // Longer silence tolerance so a thinking pause does
             // not end the session every few seconds (recognizers
             // may ignore these; the restart policy is the guard).
@@ -309,10 +307,8 @@ class VoiceInputManager(private val context: Context) {
                 RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
                 2500L
             )
-            putExtra(
-                RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
-                10000L
-            )
+            // No MINIMUM_LENGTH: 10s held EN partials back so
+            // live text appeared late (user 2026-12-12).
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
         }
         currentIntent = intent
@@ -523,10 +519,6 @@ class VoiceInputManager(private val context: Context) {
                     currentIntent?.apply {
                         putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-IN")
                         putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-IN")
-                        putExtra(
-                            RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE,
-                            true
-                        )
                     }
                     logVoice("locale fallback bn-BD -> bn-IN")
                 }
@@ -585,6 +577,7 @@ class VoiceInputManager(private val context: Context) {
                     // session would restart forever, cap never reached.
                     // Only a final result (onResults) resets it.
                     lastEmittedPartial = text
+                    logVoice("partial chars=${text.length}")
                     armWatchdog(sessionId, WATCHDOG_SPEECH_MS)
                     setListening("Listening...")
                     onPartialResult?.invoke(text)

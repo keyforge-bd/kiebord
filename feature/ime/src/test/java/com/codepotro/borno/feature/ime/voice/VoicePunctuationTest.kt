@@ -1208,6 +1208,13 @@ class VoicePunctuationTest {
                 VoiceRestartPolicy.ERROR_AUDIO, 5
             )
         )
+        // bn-BD ERROR_NETWORK loop with EN working = unsupported
+        // locale symptom: fall back immediately.
+        assertTrue(
+            VoiceRestartPolicy.shouldFallbackBanglaLocale(
+                VoiceRestartPolicy.ERROR_NETWORK, 0
+            )
+        )
     }
 
     // Gemini voice mode (2026-12-11): fallback first, async

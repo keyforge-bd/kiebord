@@ -140,6 +140,14 @@ internal object VoiceRestartPolicy {
     ): Boolean =
         error == ERROR_LANGUAGE_NOT_SUPPORTED ||
             error == ERROR_LANGUAGE_UNAVAILABLE ||
+            // Device log 2026-12-12: bn-BD sessions ended in
+            // ERROR_NETWORK 14x with zero BN finals while EN
+            // finals worked on the same network — the network
+            // error is the unsupported-locale symptom here, not
+            // connectivity. Fall back at once instead of looping.
+            error == ERROR_NETWORK ||
+            error == ERROR_NETWORK_TIMEOUT ||
+            error == ERROR_SERVER ||
             ((error == ERROR_NO_MATCH ||
                 error == ERROR_SPEECH_TIMEOUT ||
                 error == ERROR_CLIENT) &&
