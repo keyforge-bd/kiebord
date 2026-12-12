@@ -1658,6 +1658,10 @@ fun KeyboardRootView(
             isEmojiSearchOpen = false
             emojiSearchQuery = ""
             isTextEditOpen = false
+            // Keyboard off/on: Grammar panel returns to keys like
+            // other panels (user 2026-12-12); its text/result stay
+            // in the panel's 3-minute memory, not on screen.
+            isGrammarOpen = false
             isClipboardOpen = false
             isResizerOpen = false
             isSuggestionsExpanded = false

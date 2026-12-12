@@ -3,6 +3,11 @@ package com.codepotro.borno.feature.ime.ui
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,8 +44,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -134,6 +143,47 @@ fun GrammarPanelView(
     val mutedFg = headerFg.copy(alpha = 0.65f)
 
     val canCheck = !isSensitive && editedText.isNotBlank() && !checking
+    val canClear = !checking && (editedText.isNotEmpty() || result != null)
+    fun clearAll() {
+        editedText = ""
+        result = null
+        resultProvider = ""
+        status = ""
+        GrammarSession.clear()
+    }
+    // Blinking cursor (user 2026-12-12): the field takes focus on
+    // open/tap and the cursor brush blinks like a normal editor.
+    val textFocus = remember { FocusRequester() }
+    var fieldValue by remember(sourceText) {
+        mutableStateOf(
+            TextFieldValue(editedText, TextRange(editedText.length))
+        )
+    }
+    LaunchedEffect(Unit) {
+        if (!isSensitive) runCatching { textFocus.requestFocus() }
+    }
+    // Clear (or any external reset) empties the field + cursor too.
+    LaunchedEffect(editedText) {
+        if (editedText.isEmpty() && fieldValue.text.isNotEmpty()) {
+            fieldValue = TextFieldValue("", TextRange(0))
+        }
+    }
+    val cursorTransition = rememberInfiniteTransition(label = "grammarCursor")
+    val cursorAlpha by cursorTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = keyframes {
+                durationMillis = 1060
+                1f at 0
+                1f at 529
+                0f at 530
+                0f at 1059
+            },
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "grammarCursorAlpha"
+    )
     val showApply = !isSensitive && result != null && result != editedText
     // 14sp text, 4 lines visible in both boxes (user 2026-12-12).
     val textBoxHeight = 92.dp
@@ -208,6 +258,27 @@ fun GrammarPanelView(
                         )
                     }
                 }
+            }
+            Spacer(Modifier.width(8.dp))
+            // Clear/New right of the segmented control (user
+            // 2026-12-12): wipes text, result and 3-min memory.
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(surfaceBg)
+                    .clickable(enabled = canClear) { clearAll() }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Clear",
+                    color = if (canClear) surfaceFg else surfaceFg.copy(alpha = 0.5f),
+                    fontFamily = fontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
 
@@ -287,11 +358,14 @@ fun GrammarPanelView(
                 )
             } else {
                 BasicTextField(
-                    value = editedText,
+                    value = fieldValue,
                     onValueChange = {
-                        editedText = it
-                        result = null
-                        status = ""
+                        fieldValue = it
+                        if (it.text != editedText) {
+                            editedText = it.text
+                            result = null
+                            status = ""
+                        }
                     },
                     textStyle = TextStyle(
                         color = surfaceFg,
@@ -299,9 +373,10 @@ fun GrammarPanelView(
                         fontSize = 14.sp,
                         lineHeight = 18.sp
                     ),
-                    cursorBrush = SolidColor(accentBg),
+                    cursorBrush = SolidColor(accentBg.copy(alpha = cursorAlpha)),
                     modifier = Modifier
                         .fillMaxSize()
+                        .focusRequester(textFocus)
                         .verticalScroll(rememberScrollState()),
                     decorationBox = { inner ->
                         if (editedText.isEmpty()) {
@@ -369,34 +444,6 @@ fun GrammarPanelView(
             modifier = Modifier.fillMaxWidth().height(44.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Clear/New (user 2026-12-12): wipes text, result and
-            // the 3-minute memory so a fresh check can start.
-            val canClear = !checking &&
-                (editedText.isNotEmpty() || result != null)
-            Box(
-                modifier = Modifier
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(surfaceBg)
-                    .clickable(enabled = canClear) {
-                        editedText = ""
-                        result = null
-                        resultProvider = ""
-                        status = ""
-                        GrammarSession.clear()
-                    }
-                    .padding(horizontal = 18.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Clear",
-                    color = if (canClear) surfaceFg else surfaceFg.copy(alpha = 0.5f),
-                    fontFamily = fontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp,
-                    maxLines = 1
-                )
-            }
             Box(
                 modifier = Modifier
                     .weight(1f)
