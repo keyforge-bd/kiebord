@@ -1686,6 +1686,7 @@ class KiebordService : InputMethodService() {
 
     override fun onWindowShown() {
         super.onWindowShown()
+        clipboardManager.reloadAfterUnlockIfNeeded()
         clipboardManager.onInputViewShown()
         enforceOpaqueNoDimWindow()
         // Update notification check also from keyboard show (the app
@@ -2959,7 +2960,11 @@ class KiebordService : InputMethodService() {
         val editorKey = info?.let {
             "${it.packageName}|${it.fieldId}|${it.inputType}"
         }
-        if (editorKey != historyEditorKey ||
+        // restarting=true can be a field switch inside one WebView
+        // (same package, fieldId -1, same inputType -> same key, and
+        // no onFinishInput), so history must not survive it either:
+        // undo could delete/insert matching text in the wrong field.
+        if (restarting || editorKey != historyEditorKey ||
             InputModeResolver.isPasswordField(info) ||
             InputModeResolver.isIncognitoMode(info)
         ) {
@@ -4067,7 +4072,7 @@ class KiebordService : InputMethodService() {
                 val editorInfo = currentEditorInfoState ?: currentInputEditorInfo
                 val isPass = InputModeResolver.isPasswordField(editorInfo)
                 val isDirect = isPass || PredefinedLayouts.isNumberLayout(activeLayout.id) ||
-                        (InputModeResolver.isDirectCommit(editorInfo) && !isTransliterationLayout())
+                        InputModeResolver.isDirectCommit(editorInfo)
 
                 if (isDirect) {
                     composingBuffer.clear()
@@ -4335,8 +4340,11 @@ class KiebordService : InputMethodService() {
                     return
                 }
 
-                if (!isPass && isTransliterationLayout() && getTransliterationManager().handleDelete()) {
-                    if (!isDirect) updateSuggestions() else activeSuggestions = emptyList()
+                // Direct-commit editors (TYPE_NULL/terminal/non-text)
+                // must receive DEL itself; the transliteration buffer
+                // must not eat it.
+                if (!isDirect && isTransliterationLayout() && getTransliterationManager().handleDelete()) {
+                    updateSuggestions()
                     return
                 }
 
@@ -4487,7 +4495,7 @@ class KiebordService : InputMethodService() {
                 val editorInfo = currentEditorInfoState ?: currentInputEditorInfo
                 val isPass = InputModeResolver.isPasswordField(editorInfo)
                 val isDirect = isPass || PredefinedLayouts.isNumberLayout(activeLayout.id) ||
-                        (InputModeResolver.isDirectCommit(editorInfo) && !(isTransliterationLayout() && getTransliterationManager().isComposing))
+                        InputModeResolver.isDirectCommit(editorInfo)
 
                 if (isDirect) {
                     composingBuffer.clear()
@@ -4774,7 +4782,7 @@ class KiebordService : InputMethodService() {
         val editorInfo = currentEditorInfoState ?: currentInputEditorInfo
         val isPass = InputModeResolver.isPasswordField(editorInfo)
         val isDirect = isPass || PredefinedLayouts.isNumberLayout(activeLayout.id) ||
-                (InputModeResolver.isDirectCommit(editorInfo) && !isTransliterationLayout())
+                InputModeResolver.isDirectCommit(editorInfo)
         if (isDirect) {
             finishComposing()
             try {
@@ -5846,10 +5854,18 @@ class KiebordService : InputMethodService() {
                 }
                 val selected = ic.getSelectedText(0)?.toString()
                 if (!selected.isNullOrEmpty()) {
-                    clipboardManager.addClip(selected)
+                    val copiedEntry = clipboardManager.addClip(selected)
                     try {
                         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("text", selected))
+                        cm?.setPrimaryClip(ClipData.newPlainText("text", selected).apply {
+                            // OTP/API-key: flag sensitive or Android's
+                            // clipboard preview shows the full secret.
+                            if (copiedEntry?.isSensitive == true || copiedEntry?.isOtp == true) {
+                                description.extras = android.os.PersistableBundle().apply {
+                                    putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                }
+                            }
+                        })
                     } catch (_: Exception) {}
                     ic.performContextMenuAction(android.R.id.cut)
                 } else {
@@ -5858,10 +5874,18 @@ class KiebordService : InputMethodService() {
                     val after = ic.getTextAfterCursor(100000, 0)?.toString() ?: ""
                     val fullText = before + after
                     if (fullText.isNotEmpty()) {
-                        clipboardManager.addClip(fullText)
+                        val copiedEntry = clipboardManager.addClip(fullText)
                         try {
                             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(ClipData.newPlainText("text", fullText))
+                            cm?.setPrimaryClip(ClipData.newPlainText("text", fullText).apply {
+                            // OTP/API-key: flag sensitive or Android's
+                            // clipboard preview shows the full secret.
+                            if (copiedEntry?.isSensitive == true || copiedEntry?.isOtp == true) {
+                                description.extras = android.os.PersistableBundle().apply {
+                                    putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                }
+                            }
+                        })
                         } catch (_: Exception) {}
                         ic.performContextMenuAction(android.R.id.selectAll)
                         ic.performContextMenuAction(android.R.id.cut)
@@ -5883,10 +5907,18 @@ class KiebordService : InputMethodService() {
                 }
                 val selected = ic.getSelectedText(0)?.toString()
                 if (!selected.isNullOrEmpty()) {
-                    clipboardManager.addClip(selected)
+                    val copiedEntry = clipboardManager.addClip(selected)
                     try {
                         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("text", selected))
+                        cm?.setPrimaryClip(ClipData.newPlainText("text", selected).apply {
+                            // OTP/API-key: flag sensitive or Android's
+                            // clipboard preview shows the full secret.
+                            if (copiedEntry?.isSensitive == true || copiedEntry?.isOtp == true) {
+                                description.extras = android.os.PersistableBundle().apply {
+                                    putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                }
+                            }
+                        })
                     } catch (_: Exception) {}
                     ic.performContextMenuAction(android.R.id.copy)
                 } else {
@@ -5896,10 +5928,18 @@ class KiebordService : InputMethodService() {
                     val fullText = before + after
                     if (fullText.isNotEmpty()) {
                         val originalCursor = before.length
-                        clipboardManager.addClip(fullText)
+                        val copiedEntry = clipboardManager.addClip(fullText)
                         try {
                             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(ClipData.newPlainText("text", fullText))
+                            cm?.setPrimaryClip(ClipData.newPlainText("text", fullText).apply {
+                            // OTP/API-key: flag sensitive or Android's
+                            // clipboard preview shows the full secret.
+                            if (copiedEntry?.isSensitive == true || copiedEntry?.isOtp == true) {
+                                description.extras = android.os.PersistableBundle().apply {
+                                    putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                }
+                            }
+                        })
                         } catch (_: Exception) {}
                         ic.performContextMenuAction(android.R.id.selectAll)
                         ic.performContextMenuAction(android.R.id.copy)

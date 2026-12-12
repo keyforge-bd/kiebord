@@ -207,8 +207,12 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
         language: String = PersonalDictionaryEntry.LANG_ALL,
         existingId: String? = null
     ): PersonalDictionaryEntry {
-        val cleanWord = PersonalDictionaryEntry.normalizeWord(word)
+        // Cap at write time to the same limits load enforces:
+        // an over-long phrase used to save fine, then vanish on
+        // restart when load dropped it.
+        val cleanWord = PersonalDictionaryEntry.normalizeWord(word).take(MAX_WORD_CHARS)
         val cleanShortcut = PersonalDictionaryEntry.normalizeShortcut(shortcut)
+            ?.takeIf { it.length <= MAX_SHORTCUT_CHARS }
         val cleanLang = language.lowercase().trim().ifEmpty { PersonalDictionaryEntry.LANG_ALL }
 
         val id = existingId ?: java.util.UUID.randomUUID().toString()
@@ -235,8 +239,9 @@ class PersonalDictionaryRepository internal constructor(private val baseDir: Fil
      * Updates an existing entry directly.
      */
     fun update(entry: PersonalDictionaryEntry) {
-        val cleanWord = PersonalDictionaryEntry.normalizeWord(entry.word)
+        val cleanWord = PersonalDictionaryEntry.normalizeWord(entry.word).take(MAX_WORD_CHARS)
         val cleanShortcut = PersonalDictionaryEntry.normalizeShortcut(entry.shortcut)
+            ?.takeIf { it.length <= MAX_SHORTCUT_CHARS }
         val cleanLang = entry.language.lowercase().trim().ifEmpty { PersonalDictionaryEntry.LANG_ALL }
 
         val normalized = entry.copy(

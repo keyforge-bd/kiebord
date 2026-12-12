@@ -270,6 +270,21 @@ object ThemeZipUtils {
         val relFile = File(rootDir, path)
         if (relFile.exists() && insideRoot(relFile)) return relFile.absolutePath
 
+        // Backup-restore / device transfer: theme.json can carry an
+        // absolute path from the old install (e.g. /data/user/10/...)
+        // while the asset itself was restored into this theme folder.
+        // Fall back to the basename inside the folder (still confined
+        // to rootDir) instead of dropping wallpaper/font/icons.
+        val baseName = File(path).name
+        if (baseName.isNotBlank() && baseName != path) {
+            val baseFile = File(rootDir, baseName)
+            if (baseFile.exists() && insideRoot(baseFile)) return baseFile.absolutePath
+            for (sub in listOf("fonts", "icons", "images", "assets")) {
+                val subFile = File(File(rootDir, sub), baseName)
+                if (subFile.exists() && insideRoot(subFile)) return subFile.absolutePath
+            }
+        }
+
         // Check if inside fonts/ or icons/ or images/
         val subDirs = listOf("fonts", "icons", "images", "assets")
         for (sub in subDirs) {

@@ -360,6 +360,16 @@ class PersonalDictionaryRepositoryTest {
     }
 
     @Test
+    fun testOverLongPhraseCappedAtAddNotDroppedOnLoad() {
+        // Manual add had no cap while load drops >2000 chars:
+        // "Word added" then the entry vanished on restart.
+        val repo = PersonalDictionaryRepository(tempFolder.root)
+        val entry = repo.addOrUpdate(word = "x".repeat(2500), shortcut = "y".repeat(200))
+        assertEquals(2000, entry.word.length)
+        assertEquals(null, entry.shortcut)
+    }
+
+    @Test
     fun testImportRejectsTooManyEntries() = runBlocking {
         val repo = PersonalDictionaryRepository(tempFolder.root)
         val tsv = (1..20_001).joinToString("\n") { "word$it\ts$it\ten" }

@@ -301,7 +301,7 @@ fun PersonalDictionaryScreen(
 
                         OutlinedTextField(
                             value = phraseText,
-                            onValueChange = { phraseText = it },
+                            onValueChange = { phraseText = it.take(2000) },
                             modifier = Modifier.fillMaxWidth(),
                             label = { Text("Phrase") },
                             placeholder = { Text("e.g., আসসালামু আলাইকুম or Hello", color = colors.textSecondary, fontSize = 13.sp) },
@@ -362,7 +362,7 @@ fun PersonalDictionaryScreen(
                         OutlinedTextField(
                             value = shortcutText,
                             onValueChange = {
-                                shortcutText = it
+                                shortcutText = it.take(128)
                                 if (highlightShortcut) highlightShortcut = false
                             },
                             modifier = Modifier

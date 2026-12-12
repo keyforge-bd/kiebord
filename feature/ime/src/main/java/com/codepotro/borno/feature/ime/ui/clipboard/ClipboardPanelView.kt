@@ -97,8 +97,11 @@ fun ClipboardPanelView(
     // expiry kept the OTP visible/pasteable indefinitely (purge only
     // ran on keyboard start / panel open). Wake at the nearest OTP
     // expiry and purge; also drop a long-press preview whose clip
+    // (keys are clips.toList(): the snapshot list identity never
+    // changes, so LaunchedEffect(clips) never re-ran on mutation
+    // and an expired OTP preview stayed pasteable)
     // expired/was deleted elsewhere.
-    LaunchedEffect(clips) {
+    LaunchedEffect(clips.toList()) {
         val now = System.currentTimeMillis()
         val nextExpiry = clips.filter { it.isOtp && !it.isPinned }
             .minOfOrNull { it.timestamp + 5 * 60 * 1000L }
@@ -107,7 +110,7 @@ fun ClipboardPanelView(
             onPurgeExpired()
         }
     }
-    LaunchedEffect(clips, previewEntry) {
+    LaunchedEffect(clips.toList(), previewEntry) {
         if (previewEntry != null && clips.none { it.id == previewEntry!!.id }) {
             previewEntry = null
         }

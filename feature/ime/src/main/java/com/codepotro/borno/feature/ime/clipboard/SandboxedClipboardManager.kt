@@ -123,6 +123,36 @@ class SandboxedClipboardManager internal constructor(
     @Volatile
     private var autoDeleteRecentClipsDurationHours: Int = 24
 
+    // Direct Boot: the IME is directBootAware, so this singleton can
+    // be created on the lock screen before first unlock, when
+    // credential-encrypted storage (the history file) is unavailable.
+    // Loading then yields empty and the first save after unlock would
+    // overwrite the whole persisted history. Defer load+save until
+    // the user is unlocked (reloadAfterUnlockIfNeeded).
+    @Volatile
+    private var pendingUnlockReload: Boolean =
+        appContext?.let { ctx ->
+            val um = ctx.getSystemService(Context.USER_SERVICE) as? android.os.UserManager
+            um != null && !um.isUserUnlocked
+        } ?: false
+
+    fun reloadAfterUnlockIfNeeded() {
+        if (!pendingUnlockReload) return
+        val um = appContext?.getSystemService(Context.USER_SERVICE) as? android.os.UserManager
+        if (um != null && !um.isUserUnlocked) return
+        pendingUnlockReload = false
+        // Keep anything copied during the locked period, merged
+        // ahead of the persisted history loadClipsFromDiskSync reads.
+        val sessionClips = clips.toList()
+        loadClipsFromDiskSync()
+        val loadedTexts = clips.map { it.text }.toSet()
+        val extra = sessionClips.filter { it.text !in loadedTexts }
+        if (extra.isNotEmpty()) {
+            clips.addAll(0, extra)
+            saveClipsToDisk()
+        }
+    }
+
     init {
         loadAutoDeletePolicyFromPrefs()
         // Restore before the init sync below: the suppressed hash
@@ -130,7 +160,7 @@ class SandboxedClipboardManager internal constructor(
         // password/incognito field entered plaintext history after
         // an IME process restart (system clipboard survives it).
         loadSuppressedClipFromPrefs()
-        loadClipsFromDiskSync()
+        if (!pendingUnlockReload) loadClipsFromDiskSync()
         // No purge here: policy may be stale until preferencesFlow's
         // first emission calls updateAutoDeletePolicy().
         if (appContext != null) {
@@ -741,6 +771,7 @@ class SandboxedClipboardManager internal constructor(
     private val saveGeneration = java.util.concurrent.atomic.AtomicLong(0)
 
     private fun saveClipsToDisk() {
+        if (pendingUnlockReload) return
         val snapshot = clips.toList()
         val generation = saveGeneration.incrementAndGet()
         ioScope.launch {
@@ -753,6 +784,7 @@ class SandboxedClipboardManager internal constructor(
     }
 
     suspend fun saveClipsToDiskAwait() {
+        if (pendingUnlockReload) return
         // Snapshot on the caller's (Main) thread: clips is a Compose
         // snapshot list mutated there; copying it on IO could race.
         val snapshot = clips.toList()
