@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -183,7 +184,10 @@ fun GrammarPanelView(
             TextFieldValue(editedText, TextRange(editedText.length))
         )
     }
-    LaunchedEffect(Unit) {
+    // Focus on open AND on ABC keys toggle: tapping ABC used to
+    // steal focus and the cursor disappeared with keys on
+    // (device 2026-12-12). Buttons are also non-focusable now.
+    LaunchedEffect(keysOpen) {
         if (!isSensitive) runCatching { textFocus.requestFocus() }
     }
     // Keys below the panel edited the text (root routed them
@@ -244,6 +248,7 @@ fun GrammarPanelView(
                     .size(34.dp)
                     .clip(CircleShape)
                     .background(surfaceBg)
+                    .focusProperties { canFocus = false }
                     .clickable(onClick = onClose),
                 contentAlignment = Alignment.Center
             ) {
@@ -273,6 +278,7 @@ fun GrammarPanelView(
                         .height(32.dp)
                         .clip(CircleShape)
                         .background(surfaceBg)
+                        .focusProperties { canFocus = false }
                         .clickable(onClick = onScreenshotTap)
                         .padding(start = 3.dp, end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -288,6 +294,7 @@ fun GrammarPanelView(
                         modifier = Modifier
                             .size(22.dp)
                             .clip(CircleShape)
+                            .focusProperties { canFocus = false }
                             .clickable(onClick = onScreenshotDismiss),
                         contentAlignment = Alignment.Center
                     ) {
@@ -314,6 +321,7 @@ fun GrammarPanelView(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .background(if (selected) accentBg else Color.Transparent)
+                            .focusProperties { canFocus = false }
                             .clickable(enabled = !checking) {
                                 cloud = isCloud
                                 onModeChange(isCloud)
@@ -487,6 +495,7 @@ fun GrammarPanelView(
                     .height(44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (keysOpen) accentBg else surfaceBg)
+                    .focusProperties { canFocus = false }
                     .clickable(onClick = onAbcTap),
                 contentAlignment = Alignment.Center
             ) {
@@ -507,6 +516,7 @@ fun GrammarPanelView(
                     .height(44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(surfaceBg)
+                    .focusProperties { canFocus = false }
                     .clickable(enabled = canClear) { clearAll() },
                 contentAlignment = Alignment.Center
             ) {
@@ -526,6 +536,7 @@ fun GrammarPanelView(
                     .height(44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (canCheck) accentBg else surfaceBg)
+                    .focusProperties { canFocus = false }
                     .clickable(enabled = canCheck) {
                         val text = editedText
                         if (!cloud) {

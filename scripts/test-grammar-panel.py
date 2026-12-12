@@ -126,6 +126,9 @@ check("backspace cuts source, result stays (resultFor gate on Apply)",
       and "GrammarSession.result," in root)
 check("Grammar uses same panel animation as others (default slide)",
       "PanelAnimatedVisibility(visible = isGrammarOpen) {" in root)
+check("cursor stays with keys on (buttons non-focusable + refocus on ABC toggle)",
+      panel.count("focusProperties { canFocus = false }") >= 7
+      and "LaunchedEffect(keysOpen)" in panel)
 check("Kotlin unit test exists", TEST.exists())
 
 # --- Optional: real unit test when JDK present -------------------------
