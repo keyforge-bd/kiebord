@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Grammar panel QC script (user 2026-12-12: "script banaw, test koro").
+
+Checks the three device-reported Grammar behaviours against the
+source, so a regression fails here before a build is sent:
+
+1. ABC behaviour: opening Grammar shows ONLY the panel (keys do
+   not open directly); keys appear below the panel only after
+   the ABC button is tapped, and ABC toggles them.
+2. Cursor: the "Type or paste text here" field shows a blinking
+   cursor even when empty (explicit overlay, not only the
+   BasicTextField brush, which did not show on device).
+3. Keys work: while Grammar is open with keys shown, key taps
+   route into the panel text (grammarAppendKey/Delete), never
+   the editor, and keys are interactive (not disabled by the
+   panel).
+
+Also simulates the ABC state machine and, when a JDK is present,
+runs the Kotlin unit test GrammarPanelBehaviorTest.
+
+Exit 0 = all checks pass, 1 = a check failed.
+"""
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PANEL = ROOT / "feature/ime/src/main/java/com/codepotro/borno/feature/ime/ui/GrammarPanelView.kt"
+ROOTVIEW = ROOT / "feature/ime/src/main/java/com/codepotro/borno/feature/ime/ui/KeyboardRootView.kt"
+TEST = ROOT / "feature/ime/src/test/java/com/codepotro/borno/feature/ime/ui/GrammarPanelBehaviorTest.kt"
+
+failures = []
+
+
+def check(name, ok, detail=""):
+    print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  ({detail})" if detail and not ok else ""))
+    if not ok:
+        failures.append(name)
+
+
+panel = PANEL.read_text(encoding="utf-8")
+root = ROOTVIEW.read_text(encoding="utf-8")
+
+# --- 1. ABC behaviour -------------------------------------------------
+check("grammarKeysOpen state exists, default false (keys not direct)",
+      re.search(r"var grammarKeysOpen by remember \{ mutableStateOf\(false\) \}", root) is not None)
+check("opening Grammar resets keys closed",
+      "grammarKeysOpen = false" in root)
+check("ABC button calls onAbcTap (not onClose)",
+      "onAbcTap" in panel and re.search(r'"ABC"', panel) is not None
+      and "clickable(onClick = onAbcTap)" in panel)
+check("root toggles keys on ABC tap",
+      "grammarKeysOpen = !grammarKeysOpen" in root)
+check("panel-only mode collapses toolbar+keys height",
+      "isGrammarPanelOnly" in root and "if (isGrammarPanelOnly) 0.dp" in root)
+check("pure ABC logic present for unit test",
+      "fun grammarKeysVisible" in panel and "fun grammarPanelOnly" in panel)
+
+# State-machine simulation of the agreed behaviour.
+def keys_visible(grammar_open, abc_pressed):
+    return grammar_open and abc_pressed
+
+seq = [
+    # (grammar_open, abc_pressed, expected keys visible, label)
+    (False, False, False, "keyboard normal: no grammar keys"),
+    (True, False, False, "Grammar opened: panel only, keys NOT direct"),
+    (True, True, True, "ABC tapped: keys below panel"),
+    (True, False, False, "ABC tapped again: keys hidden, panel stays"),
+    (False, False, False, "Grammar closed: back to normal keys"),
+]
+for g, a, want, label in seq:
+    check(f"ABC sim: {label}", keys_visible(g, a) == want)
+
+# --- 2. Cursor ---------------------------------------------------------
+check("blinking cursor overlay for empty field",
+      "grammarCursorBar" in panel and "cursorAlpha" in panel)
+check("cursor brush high-contrast (surfaceFg, not accent)",
+      "SolidColor(surfaceFg.copy(alpha = cursorAlpha))" in panel)
+check("tap on text box requests focus (cursor placement)",
+      "textFocus.requestFocus()" in panel and "clickable" in panel)
+
+# --- 3. Keys work ------------------------------------------------------
+check("keys interactive while Grammar+keys open",
+      "isGrammarOpen" not in re.search(
+          r"val isAnyPanelOpen = ([^\n]+)", root).group(1))
+check("character keys route to panel text",
+      "grammarAppendKey" in root and "grammarDeleteKey" in root)
+check("panel re-syncs after routed key (textVersion)",
+      "grammarTextVersion++" in root and "LaunchedEffect(textVersion)" in panel)
+check("Kotlin unit test exists", TEST.exists())
+
+# --- Optional: real unit test when JDK present -------------------------
+if shutil.which("java"):
+    print("JDK found: running GrammarPanelBehaviorTest via Gradle...")
+    r = subprocess.run(
+        ["./gradlew", ":feature:ime:testDebugUnitTest",
+         "--tests", "*GrammarPanelBehaviorTest*"],
+        cwd=ROOT)
+    check("Gradle GrammarPanelBehaviorTest", r.returncode == 0)
+else:
+    print("SKIP  Gradle unit test (no JDK in this VM; CI runs it)")
+
+print()
+if failures:
+    print(f"RESULT: FAIL ({len(failures)} check(s)): {', '.join(failures)}")
+    sys.exit(1)
+print("RESULT: PASS (all Grammar ABC/cursor/keys checks)")

@@ -761,6 +761,9 @@ fun KeyboardRootView(
     var isSuggestionsExpanded by remember { mutableStateOf(false) }
     var isResizerOpen by remember { mutableStateOf(false) }
     var isGrammarOpen by remember { mutableStateOf(false) }
+    // ABC behaviour (user 2026-12-12): Grammar opens panel-only,
+    // keys do NOT open directly; ABC tap shows keys below panel.
+    var grammarKeysOpen by remember { mutableStateOf(false) }
     var grammarSourceText by remember { mutableStateOf("") }
     // Keys below the Grammar panel edit its text (user 2026-12-12):
     // root bumps this after each routed key, panel re-syncs.
@@ -848,7 +851,7 @@ fun KeyboardRootView(
                 KeyboardSurface.CLIPBOARD -> isClipboardOpen = false
                 KeyboardSurface.TEXT_EDIT -> isTextEditOpen = false
                 KeyboardSurface.RESIZER -> isResizerOpen = false
-                KeyboardSurface.GRAMMAR -> isGrammarOpen = false
+                KeyboardSurface.GRAMMAR -> { isGrammarOpen = false; grammarKeysOpen = false }
                 KeyboardSurface.VOICE -> onDismissVoiceTyping()
             }
         }
@@ -1746,6 +1749,7 @@ fun KeyboardRootView(
             // other panels (user 2026-12-12); its text/result stay
             // in the panel's 3-minute memory, not on screen.
             isGrammarOpen = false
+            grammarKeysOpen = false
             isClipboardOpen = false
             isResizerOpen = false
             isSuggestionsExpanded = false
@@ -1845,11 +1849,17 @@ fun KeyboardRootView(
     }
 
     val committedKeyboardHeight = toolbarHeight + keyboardContentHeight + effectiveEmojiRowHeight
-    // Grammar panel sits above the keys (user 2026-12-12): the
-    // keyboard grows taller by the panel height, keys stay below.
-    val grammarPanelHeight = 312.dp
-    val committedTotalHeight = popupHeadroomDp + committedKeyboardHeight +
-        totalBottomPadding + if (isGrammarOpen) grammarPanelHeight else 0.dp
+    // Grammar ABC behaviour (user 2026-12-12): panel-only first
+    // (panel takes the whole keyboard height, like other panels);
+    // after ABC tap the panel sits above the keys at 312dp and
+    // the keyboard grows taller, keys below editing panel text.
+    val isGrammarPanelOnly = grammarPanelOnly(isGrammarOpen, grammarKeysOpen)
+    val grammarPanelHeight = if (isGrammarPanelOnly) committedKeyboardHeight else 312.dp
+    val committedTotalHeight = popupHeadroomDp + totalBottomPadding + when {
+        isGrammarPanelOnly -> grammarPanelHeight
+        isGrammarOpen -> committedKeyboardHeight + grammarPanelHeight
+        else -> committedKeyboardHeight
+    }
     val dragKeyboardHeight = calculateTotalKeyboardHeight(dragRowHeight)
     val dragBottomPadding = keyboardBottomPadding(effectiveNavBarBottom, dragChinPadding)
     val dragTotalHeight = popupHeadroomDp + dragKeyboardHeight + dragBottomPadding
@@ -1933,6 +1943,7 @@ fun KeyboardRootView(
             ToolbarAction.GRAMMAR -> {
                 if (isGrammarOpen) {
                     isGrammarOpen = false
+                    grammarKeysOpen = false
                 } else {
                     // Explicit Grammar tap only: capture the text
                     // before cursor for the panel. Nothing is sent
@@ -1940,6 +1951,7 @@ fun KeyboardRootView(
                     // general typing is never auto-sent to cloud.
                     grammarSourceText = if (isPasswordField || isIncognitoMode) "" else onRequestTypedText()
                     closeOtherSurfaces(KeyboardSurface.GRAMMAR)
+                    grammarKeysOpen = false
                     isGrammarOpen = true
                 }
             }
@@ -2349,8 +2361,10 @@ fun KeyboardRootView(
                     onScreenshotDismiss = { recentScreenshotManager?.dismiss() },
                     height = grammarPanelHeight,
                     textVersion = grammarTextVersion,
+                    keysOpen = grammarKeysOpen,
+                    onAbcTap = { grammarKeysOpen = !grammarKeysOpen },
                     modifier = Modifier.padding(start = topBarStartInset, end = topBarEndInset),
-                    onClose = { isGrammarOpen = false },
+                    onClose = { isGrammarOpen = false; grammarKeysOpen = false },
                     onApply = { corrected -> onReplaceTextBeforeCursor(grammarSourceText, corrected) }
                 )
             }
@@ -2441,7 +2455,7 @@ fun KeyboardRootView(
                         .padding(start = topBarStartInset, end = topBarEndInset)
                 )
               }
-            PanelAnimatedVisibility(visible = isEmojiRowVisible, enterSlide = false, exitSlide = false) {
+            PanelAnimatedVisibility(visible = isEmojiRowVisible && !isGrammarPanelOnly, enterSlide = false, exitSlide = false) {
                 EmojiRowBar(
                     recentEmojis = recentEmojis,
                     onEmojiClick = { emoji ->
@@ -2476,7 +2490,10 @@ fun KeyboardRootView(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(toolbarHeight)
+                    // Grammar panel-only: toolbar collapses, only
+                    // the panel shows until ABC is tapped.
+                    .height(if (isGrammarPanelOnly) 0.dp else toolbarHeight)
+                    .clipToBounds()
             ) {
             Row(
                 modifier = Modifier
@@ -3079,13 +3096,16 @@ fun KeyboardRootView(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(keyboardContentHeight)
+                        // Grammar panel-only: keys collapse to 0
+                        // until ABC tap; then keys below panel.
+                        .height(if (isGrammarPanelOnly) 0.dp else keyboardContentHeight)
+                        .clipToBounds()
                         .padding(start = keyboardStartInset, end = keyboardEndInset)
                 ) {
                     // Grammar sits ABOVE the keys and the keys edit its
                     // text, so it must not disable them (bug hunt 2026-12-12).
                     val isAnyPanelOpen = (isSuggestionsExpanded && suggestions.isNotEmpty()) || isToolsDrawerOpen || isClipboardOpen || isEmojiOpen
-                    val areKeysInteractive = isKeysInteractive && !isAnyPanelOpen
+                    val areKeysInteractive = isKeysInteractive && !isAnyPanelOpen && !isGrammarPanelOnly
                     var keyboardColumnCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
                     val handleKeyPress: (KeyDef) -> Unit = { keyDef ->
@@ -3948,7 +3968,7 @@ fun KeyboardRootView(
 
             // 2. Full-screen panels (Tools Drawer, Clipboard, Emoji)
             PanelAnimatedVisibility(
-                visible = isToolsDrawerOpen,
+                visible = isToolsDrawerOpen && !isGrammarPanelOnly,
                 onShownChange = { toolsPanelShown = it }
             ) {
                 ToolsDrawerView(
@@ -3982,7 +4002,7 @@ fun KeyboardRootView(
 
             // 3. Expanded Suggestions Panel: overlay on top of keyboard keys
             PanelAnimatedVisibility(
-                visible = suggestionsWanted,
+                visible = suggestionsWanted && !isGrammarPanelOnly,
                 onShownChange = { suggestionsPanelShown = it }
             ) {
                 ExpandedSuggestionsPanelView(

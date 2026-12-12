@@ -48,6 +48,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.TextFieldValue
@@ -90,6 +91,11 @@ fun GrammarPanelView(
     screenshotThumbnail: Bitmap? = null,
     onScreenshotTap: () -> Unit = {},
     onScreenshotDismiss: () -> Unit = {},
+    // ABC behaviour (user 2026-12-12): Grammar opens panel-only,
+    // keys do NOT open directly; ABC tap shows/hides the keys
+    // below the panel.
+    keysOpen: Boolean = false,
+    onAbcTap: () -> Unit = {},
     onClose: () -> Unit,
     onApply: (String) -> Boolean
 ) {
@@ -325,6 +331,11 @@ fun GrammarPanelView(
                 .height(textBoxHeight)
                 .clip(RoundedCornerShape(12.dp))
                 .background(surfaceBg)
+                // Tap anywhere in the box places focus/cursor in
+                // the field (user 2026-12-12: cursor was missing).
+                .clickable(enabled = !isSensitive) {
+                    runCatching { textFocus.requestFocus() }
+                }
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
             if (isSensitive) {
@@ -352,20 +363,40 @@ fun GrammarPanelView(
                         fontSize = 14.sp,
                         lineHeight = 18.sp
                     ),
-                    cursorBrush = SolidColor(accentBg.copy(alpha = cursorAlpha)),
+                    // High-contrast brush: the accent-coloured
+                    // cursor did not show on device (2026-12-12).
+                    cursorBrush = SolidColor(surfaceFg.copy(alpha = cursorAlpha)),
                     modifier = Modifier
                         .fillMaxSize()
                         .focusRequester(textFocus)
                         .verticalScroll(rememberScrollState()),
                     decorationBox = { inner ->
                         if (editedText.isEmpty()) {
-                            Text(
-                                text = "Type or paste text here",
-                                color = surfaceFg.copy(alpha = 0.5f),
-                                fontFamily = fontFamily,
-                                fontSize = 14.sp,
-                                lineHeight = 18.sp
-                            )
+                            // Explicit blinking cursor bar before
+                            // the placeholder: in the IME window
+                            // the field may not hold focus yet, so
+                            // the BasicTextField cursor alone was
+                            // invisible on device (2026-12-12).
+                            Row(verticalAlignment = Alignment.Top) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(top = 2.dp, end = 3.dp)
+                                        .width(2.dp)
+                                        .height(17.dp)
+                                        .background(
+                                            surfaceFg.copy(alpha = cursorAlpha),
+                                            RoundedCornerShape(1.dp)
+                                        )
+                                        .testTag("grammarCursorBar")
+                                )
+                                Text(
+                                    text = "Type or paste text here",
+                                    color = surfaceFg.copy(alpha = 0.5f),
+                                    fontFamily = fontFamily,
+                                    fontSize = 14.sp,
+                                    lineHeight = 18.sp
+                                )
+                            }
                         }
                         inner()
                     }
@@ -424,18 +455,21 @@ fun GrammarPanelView(
             modifier = Modifier.fillMaxWidth().height(44.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // ABC toggles the keys below the panel (user
+            // 2026-12-12): Grammar opens panel-only, keys appear
+            // only after ABC is tapped; tap again hides them.
             Box(
                 modifier = Modifier
                     .width(64.dp)
                     .height(44.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(surfaceBg)
-                    .clickable(onClick = onClose),
+                    .background(if (keysOpen) accentBg else surfaceBg)
+                    .clickable(onClick = onAbcTap),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "ABC",
-                    color = surfaceFg,
+                    color = if (keysOpen) accentFg else surfaceFg,
                     fontFamily = fontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp,
@@ -574,6 +608,19 @@ fun GrammarPanelView(
 
     }
 }
+
+/**
+ * ABC behaviour (user 2026-12-12): Grammar opens panel-only —
+ * the keyboard keys do NOT open directly. Keys show below the
+ * panel only after the ABC button is tapped, and hide again on
+ * the next ABC tap while the panel stays open.
+ */
+fun grammarKeysVisible(grammarOpen: Boolean, abcPressed: Boolean): Boolean =
+    grammarOpen && abcPressed
+
+/** Panel-only mode: Grammar open, keys hidden (toolbar+keys collapse). */
+fun grammarPanelOnly(grammarOpen: Boolean, abcPressed: Boolean): Boolean =
+    grammarOpen && !abcPressed
 
 /** Theme colors can be translucent; the panel itself is opaque. */
 private fun opaque(color: Color, fallback: Color): Color =
