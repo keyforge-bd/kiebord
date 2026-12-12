@@ -100,22 +100,23 @@ check("text boxes FIXED height, no weight (weight+spacer clipped full text)",
       panel.count(".height(textBoxHeight)") == 2
       and "weight(1f, fill = false)" not in panel
       and "fillMaxHeight()" in panel)
-check("status slot always reserved 18dp one line (no Check layout shift)",
-      ".height(18.dp)" in panel and "if (statusLine.isNotBlank())" not in panel)
+check("status slot always reserved one line (no Check layout shift)",
+      ".height(if (keysOpen) 16.dp else 18.dp)" in panel
+      and "if (statusLine.isNotBlank())" not in panel)
 check("button row fixed 44dp",
       "Modifier.fillMaxWidth().height(44.dp)" in panel)
 check("compact hides Your-text label so 248dp fits with status slot",
       "if (!keysOpen) {" in panel)
 check("compact when keys shown: A logo removed from header",
       "if (!keysOpen)" in panel)
-check("compact panel height with keys (183dp, no bottom row)",
-      "else 183.dp" in root)
+check("compact panel height with keys (165dp, no bottom row)",
+      "else 165.dp" in root)
 check("header gaps reduced BOTH modes (top 4dp, header 34dp, chip 5dp, gaps 5/6dp)",
-      "top = 4.dp, bottom = 8.dp" in panel
+      "bottom = if (keysOpen) 2.dp else 8.dp" in panel
       and ".height(34.dp)" in panel
       and "vertical = 5.dp" in panel
       and "Arrangement.spacedBy(5.dp)" in panel
-      and "Arrangement.spacedBy(6.dp)" in panel)
+      and "if (keysOpen) 4.dp else 6.dp" in panel)
 check("screenshot pill NOT duplicated (header full-only, toolbar with keys)",
       "!keysOpen && !isSensitive && screenshotThumbnail != null" in panel
       and "grammarEffectiveKeysOpen" in root.split("screenshotThumbnail = if")[1][:200])
@@ -152,15 +153,22 @@ check("no ABC button in compact (keys shown)",
 check("compact Check/Apply at right side of boxes, no bottom row",
       "CheckButton(Modifier.fillMaxWidth())" in panel
       and "if (!keysOpen) Row(" in panel)
-check("compact status bottom-left",
-      "if (keysOpen) Spacer(Modifier.weight(1f))" in panel)
+check("compact status bottom-left, NO spacer gap above toolbar",
+      "if (keysOpen) Spacer(Modifier.weight(1f))" not in panel
+      and "else 165.dp" in root)
+check("underline wrong words + tap shows suggestion in status slot",
+      "GrammarChecker.changes(editedText, corrected)" in panel
+      and "TextDecoration.Underline" in panel
+      and "visualTransformation = underlineTransformation" in panel
+      and "tap underlined word" in panel
+      and "tappedChange" in panel)
 check("Apply ALWAYS after Check, even no-changes (resultFor gate only)",
       "val showApply = !isSensitive && result != null && resultFor == editedText" in panel
       and "result != editedText" not in panel)
 check("full Apply splits bottom row equally, height fixed 44dp",
       "if (showApply) ApplyButton(Modifier.weight(1f))" in panel
       and "Modifier.fillMaxWidth().height(44.dp)" in panel
-      and "committedKeyboardHeight else 183.dp" in root)
+      and "committedKeyboardHeight else 165.dp" in root)
 check("screenshot pill preview bigger (grammar 28dp thumb/32dp pill, toolbar pillHeight-4)",
       "Modifier.size(28.dp).clip(RoundedCornerShape(7.dp))" in panel
       and ".height(32.dp)" in panel

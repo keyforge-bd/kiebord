@@ -52,7 +52,13 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontWeight
@@ -234,6 +240,40 @@ fun GrammarPanelView(
     // when no changes were needed; it hides only if the source
     // is edited after the check (resultFor mismatch).
     val showApply = !isSensitive && result != null && resultFor == editedText
+    // Underline + suggestion (user 2026-12-12, like other
+    // grammar checkers): wrong words in the source box are
+    // underlined after Check; tapping one (cursor inside it)
+    // shows "wrong -> suggestion" in the status slot.
+    val changes = remember(editedText, result, resultFor) {
+        val corrected = result
+        if (corrected != null && resultFor == editedText) {
+            GrammarChecker.changes(editedText, corrected)
+        } else {
+            emptyList()
+        }
+    }
+    val underlineTransformation = remember(changes, accentBg) {
+        VisualTransformation { text ->
+            val annotated = buildAnnotatedString {
+                append(text.text)
+                changes.forEach { change ->
+                    if (change.end > change.start &&
+                        change.end <= text.text.length
+                    ) {
+                        addStyle(
+                            SpanStyle(
+                                color = accentBg,
+                                textDecoration = TextDecoration.Underline
+                            ),
+                            change.start,
+                            change.end
+                        )
+                    }
+                }
+            }
+            TransformedText(annotated, OffsetMapping.Identity)
+        }
+    }
     // 14sp text boxes: full panel 3 lines (66dp), compact
     // (keys shown) 2 lines (48dp), FIXED height. They used to
     // be weight(1f, fill=false) sharing the column with the
@@ -368,7 +408,10 @@ fun GrammarPanelView(
             // 4dp, gaps 5dp. Compact panel height drops in
             // KeyboardRootView so no slack reappears above the
             // status line; full height stays keyboard height.
-            .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
+            .padding(
+                start = 12.dp, end = 12.dp, top = 4.dp,
+                bottom = if (keysOpen) 2.dp else 8.dp
+            ),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         // Header: back + Grammar + segmented On-device|Cloud right.
@@ -486,7 +529,9 @@ fun GrammarPanelView(
         ) {
         Column(
             modifier = Modifier.weight(1f).fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(
+                if (keysOpen) 4.dp else 6.dp
+            )
         ) {
         if (!keysOpen) {
             Text(
@@ -538,6 +583,7 @@ fun GrammarPanelView(
                     // High-contrast brush: the accent-coloured
                     // cursor did not show on device (2026-12-12).
                     cursorBrush = SolidColor(surfaceFg),
+                    visualTransformation = underlineTransformation,
                     modifier = Modifier
                         .fillMaxSize()
                         .focusRequester(textFocus)
@@ -610,21 +656,42 @@ fun GrammarPanelView(
         // appearing only after Check shifted/squashed everything
         // below it in the fixed-height panel (device 2026-12-12,
         // buttons crushed + panel flicker/jump).
-        val statusLine = listOf(resultProvider, status)
-            .filter { it.isNotBlank() }
-            .joinToString(" • ")
-        // Compact: status sits bottom-left (user approved
-        // 2026-12-12); full: status right under the boxes.
-        if (keysOpen) Spacer(Modifier.weight(1f))
+        val cursorAt = fieldValue.selection.start
+        val tappedChange = changes.firstOrNull {
+            cursorAt in it.start..it.end
+        }
+        val statusLine = when {
+            tappedChange != null && tappedChange.original.isEmpty() ->
+                "Add: ${tappedChange.suggestion}"
+            tappedChange != null ->
+                "${tappedChange.original} → " +
+                    tappedChange.suggestion.ifEmpty { "(remove)" }
+            changes.isNotEmpty() ->
+                listOf(
+                    resultProvider,
+                    "${changes.size} suggestion" +
+                        (if (changes.size == 1) "" else "s") +
+                        " — tap underlined word"
+                ).filter { it.isNotBlank() }.joinToString(" • ")
+            else -> listOf(resultProvider, status)
+                .filter { it.isNotBlank() }
+                .joinToString(" • ")
+        }
+        // Status sits bottom-left directly under the boxes.
+        // No spacer pushing it down in compact: that spacer +
+        // the reserved slot + bottom padding was the big empty
+        // gap above the toolbar (device 2026-12-12). The slot
+        // itself stays reserved so Check never shifts layout.
         Text(
             text = statusLine,
             color = mutedFg,
             fontFamily = fontFamily,
             fontSize = 12.sp,
-            lineHeight = 18.sp,
+            lineHeight = if (keysOpen) 16.sp else 18.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth().height(18.dp)
+            modifier = Modifier.fillMaxWidth()
+                .height(if (keysOpen) 16.dp else 18.dp)
         )
         if (!keysOpen) Spacer(Modifier.weight(1f))
         }

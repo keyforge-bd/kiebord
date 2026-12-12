@@ -218,6 +218,32 @@ class GrammarCheckerTest {
         }
     }
     @Test
+    fun `changes underline spans with suggestions`() {
+        val changes = GrammarChecker.changes(
+            "Grammer chack doing.", "Grammar check doing."
+        )
+        assertEquals(2, changes.size)
+        assertEquals("Grammer", changes[0].original)
+        assertEquals("Grammar", changes[0].suggestion)
+        assertEquals(0, changes[0].start)
+        assertEquals(7, changes[0].end)
+        assertEquals("chack", changes[1].original)
+        assertEquals("check", changes[1].suggestion)
+        // No changes, no underlines.
+        assertEquals(
+            emptyList<GrammarChecker.Change>(),
+            GrammarChecker.changes("Hello world", "Hello world")
+        )
+        // Insertion: empty original at the insertion point.
+        val added = GrammarChecker.changes(
+            "I going home", "I am going home"
+        )
+        assertEquals(1, added.size)
+        assertEquals("", added[0].original)
+        assertEquals("am", added[0].suggestion)
+    }
+
+    @Test
     fun spellingPackFixesTypos() {
         val words = mapOf("what" to 163, "are" to 193, "you" to 171, "doing" to 164)
         assertEquals(

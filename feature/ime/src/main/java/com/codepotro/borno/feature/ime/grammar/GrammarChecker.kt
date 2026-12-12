@@ -18,6 +18,68 @@ package com.codepotro.borno.feature.ime.grammar
  */
 object GrammarChecker {
 
+    /** One correction span in the source text, for underlining
+     * the wrong word and showing its suggestion on tap
+     * (user 2026-12-12, like other grammar checkers). A pure
+     * insertion has start == end and an empty [original]. */
+    data class Change(
+        val start: Int,
+        val end: Int,
+        val original: String,
+        val suggestion: String
+    )
+
+    /**
+     * Word-level diff between [source] and its [corrected]
+     * version: changed/deleted source spans with the text that
+     * replaces them. Works for on-device and cloud results.
+     */
+    fun changes(source: String, corrected: String): List<Change> {
+        if (source == corrected) return emptyList()
+        val tokenPattern = Regex("\\s+|[A-Za-z']+|[\\u0980-\\u09FF]+|[^\\s]")
+        fun tokens(text: String) = tokenPattern.findAll(text)
+            .map { Triple(it.value, it.range.first, it.range.last + 1) }.toList()
+        val a = tokens(source)
+        val b = tokens(corrected)
+        if (a.size > 600 || b.size > 600) return emptyList()
+        // LCS lengths, suffix DP.
+        val dp = Array(a.size + 1) { IntArray(b.size + 1) }
+        for (i in a.size - 1 downTo 0) {
+            for (j in b.size - 1 downTo 0) {
+                dp[i][j] = if (a[i].first == b[j].first) dp[i + 1][j + 1] + 1
+                else maxOf(dp[i + 1][j], dp[i][j + 1])
+            }
+        }
+        val out = mutableListOf<Change>()
+        var i = 0; var j = 0
+        while (i < a.size || j < b.size) {
+            if (i < a.size && j < b.size && a[i].first == b[j].first) { i++; j++; continue }
+            val delStart = i; val insStart = j
+            while (i < a.size || j < b.size) {
+                if (i < a.size && j < b.size && a[i].first == b[j].first) break
+                when {
+                    j >= b.size -> i++
+                    i >= a.size -> j++
+                    dp[i + 1][j] >= dp[i][j + 1] -> i++
+                    else -> j++
+                }
+            }
+            val deleted = a.subList(delStart, i)
+                .dropWhile { it.first.isBlank() }
+                .dropLastWhile { it.first.isBlank() }
+            val suggestion = b.subList(insStart, j)
+                .joinToString("") { it.first }.trim()
+            val original = deleted.joinToString("") { it.first }.trim()
+            if (original.isEmpty() && suggestion.isEmpty()) continue
+            if (original == suggestion) continue
+            val start = deleted.firstOrNull()?.second
+                ?: a.getOrNull(delStart)?.second ?: source.length
+            val end = deleted.lastOrNull()?.third ?: start
+            out.add(Change(start, end, original, suggestion))
+        }
+        return out
+    }
+
     fun correct(text: String): String = correct(text, null)
 
     /**
