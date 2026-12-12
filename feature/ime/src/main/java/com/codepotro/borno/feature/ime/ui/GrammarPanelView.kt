@@ -440,10 +440,29 @@ fun GrammarPanelView(
 
         Spacer(Modifier.weight(1f))
 
+        // Bottom one row (user 2026-12-12): ABC | Check | Apply.
         Row(
             modifier = Modifier.fillMaxWidth().height(44.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            Box(
+                modifier = Modifier
+                    .width(64.dp)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(surfaceBg)
+                    .clickable(onClick = onClose),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "ABC",
+                    color = surfaceFg,
+                    fontFamily = fontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    maxLines = 1
+                )
+            }
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -552,26 +571,6 @@ fun GrammarPanelView(
             }
         }
 
-        // Bottom row: only the ABC button (user 2026-12-12),
-        // back to keys in the normal bottom place.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(44.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(surfaceBg)
-                .clickable(onClick = onClose),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "ABC",
-                color = surfaceFg,
-                fontFamily = fontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
-                maxLines = 1
-            )
-        }
     }
 }
 
