@@ -436,12 +436,12 @@ fun GrammarPanelView(
             // Header gaps reduced in BOTH modes (user
             // 2026-12-12): less empty space above/below the
             // On-device|Cloud segmented control — header edge
-            // gap 3dp (user 2026-12-12), gaps 5dp. Compact panel height drops in
+            // gap 0dp, no top gap (user 2026-12-12), gaps 5dp. Compact panel height drops in
             // KeyboardRootView so no slack reappears above the
             // status line; full height stays keyboard height.
             .padding(
                 start = 12.dp, end = 12.dp,
-                top = 3.dp,
+                top = 0.dp,
                 bottom = if (keysOpen) 3.dp else 8.dp
             ),
         // Compact: every gap 2dp - header/box, box/box,

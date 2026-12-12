@@ -111,10 +111,10 @@ check("compact hides Your-text label so 248dp fits with status slot",
       "if (!keysOpen) {" in panel)
 check("compact when keys shown: A logo removed from header",
       "if (!keysOpen)" in panel)
-check("compact panel height with keys (166dp, chips row, no bottom row)",
-      "else 166.dp" in root)
-check("header edge gap 3dp both modes, header 34/36dp, chip 5dp, gaps 5/6dp",
-      "top = 3.dp," in panel and
+check("compact panel height with keys (163dp, chips row, no bottom row)",
+      "else 163.dp" in root)
+check("header NO top gap both modes, header 34/36dp, chip 5dp, gaps 5/6dp",
+      "top = 0.dp," in panel and
       "bottom = if (keysOpen) 3.dp else 8.dp" in panel
       and ".height(if (keysOpen) 34.dp else 36.dp)" in panel
       and "vertical = 5.dp" in panel
@@ -164,7 +164,7 @@ check("compact Check full boxes height, splits half-half with Apply, no bottom r
       and "if (!keysOpen) Row(" in panel)
 check("compact chips 2dp below boxes, 3dp above toolbar, no status line with chips",
       "bottom = if (keysOpen) 3.dp else 8.dp" in panel
-      and "else 166.dp" in root
+      and "else 163.dp" in root
       and "if (!keysOpen && statusLine.isNotBlank())" in panel)
 check("underline wrong words + clickable suggestion chips replace the word",
       "GrammarChecker.changes(editedText, corrected)" in panel
@@ -178,7 +178,7 @@ check("Apply ALWAYS after Check, even no-changes (resultFor gate only)",
 check("full Apply splits bottom row equally, height fixed 44dp",
       "if (showApply) ApplyButton(Modifier.weight(1f).height(44.dp))" in panel
       and "Modifier.fillMaxWidth().height(44.dp)" in panel
-      and "committedKeyboardHeight else 166.dp" in root)
+      and "committedKeyboardHeight else 163.dp" in root)
 check("screenshot pill SAME as toolbar (35dp pill, 31dp thumb, Screenshot text, X circle)",
       ".height(35.dp)" in panel and ".size(31.dp)" in panel
       and 'text = "Screenshot"' in panel and ".size(35.dp)" in panel
