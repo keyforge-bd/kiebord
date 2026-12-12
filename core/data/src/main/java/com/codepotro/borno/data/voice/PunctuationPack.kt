@@ -29,28 +29,30 @@ import java.util.zip.ZipInputStream
  */
 object PunctuationPack {
 
-    const val PACK_VERSION = 3
+    const val PACK_VERSION = 4
 
     /** Zip size in bytes, shown in Settings before download. */
-    const val DOWNLOAD_SIZE_BYTES = 15_925_589L
+    const val DOWNLOAD_SIZE_BYTES = 15_929_514L
 
     private const val PACK_URL =
         "https://github.com/keyforge-bd/kiebord-releases/releases/download/" +
-            "punct-pack-v3/kiebord-punct-pack-v3.zip"
+            "punct-pack-v4/kiebord-punct-pack-v4.zip"
     private const val PACK_SHA256 =
-        "9c24fcfcf444b392f5e693a2d65ba683e0c6ed647bfd4e9fc4f765a9b41bfbcb"
+        "b4d4514587eec398e5d04729dab4659dc543a9eb28d91f8825a01b8c98044489"
 
     private const val MODEL_NAME = "model.int8.onnx"
     private const val VOCAB_NAME = "vocab.json"
     private const val NOTICE_NAME = "NOTICE.txt"
     private const val CARD_NAME = "MODEL_CARD.md"
+    private const val LICENSE_NAME = "LICENSE-KeyForgePunct.txt"
     private const val MARKER_NAME = "pack-version.txt"
 
     private val EXPECTED_SIZES = mapOf(
         MODEL_NAME to 15_915_895L,
         VOCAB_NAME to 4_966L,
-        NOTICE_NAME to 590L,
-        CARD_NAME to 3_716L
+        NOTICE_NAME to 846L,
+        CARD_NAME to 4_461L,
+        LICENSE_NAME to 2_798L
     )
     private val EXPECTED_SHA256 = mapOf(
         MODEL_NAME to "0921f8c37754a910cee743e2c68ff153c584f91ff7db46259390d8c2ad54471d",

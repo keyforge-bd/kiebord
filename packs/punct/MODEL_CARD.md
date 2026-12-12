@@ -31,9 +31,22 @@ Example:
 ## Author and licence
 
 - **Author:** Dhrubo Majumder (keyforge-bd) — https://github.com/keyforge-bd
-- **Use:** test pack for Kiebord users, for use inside the Kiebord
-  keyboard only. The model is not licensed for use outside Kiebord.
-- **Contact:** via GitHub (no email published).
+- **Licence:** permission licence (see `LICENSE-KeyForgePunct.txt` in
+  this pack). KeyForgePunct is free of charge, but it is NOT open
+  source and is NOT licensed under the Apache License or any other
+  open-source licence.
+- **Use inside Kiebord:** end users may download and use the model
+  inside the Kiebord keyboard app without asking for separate
+  permission.
+- **Use outside Kiebord:** not allowed without prior written
+  permission from Dhrubo Majumder. Permission requests:
+  dhrubomajumder1212@gmail.com — state who you are, the project or
+  product name, and how you want to use the model. Permission, if
+  granted, covers only the named person/organisation and project; it
+  does not allow redistribution, sublicensing, or re-hosting.
+- **Base model:** the Apache License 2.0 applies to the YellowMIST
+  base-model portions only; it does not grant any right to use
+  KeyForgePunct itself.
 
 ## Model details
 
@@ -47,7 +60,8 @@ Example:
 - **Changes from the base model:** fine-tuned on the Bangla data below and
   quantized to int8 ONNX.
 - **Runtime:** ONNX Runtime (Microsoft), MIT License.
-- **Status:** test/preview build (pack v3, pure-real-data 30k run).
+- **Status:** test/preview build (pack v4, pure-real-data 30k run,
+  permission licence).
   Comma placement is still weaker than dari and question-mark placement;
   comma/exclamation data is the target of the next training stage.
 
