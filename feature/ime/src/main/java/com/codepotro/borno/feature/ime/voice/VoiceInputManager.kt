@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -76,7 +77,15 @@ class VoiceInputManager(private val context: Context) {
     private var isListeningActive = false
     private var currentLanguage = "en"
     private var currentLocaleTag = "en-US"
-    private var localeFallbackTried = false
+    // Bangla fallback chain step (device log 2026-12-12: bn-BD
+    // AND bn-IN both died with ERROR_NETWORK, zero BN text,
+    // while EN worked): 0=bn-BD, 1=bn-IN, 2=bn, 3=bn-IN on the
+    // default recognizer instead of the explicit Google
+    // component. Kept across mic taps (companion) so a working
+    // step is not re-discovered through 5s failures each time.
+    private var localeFallbackStep: Int
+        get() = banglaFallbackStep
+        set(value) { banglaFallbackStep = value }
     // Speech heard (onBeginningOfSpeech) but session ended with
     // no partial/final text: bn-BD unsupported on this device
     // shows up exactly like this (waveform moves, no lekha).
@@ -222,7 +231,13 @@ class VoiceInputManager(private val context: Context) {
 
     private fun createSpeechRecognizer(): SpeechRecognizer {
         return try {
-            if (isGoogleServiceAvailable()) {
+            if (currentLanguage.lowercase(Locale.ROOT) == "bn" &&
+                localeFallbackStep >= 3
+            ) {
+                // Last chain step: default recognizer service,
+                // not the explicit Google component.
+                SpeechRecognizer.createSpeechRecognizer(context)
+            } else if (isGoogleServiceAvailable()) {
                 val googleComponent = ComponentName(
                     GOOGLE_VOICE_PACKAGE,
                     GOOGLE_VOICE_SERVICE
@@ -246,7 +261,6 @@ class VoiceInputManager(private val context: Context) {
 
     fun start(layoutLanguage: String) {
         currentLanguage = layoutLanguage
-        localeFallbackTried = false
         speechHeardSinceResult = false
         heardNoResultErrorCount = 0
         consecutiveErrorCount = 0
@@ -285,7 +299,11 @@ class VoiceInputManager(private val context: Context) {
         isListeningActive = true
         setListening("Speak now")
 
-        val localeTag = getLocaleTagForLanguage(layoutLanguage)
+        val localeTag = if (layoutLanguage.lowercase(Locale.ROOT) == "bn") {
+            banglaLocaleForStep(localeFallbackStep)
+        } else {
+            getLocaleTagForLanguage(layoutLanguage)
+        }
         currentLocaleTag = localeTag
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -293,6 +311,10 @@ class VoiceInputManager(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
+            // Bangla has no offline pack on this device; never
+            // let the recognizer prefer an offline path that
+            // then dies as ERROR_NETWORK with no text.
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
             // No EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE: strict
             // mode made bn-BD sessions die with ERROR_NETWORK
             // and no text (device log 2026-12-12).
@@ -312,8 +334,61 @@ class VoiceInputManager(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
         }
         currentIntent = intent
+        if (layoutLanguage.lowercase(Locale.ROOT) == "bn") {
+            logRecognitionSupport(intent)
+        }
 
         initAndStart(intent)
+    }
+
+    private fun banglaLocaleForStep(step: Int): String = when (step) {
+        0 -> "bn-BD"
+        2 -> "bn"
+        else -> "bn-IN"
+    }
+
+    /**
+     * Numbers-only diagnostic (next bug log): which Bangla
+     * locales the recognizer claims to support / have on
+     * device, so a still-failing BN session is diagnosable
+     * instead of another guess. No text, no audio.
+     */
+    private fun logRecognitionSupport(intent: Intent) {
+        if (Build.VERSION.SDK_INT < 33) return
+        try {
+            val recognizer = createSpeechRecognizer()
+            recognizer.checkRecognitionSupport(
+                intent,
+                { it.run() },
+                object : SpeechRecognizer.RecognitionSupportCallback {
+                    override fun onSupportResult(
+                        support: SpeechRecognizer.RecognitionSupport
+                    ) {
+                        val installed = support.installedOnDeviceLanguages
+                        val pending = support.pendingOnDeviceLanguages
+                        val supported = support.supportedOnDeviceLanguages
+                        val online = support.onlineLanguages
+                        fun bn(list: List<String>) =
+                            list.filter { it.startsWith("bn") }
+                        logVoice(
+                            "support installed=${bn(installed)} " +
+                                "pending=${bn(pending)} " +
+                                "supportedOnDevice=${bn(supported)} " +
+                                "online=${bn(online)} " +
+                                "onlineCount=${online.size}"
+                        )
+                        recognizer.destroy()
+                    }
+
+                    override fun onError(error: Int) {
+                        logVoice("support check error=$error")
+                        recognizer.destroy()
+                    }
+                }
+            )
+        } catch (e: Exception) {
+            logVoice("support check failed ${e.javaClass.simpleName}")
+        }
     }
 
     private fun initAndStart(intent: Intent) {
@@ -328,7 +403,7 @@ class VoiceInputManager(private val context: Context) {
                 setRecognitionListener(createListener(sessionId))
                 startListening(intent)
             }
-            logVoice("start session=$sessionId lang=$currentLanguage")
+            logVoice("start session=$sessionId lang=$currentLanguage locale=$currentLocaleTag step=$localeFallbackStep")
             armWatchdog(sessionId, WATCHDOG_READY_MS)
         } catch (e: Exception) {
             // A create/start failure (audio device busy right
@@ -508,19 +583,27 @@ class VoiceInputManager(private val context: Context) {
                     heardNoResultErrorCount++
                 }
                 speechHeardSinceResult = false
-                if (!localeFallbackTried && currentLocaleTag == "bn-BD" &&
+                if (currentLanguage.lowercase(Locale.ROOT) == "bn" &&
+                    localeFallbackStep < 3 &&
                     VoiceRestartPolicy.shouldFallbackBanglaLocale(
                         error, heardNoResultErrorCount
                     )
                 ) {
-                    localeFallbackTried = true
-                    currentLocaleTag = "bn-IN"
+                    val from = currentLocaleTag
+                    localeFallbackStep++
+                    currentLocaleTag = banglaLocaleForStep(localeFallbackStep)
                     heardNoResultErrorCount = 0
                     currentIntent?.apply {
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-IN")
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-IN")
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, currentLocaleTag)
+                        putExtra(
+                            RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE,
+                            currentLocaleTag
+                        )
                     }
-                    logVoice("locale fallback bn-BD -> bn-IN")
+                    logVoice(
+                        "locale fallback $from -> $currentLocaleTag " +
+                            "step=$localeFallbackStep"
+                    )
                 }
                 restartListening(
                     delayMs = VoiceRestartPolicy.restartDelayMs(
@@ -641,6 +724,9 @@ class VoiceInputManager(private val context: Context) {
 
         @Volatile
         private var activeManagerInstance: VoiceInputManager? = null
+
+        @Volatile
+        private var banglaFallbackStep = 0
 
         private var isPendingStart = false
         private var pendingLanguage = "en"
