@@ -167,7 +167,7 @@ fun GrammarPanelView(
     )
     val mutedFg = headerFg.copy(alpha = 0.65f)
 
-    val textBoxHeight = if (keysOpen) 48.dp else 66.dp
+    val textBoxHeight = if (keysOpen) 48.dp else 70.dp
     val canCheck = !isSensitive && editedText.isNotBlank() && !checking
     val canClear = !checking && (editedText.isNotEmpty() || result != null)
     fun clearAll() {
@@ -357,22 +357,19 @@ fun GrammarPanelView(
             .fillMaxWidth()
             .height(height)
             .background(panelBg)
-            // Compact header (user 2026-12-12): less empty space
-            // above/below the On-device|Cloud segmented control —
-            // top padding 8->4dp and header gap 8->5dp with keys
-            // shown; full panel unchanged. Panel height drops by
-            // the same total in KeyboardRootView (200->187dp) so
-            // no slack reappears above the status line.
-            .padding(
-                start = 12.dp, end = 12.dp,
-                top = if (keysOpen) 4.dp else 8.dp, bottom = 8.dp
-            ),
-        verticalArrangement = Arrangement.spacedBy(if (keysOpen) 5.dp else 8.dp)
+            // Header gaps reduced in BOTH modes (user
+            // 2026-12-12): less empty space above/below the
+            // On-device|Cloud segmented control — top padding
+            // 4dp, gaps 5dp. Compact panel height drops in
+            // KeyboardRootView so no slack reappears above the
+            // status line; full height stays keyboard height.
+            .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         // Header: back + Grammar + segmented On-device|Cloud right.
         Row(
             modifier = Modifier.fillMaxWidth()
-                .height(if (keysOpen) 34.dp else 40.dp),
+                .height(34.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -410,7 +407,7 @@ fun GrammarPanelView(
                 Spacer(Modifier.width(8.dp))
                 Row(
                     modifier = Modifier
-                        .height(36.dp)
+                        .height(32.dp)
                         .clip(CircleShape)
                         .background(surfaceBg)
                         .focusProperties { canFocus = false }
@@ -447,7 +444,7 @@ fun GrammarPanelView(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
                     .background(surfaceBg)
-                    .padding(if (keysOpen) 2.dp else 3.dp),
+                    .padding(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 listOf(false to "On-device", true to "Cloud").forEach { (isCloud, label) ->
@@ -461,10 +458,7 @@ fun GrammarPanelView(
                                 cloud = isCloud
                                 onModeChange(isCloud)
                             }
-                            .padding(
-                                horizontal = 10.dp,
-                                vertical = if (keysOpen) 5.dp else 7.dp
-                            ),
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -487,7 +481,7 @@ fun GrammarPanelView(
         ) {
         Column(
             modifier = Modifier.weight(1f).fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
         if (!keysOpen) {
             Text(

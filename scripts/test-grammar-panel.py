@@ -108,13 +108,14 @@ check("compact hides Your-text label so 248dp fits with status slot",
       "if (!keysOpen) {" in panel)
 check("compact when keys shown: A logo removed from header",
       "if (!keysOpen)" in panel)
-check("compact panel height with keys (187dp, no bottom row)",
-      "else 187.dp" in root)
-check("compact header padding reduced (top 4dp, header 34dp, chip 5dp; full unchanged)",
-      "top = if (keysOpen) 4.dp else 8.dp" in panel
-      and ".height(if (keysOpen) 34.dp else 40.dp)" in panel
-      and "vertical = if (keysOpen) 5.dp else 7.dp" in panel
-      and "Arrangement.spacedBy(if (keysOpen) 5.dp else 8.dp)" in panel)
+check("compact panel height with keys (183dp, no bottom row)",
+      "else 183.dp" in root)
+check("header gaps reduced BOTH modes (top 4dp, header 34dp, chip 5dp, gaps 5/6dp)",
+      "top = 4.dp, bottom = 8.dp" in panel
+      and ".height(34.dp)" in panel
+      and "vertical = 5.dp" in panel
+      and "Arrangement.spacedBy(5.dp)" in panel
+      and "Arrangement.spacedBy(6.dp)" in panel)
 check("screenshot pill NOT duplicated (header full-only, toolbar with keys)",
       "!keysOpen && !isSensitive && screenshotThumbnail != null" in panel
       and "grammarEffectiveKeysOpen" in root.split("screenshotThumbnail = if")[1][:200])
@@ -142,7 +143,7 @@ check("cursor stays with keys on (buttons non-focusable + refocus on ABC toggle)
       panel.count("focusProperties { canFocus = false }") >= 7
       and "LaunchedEffect(keysOpen)" in panel)
 check("full panel 3-line boxes, compact 2-line, status never compresses",
-      "if (keysOpen) 48.dp else 66.dp" in panel
+      "if (keysOpen) 48.dp else 70.dp" in panel
       and panel.count("vertical = 4.dp") >= 2)
 check("no Clear button in compact (keys shown)",
       "if (!keysOpen) Box(" in panel)
@@ -159,10 +160,10 @@ check("Apply ALWAYS after Check, even no-changes (resultFor gate only)",
 check("full Apply splits bottom row equally, height fixed 44dp",
       "if (showApply) ApplyButton(Modifier.weight(1f))" in panel
       and "Modifier.fillMaxWidth().height(44.dp)" in panel
-      and "committedKeyboardHeight else 187.dp" in root)
-check("screenshot pill preview bigger (grammar 28dp thumb/36dp pill, toolbar pillHeight-4)",
+      and "committedKeyboardHeight else 183.dp" in root)
+check("screenshot pill preview bigger (grammar 28dp thumb/32dp pill, toolbar pillHeight-4)",
       "Modifier.size(28.dp).clip(RoundedCornerShape(7.dp))" in panel
-      and ".height(36.dp)" in panel
+      and ".height(32.dp)" in panel
       and ".size(pillHeight - 4.dp)" in root)
 check("Kotlin unit test exists", TEST.exists())
 
