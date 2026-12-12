@@ -1319,7 +1319,6 @@ class KiebordService : InputMethodService() {
                     navBarBottomInset = navBarBottomDp,
                     vibrationEnabled = preferencesState.vibrateOnKeypress,
                     voiceInputState = voiceInputState,
-                    voiceRmsDbFlow = voiceInputManager.rmsDb,
                     voicePunctuationStatus = voicePunctuationStatus,
                     voicePunctuationProvider = voicePunctuationProvider,
                     voicePunctuationState = voicePunctuationState,

@@ -102,7 +102,6 @@ import com.codepotro.borno.theme.ResolvedKeyVisual
 import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -115,12 +114,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import com.codepotro.borno.feature.ime.voice.VoiceInputState
-import com.codepotro.borno.feature.ime.voice.voiceWaveformLevel
 import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
@@ -507,10 +504,6 @@ fun KeyboardRootView(
     actionKeyVisual: ActionKeyVisual = ActionKeyVisual.DefaultEnter,
     vibrationEnabled: Boolean = true,
     voiceInputState: VoiceInputState = VoiceInputState.Idle,
-    // RMS for the waveform only; collected inside VoiceWaveform so
-    // level updates never recompose the whole keyboard (0.3.80 bug:
-    // RMS in Listening state starved recognizer text callbacks).
-    voiceRmsDbFlow: StateFlow<Float>? = null,
     voicePunctuationStatus: String = "",
     voicePunctuationProvider: String = "",
     voicePunctuationState: String = "idle",
@@ -2896,7 +2889,6 @@ fun KeyboardRootView(
             PanelAnimatedVisibility(visible = voiceListening) {
                 SpeakNowBar(
                     statusText = lastVoiceStatus,
-                    rmsDbFlow = voiceRmsDbFlow,
                     errorStatus = voicePunctuationStatus,
                     provider = voicePunctuationProvider,
                     providerState = voicePunctuationState,
@@ -4745,7 +4737,6 @@ fun GestureTrailOverlay(
 @Composable
 private fun SpeakNowBar(
     statusText: String,
-    rmsDbFlow: StateFlow<Float>? = null,
     errorStatus: String = "",
     provider: String = "",
     providerState: String = "idle",
@@ -4808,35 +4799,18 @@ private fun SpeakNowBar(
             Text(
                 statusText,
                 color = colorScheme.effectiveToolbarForeground,
-                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                 textAlign = TextAlign.Center
             )
-            // Speech waveform (user 2026-12-12): bars move with
-            // the recognizer RMS level so he can see how well
-            // speech is being picked up. Fixed 16dp slot inside
-            // the same bar height — no layout jump. An error/
-            // quota line takes the same slot instead of growing
-            // the bar.
-            Box(
-                // Horizontal padding (user 2026-12-12): wave was
-                // touching the provider/mic icons on both sides,
-                // so shorten it a little with a clear gap.
-                Modifier.height(18.dp).padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                if (errorStatus.isNotEmpty()) {
-                    Text(
-                        errorStatus,
-                        color = colorScheme.effectiveToolbarForeground.copy(alpha = 0.75f),
-                        fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
-                } else {
-                    VoiceWaveform(
-                        rmsDbFlow = rmsDbFlow,
-                        color = colorScheme.accentColor
-                    )
-                }
+            // Error/quota status: small line below "Speak now" (user-approved design),
+            // same bar height, no layout/animation change.
+            if (errorStatus.isNotEmpty()) {
+                Text(
+                    errorStatus,
+                    color = colorScheme.effectiveToolbarForeground.copy(alpha = 0.75f),
+                    fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
             }
         }
         Box(
@@ -4855,100 +4829,6 @@ private fun SpeakNowBar(
 }
 
 
-/**
- * Live speech waveform for the voice bar: a short scrolling
- * history of recognizer RMS levels drawn as rounded bars,
- * newest on the right. Silence keeps the bars at the floor;
- * speech makes them jump, so pickup strength is visible at a
- * glance. Purely visual — no audio is recorded or stored.
- */
-@Composable
-private fun VoiceWaveform(rmsDbFlow: StateFlow<Float>?, color: Color) {
-    // Collected here only: level updates recompose the waveform,
-    // never the keyboard or the recognizer callback path.
-    val rmsDb by (rmsDbFlow ?: remember {
-        kotlinx.coroutines.flow.MutableStateFlow(-2f)
-    }).collectAsState()
-    // Smooth glide (user 2026-12-12: wave went in dhakka/jerks,
-    // not smooth). Cause: history shifted one whole slot every
-    // 200ms and only the newest bar was animated, so every other
-    // bar teleported. Fix: fractional scroll offset animated
-    // linearly between samples (constant speed = no jerk), every
-    // bar height eased toward its target each frame, fade
-    // envelope from drawn position (continuous), RMS unquantized
-    // and emitted more often (waveform-only flow, keyboard
-    // unaffected). Size/fade/slow look unchanged.
-    val barCount = 36
-    val sampleMs = 110
-    val targets = remember { FloatArray(barCount) }
-    val displayed = remember { FloatArray(barCount) }
-    val scroll = remember { Animatable(0f) }
-    var frameTick by remember { mutableIntStateOf(0) }
-    // Append a history sample at a steady cadence, then glide
-    // the whole strip one slot left over the same interval.
-    val latestRmsDb by rememberUpdatedState(rmsDb)
-    LaunchedEffect(Unit) {
-        while (true) {
-            System.arraycopy(targets, 1, targets, 0, barCount - 1)
-            System.arraycopy(displayed, 1, displayed, 0, barCount - 1)
-            targets[barCount - 1] = voiceWaveformLevel(latestRmsDb)
-            displayed[barCount - 1] = displayed[barCount - 2]
-            scroll.snapTo(0f)
-            scroll.animateTo(
-                1f,
-                animationSpec = tween(sampleMs, easing = LinearEasing)
-            )
-        }
-    }
-    // Per-frame height easing (frame-rate independent) so bars
-    // rise/fall as a glide instead of stepping to each sample.
-    LaunchedEffect(Unit) {
-        var lastNs = 0L
-        while (true) {
-            androidx.compose.runtime.withFrameNanos { nowNs ->
-                if (lastNs != 0L) {
-                    val dtMs = (nowNs - lastNs) / 1_000_000f
-                    val alpha = 1f - kotlin.math.exp(-dtMs / 80f)
-                    for (i in 0 until barCount) {
-                        displayed[i] += (targets[i] - displayed[i]) * alpha
-                    }
-                }
-                lastNs = nowNs
-                frameTick++
-            }
-        }
-    }
-    Canvas(Modifier.fillMaxWidth().height(18.dp)) {
-        frameTick // redraw every frame while gliding
-        val slot = size.width / barCount
-        val barWidth = slot * 0.6f
-        val phase = scroll.value
-        for (index in 0 until barCount) {
-            val shown = displayed[index]
-            val pos = index - phase
-            // Fade envelope from drawn position: 0 at both
-            // ends, 1 in the middle, moves with the bar.
-            val envelope = kotlin.math.sin(
-                Math.PI * (pos + 0.5) / barCount
-            ).toFloat().coerceIn(0f, 1f)
-            val tapered = shown * (0.3f + 0.7f * envelope)
-            val barHeight = (2.5.dp.toPx() +
-                tapered * (size.height - 2.5.dp.toPx()))
-                .coerceAtMost(size.height)
-            val alpha = (0.15f + 0.85f * envelope) *
-                (0.45f + 0.55f * shown)
-            drawRoundRect(
-                color = color.copy(alpha = alpha.coerceIn(0f, 1f)),
-                topLeft = Offset(
-                    pos * slot + (slot - barWidth) / 2f,
-                    (size.height - barHeight) / 2f
-                ),
-                size = Size(barWidth, barHeight),
-                cornerRadius = CornerRadius(barWidth / 2f)
-            )
-        }
-    }
-}
 
 /**
  * Voice-bar provider logo (user 2026-12-11): same 40dp adaptive

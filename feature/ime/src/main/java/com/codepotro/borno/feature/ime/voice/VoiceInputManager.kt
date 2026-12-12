@@ -23,29 +23,13 @@ import java.util.Locale
  */
 sealed class VoiceInputState {
     data object Idle : VoiceInputState()
-    // RMS level deliberately NOT part of Listening: onRmsChanged
-    // fires many times a second, and a new Listening value each
-    // time recomposed the whole keyboard, starving the recognizer
-    // partial/final callbacks on the main thread (0.3.80: waveform
-    // shown but voice text never appeared). RMS lives in its own
-    // throttled flow collected only by the waveform.
+    // No RMS level in Listening (waveform removed 2026-12-12 at
+    // user direction, back to pre-wave voice bar): onRmsChanged
+    // must never publish state, or the whole keyboard recomposes
+    // many times a second and starves recognizer text callbacks.
     data class Listening(val statusText: String = "Speak now") : VoiceInputState()
     data class Error(val message: String) : VoiceInputState()
 }
-
-/**
- * SpeechRecognizer RMS is roughly -2 dB (silence) to 10 dB
- * (loud speech). Map it to 0..1 for the voice-bar waveform so
- * the user can see how strongly the mic is picking up speech.
- * Values outside the range (some recognizers report wider)
- * clamp instead of overflowing the bars.
- */
-fun voiceWaveformLevel(rmsDb: Float): Float =
-    // NaN slips through coerceIn (every comparison is false) and
-    // then poisons the waveform's eased bar heights for good:
-    // NaN targets shift through the whole history and no bar
-    // ever recovers. A recognizer reporting NaN means no level.
-    if (rmsDb.isNaN()) 0f else ((rmsDb + 2f) / 12f).coerceIn(0f, 1f)
 
 /**
  * Manages Google Speech Recognizer lifecycle, continuous listening, locale mapping,
@@ -58,10 +42,6 @@ class VoiceInputManager(private val context: Context) {
 
     private val _state = MutableStateFlow<VoiceInputState>(VoiceInputState.Idle)
     val state: StateFlow<VoiceInputState> = _state.asStateFlow()
-
-    private val _rmsDb = MutableStateFlow(-2f)
-    val rmsDb: StateFlow<Float> = _rmsDb.asStateFlow()
-    private var lastRmsEmitMs = 0L
 
     /** Only publish when the status actually changes. */
     private fun setListening(statusText: String) {
@@ -87,7 +67,7 @@ class VoiceInputManager(private val context: Context) {
         set(value) { banglaFallbackStep = value }
     // Speech heard (onBeginningOfSpeech) but session ended with
     // no partial/final text: bn-BD unsupported on this device
-    // shows up exactly like this (waveform moves, no lekha).
+    // shows up exactly like this (mic hears, no lekha).
     private var speechHeardSinceResult = false
     private var heardNoResultErrorCount = 0
     private var currentIntent: Intent? = null
@@ -444,16 +424,9 @@ class VoiceInputManager(private val context: Context) {
 
             override fun onRmsChanged(rmsdB: Float) {
                 if (sessionId != activeSessionId || !isListeningActive) return
+                // Activity only (waveform removed): never publish
+                // state here, recognizer text callbacks come first.
                 touchVoiceActivity()
-                // Throttle only (no quantize — quantized steps made the
-                // wave jerk): waveform-only flow, ~16 updates/s,
-                // not every recognizer callback. Never touches the
-                // Listening state, so the keyboard does not recompose
-                // and partial/final text callbacks are not starved.
-                val nowMs = System.currentTimeMillis()
-                if (nowMs - lastRmsEmitMs < RMS_EMIT_INTERVAL_MS) return
-                lastRmsEmitMs = nowMs
-                _rmsDb.value = rmsdB
             }
 
             override fun onBufferReceived(buffer: ByteArray?) {
@@ -640,7 +613,6 @@ class VoiceInputManager(private val context: Context) {
                 speechRecognizer?.destroy()
                 speechRecognizer = null
             } catch (_: Exception) {}
-            _rmsDb.value = -2f
             _state.value = VoiceInputState.Idle
             onSpeechDismissed?.invoke()
         }
@@ -663,7 +635,6 @@ class VoiceInputManager(private val context: Context) {
         private const val GOOGLE_VOICE_SERVICE = "com.google.android.voicesearch.service.RecognitionService"
         private const val EXTRA_UNSTABLE_TEXT = "android.speech.extra.UNSTABLE_TEXT"
         // Watchdog: recognizer hang guard for continuous dictation.
-        private const val RMS_EMIT_INTERVAL_MS = 60L
         private const val WATCHDOG_READY_MS = 12_000L
         private const val WATCHDOG_SILENCE_MS = 20_000L
         private const val WATCHDOG_SPEECH_MS = 20_000L
