@@ -1428,6 +1428,29 @@ class KiebordService : InputMethodService() {
                             updateSuggestions()
                         }
                     },
+                    onReplaceTextBeforeCursor = { original, corrected ->
+                        // Grammar Apply: replace ONLY if the editor
+                        // still ends with the exact text captured when
+                        // Grammar was opened; never blind-delete.
+                        var applied = false
+                        if (original.isNotEmpty() && corrected.isNotBlank() &&
+                            !isSensitiveOrNumberEditor()) {
+                            captureEdit {
+                                finishComposing()
+                                val ic = currentInputConnection
+                                val before = try {
+                                    ic?.getTextBeforeCursor(original.length, 0)?.toString() ?: ""
+                                } catch (_: Throwable) { "" }
+                                if (ic != null && before == original) {
+                                    ic.deleteSurroundingText(original.length, 0)
+                                    ic.commitText(corrected, 1)
+                                    applied = true
+                                    updateSuggestions()
+                                }
+                            }
+                        }
+                        applied
+                    },
                     onTranslateComposing = { text ->
                         if (isSensitiveOrNumberEditor()) {
                             translatorComposingActive = false

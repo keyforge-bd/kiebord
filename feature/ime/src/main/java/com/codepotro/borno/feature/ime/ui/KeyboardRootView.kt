@@ -143,6 +143,7 @@ import com.codepotro.borno.data.layout.PredefinedLayouts
 import com.codepotro.borno.feature.ime.clipboard.SandboxedClipboardManager
 import com.codepotro.borno.feature.ime.gesture.KeyCentroid
 import com.codepotro.borno.feature.ime.ui.clipboard.ClipboardPanelView
+import com.codepotro.borno.feature.ime.ui.GrammarPanelView
 import com.codepotro.borno.feature.ime.ui.emoji.EmojiPanelView
 import com.codepotro.borno.feature.ime.ui.emoji.EmojiRowBar
 import com.codepotro.borno.feature.ime.ui.emoji.EmojiSearchCardView
@@ -221,7 +222,7 @@ fun resolveEffectiveKey(
  * the translator card, so the two never stack visually.
  */
 enum class KeyboardSurface {
-    TRANSLATOR, EMOJI_SEARCH, EMOJI, CLIPBOARD, TEXT_EDIT, RESIZER, VOICE
+    TRANSLATOR, EMOJI_SEARCH, EMOJI, CLIPBOARD, TEXT_EDIT, RESIZER, VOICE, GRAMMAR
 }
 
 /**
@@ -432,6 +433,7 @@ fun KeyboardRootView(
     rowHeightScale: Float = 1.0f,
     onRequestTypedText: () -> String = { "" },
     onInsertText: (String) -> Unit = {},
+    onReplaceTextBeforeCursor: (String, String) -> Boolean = { _, _ -> false },
     onTranslateComposing: (String) -> Unit = {},
     onTranslateCommit: () -> Unit = {},
     onTranslateCancel: () -> Unit = {},
@@ -618,7 +620,8 @@ fun KeyboardRootView(
         ToolbarAction.ONE_HANDED,
         ToolbarAction.THEME_TOGGLE,
         ToolbarAction.TRADITIONAL_MODE,
-        ToolbarAction.EMOJI_ROW_TOGGLE
+        ToolbarAction.EMOJI_ROW_TOGGLE,
+        ToolbarAction.GRAMMAR
     )
     var pinnedTools by remember(initialPinnedTools) {
         var pinned = (initialPinnedTools ?: defaultPinned).filter { it != ToolbarAction.SHARE_BORNO && it != ToolbarAction.UNDO && it != ToolbarAction.REDO }.distinct()
@@ -754,6 +757,8 @@ fun KeyboardRootView(
     var isToolsDrawerOpen by remember { mutableStateOf(false) }
     var isSuggestionsExpanded by remember { mutableStateOf(false) }
     var isResizerOpen by remember { mutableStateOf(false) }
+    var isGrammarOpen by remember { mutableStateOf(false) }
+    var grammarSourceText by remember { mutableStateOf("") }
 
     // "Keep Translator Open" setting: session holder survives keyboard
     // hide/reopen (composition disposal) within the process.
@@ -826,6 +831,7 @@ fun KeyboardRootView(
             if (isClipboardOpen) add(KeyboardSurface.CLIPBOARD)
             if (isTextEditOpen) add(KeyboardSurface.TEXT_EDIT)
             if (isResizerOpen) add(KeyboardSurface.RESIZER)
+            if (isGrammarOpen) add(KeyboardSurface.GRAMMAR)
             if (voiceInputState is VoiceInputState.Listening) add(KeyboardSurface.VOICE)
         }
         surfacesToCloseOnOpen(opening, currentlyOpen).forEach { surface ->
@@ -836,6 +842,7 @@ fun KeyboardRootView(
                 KeyboardSurface.CLIPBOARD -> isClipboardOpen = false
                 KeyboardSurface.TEXT_EDIT -> isTextEditOpen = false
                 KeyboardSurface.RESIZER -> isResizerOpen = false
+                KeyboardSurface.GRAMMAR -> isGrammarOpen = false
                 KeyboardSurface.VOICE -> onDismissVoiceTyping()
             }
         }
@@ -1828,6 +1835,19 @@ fun KeyboardRootView(
                     isTranslateOpen = true
                 }
             }
+            ToolbarAction.GRAMMAR -> {
+                if (isGrammarOpen) {
+                    isGrammarOpen = false
+                } else {
+                    // Explicit Grammar tap only: capture the text
+                    // before cursor for the panel. Nothing is sent
+                    // anywhere until Check is tapped in the panel;
+                    // general typing is never auto-sent to cloud.
+                    grammarSourceText = if (isPasswordField || isIncognitoMode) "" else onRequestTypedText()
+                    closeOtherSurfaces(KeyboardSurface.GRAMMAR)
+                    isGrammarOpen = true
+                }
+            }
             ToolbarAction.CLIPBOARD -> {
                 if (isClipboardOpen) {
                     isClipboardOpen = false
@@ -1941,6 +1961,7 @@ fun KeyboardRootView(
             ToolbarAction.EMOJI -> isEmojiOpen
             ToolbarAction.RESIZER -> !isFloating && isResizerOpen
             ToolbarAction.CLIPBOARD -> isClipboardOpen
+            ToolbarAction.GRAMMAR -> isGrammarOpen
             ToolbarAction.TRANSLATE -> isTranslateOpen
             ToolbarAction.TEXT_EDIT -> isTextEditOpen
             ToolbarAction.NUMBER_PAD -> isNumberPadActive
@@ -2022,6 +2043,7 @@ fun KeyboardRootView(
         val activePanel = when {
             isTextEditOpen -> "textedit"
             isClipboardOpen -> "clipboard"
+            isGrammarOpen -> "grammar"
             isEmojiOpen -> "emoji"
             else -> "keyboard"
         }
@@ -2144,6 +2166,31 @@ fun KeyboardRootView(
             )
           }
           } // key(panel)
+        } else if (panel == "grammar") {
+          key(panel) {
+          PanelAnimatedVisibility(
+            visible = !panelExiting,
+            modifier = Modifier.matchParentSize().zIndex(5f),
+            contentModifier = Modifier.fillMaxSize()
+                .then(if (containerBgBrush != null) Modifier.background(containerBgBrush) else Modifier.background(colorScheme.containerBackground.copy(alpha = 1f)))
+                .consumePanelTapsOnly(),
+            slideDistance = toolbarHeight + keyboardContentHeight + 90.dp,
+            contentAlignment = Alignment.BottomCenter,
+            onExitFinished = { keyboardRiseOnReturn = false; displayedPanel = "keyboard"; panelExiting = false },
+            enterSlide = panelEnterSlide
+          ) {
+            GrammarPanelView(
+                sourceText = grammarSourceText,
+                isSensitive = isPasswordField || isIncognitoMode,
+                geminiModel = translatorGeminiModel,
+                groqModel = translatorGroqModel,
+                height = toolbarHeight + keyboardContentHeight,
+                modifier = Modifier.padding(start = topBarStartInset, end = topBarEndInset),
+                onClose = { isGrammarOpen = false },
+                onApply = { corrected -> onReplaceTextBeforeCursor(grammarSourceText, corrected) }
+            )
+          }
+          }
         } else if (panel == "emoji") {
           key(panel) {
           PanelAnimatedVisibility(
@@ -2943,7 +2990,7 @@ fun KeyboardRootView(
                         .height(keyboardContentHeight)
                         .padding(start = keyboardStartInset, end = keyboardEndInset)
                 ) {
-                    val isAnyPanelOpen = (isSuggestionsExpanded && suggestions.isNotEmpty()) || isToolsDrawerOpen || isClipboardOpen || isEmojiOpen
+                    val isAnyPanelOpen = (isSuggestionsExpanded && suggestions.isNotEmpty()) || isToolsDrawerOpen || isClipboardOpen || isGrammarOpen || isEmojiOpen
                     val areKeysInteractive = isKeysInteractive && !isAnyPanelOpen
                     var keyboardColumnCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 

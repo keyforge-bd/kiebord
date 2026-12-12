@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Spellcheck
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.TouchApp
@@ -81,7 +82,8 @@ enum class ToolbarAction {
     NUMBER_PAD,
     EMOJI_ROW_TOGGLE,
     SHARE_BORNO,
-    TRANSLATE
+    TRANSLATE,
+    GRAMMAR
 }
 
 data class ToolbarItem(
@@ -170,7 +172,8 @@ fun ReorderableToolbar(
             ToolbarAction.NUMBER_PAD to ToolbarItem(ToolbarAction.NUMBER_PAD, icon = Icons.Outlined.Dialpad, description = "Number Pad"),
             ToolbarAction.EMOJI_ROW_TOGGLE to ToolbarItem(ToolbarAction.EMOJI_ROW_TOGGLE, icon = Icons.Outlined.Mood, description = "Emoji Row"),
             ToolbarAction.SHARE_BORNO to ToolbarItem(ToolbarAction.SHARE_BORNO, icon = Icons.Outlined.Share, description = "Share Borno"),
-            ToolbarAction.TRANSLATE to ToolbarItem(ToolbarAction.TRANSLATE, icon = Icons.Outlined.Translate, description = "Translate")
+            ToolbarAction.TRANSLATE to ToolbarItem(ToolbarAction.TRANSLATE, icon = Icons.Outlined.Translate, description = "Translate"),
+            ToolbarAction.GRAMMAR to ToolbarItem(ToolbarAction.GRAMMAR, icon = Icons.Outlined.Spellcheck, description = "Grammar")
         )
     }
 

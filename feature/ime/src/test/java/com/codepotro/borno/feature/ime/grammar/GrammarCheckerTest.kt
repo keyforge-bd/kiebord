@@ -1,0 +1,220 @@
+package com.codepotro.borno.feature.ime.grammar
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class GrammarCheckerTest {
+
+    @Test
+    fun `capitalizes sentence starts and standalone i`() {
+        assertEquals("Hello world", GrammarChecker.correct("hello world"))
+        assertEquals(
+            "Hello. How are you? I am fine",
+            GrammarChecker.correct("hello. how are you? i am fine")
+        )
+        assertEquals(
+            "\"Hello\" she said",
+            GrammarChecker.correct("\"hello\" she said")
+        )
+        assertEquals(
+            "Hello\n\nWorld",
+            GrammarChecker.correct("hello\n\nworld")
+        )
+    }
+
+    @Test
+    fun `fixes spacing around punctuation and preserves outer whitespace`() {
+        assertEquals(
+            "  Hello, world!  ",
+            GrammarChecker.correct("  hello   ,world !  ")
+        )
+        // A Capitalized sentence glued to the previous one is
+        // separated; a lowercase continuation (file names,
+        // abbreviations) is left as typed.
+        assertEquals(
+            "Hello. World",
+            GrammarChecker.correct("hello.World")
+        )
+        assertEquals(
+            "Open file.txt now",
+            GrammarChecker.correct("open file.txt now")
+        )
+    }
+
+    @Test
+    fun `does not add terminal punctuation to fragments`() {
+        assertEquals("Hello there", GrammarChecker.correct("hello there"))
+        assertEquals("", GrammarChecker.correct(""))
+        assertEquals("   ", GrammarChecker.correct("   "))
+    }
+
+    @Test
+    fun `fixes contractions and verb agreement`() {
+        assertEquals(
+            "I don't know, but he goes to school",
+            GrammarChecker.correct("i dont know ,but he go to school")
+        )
+        assertEquals(
+            "They go and he has a car. She doesn't like it",
+            GrammarChecker.correct(
+                "they goes and he have a car . she don't like it"
+            )
+        )
+        assertEquals(
+            "He did go there yesterday",
+            GrammarChecker.correct("he did went there yesterday")
+        )
+        assertEquals(
+            "He is my friend",
+            GrammarChecker.correct("him is my friend")
+        )
+        assertEquals("DON'T GO", GrammarChecker.correct("DONT GO"))
+    }
+
+    @Test
+    fun `fixes a and an including sound exceptions`() {
+        assertEquals(
+            "I saw an apple and a book at a university in an hour",
+            GrammarChecker.correct(
+                "i saw a apple and an book at a university in an hour"
+            )
+        )
+        assertEquals(
+            "I have an MBA and a USB",
+            GrammarChecker.correct("i have an MBA and a USB")
+        )
+    }
+
+    @Test
+    fun `fixes common phrase mistakes`() {
+        assertEquals(
+            "I could have done it, you're welcome",
+            GrammarChecker.correct("i could of done it , your welcome")
+        )
+        assertEquals(
+            "It's a beautiful day",
+            GrammarChecker.correct("its a beautiful day")
+        )
+        assertEquals(
+            "There are many people and there is a dog",
+            GrammarChecker.correct(
+                "there is many people and there are a dog"
+            )
+        )
+        assertEquals(
+            "This is better",
+            GrammarChecker.correct("this is more better")
+        )
+    }
+
+    @Test
+    fun `removes doubled words`() {
+        assertEquals(
+            "The cat is happy",
+            GrammarChecker.correct("the the cat is is happy")
+        )
+        // Legitimate repeats stay.
+        assertEquals(
+            "I had had enough",
+            GrammarChecker.correct("i had had enough")
+        )
+    }
+
+    @Test
+    fun `fixes common misspellings and proper nouns`() {
+        assertEquals(
+            "The friend doesn't receive grammar lessons on Monday",
+            GrammarChecker.correct(
+                "teh freind doesnt recieve grammer lessons on monday"
+            )
+        )
+        assertEquals(
+            "I speak English and Bangla",
+            GrammarChecker.correct("i speak english and bangla")
+        )
+    }
+
+    @Test
+    fun `abbreviations and ellipsis do not start a sentence`() {
+        assertEquals(
+            "Dr. smith met Mr. rahman. They talked",
+            GrammarChecker.correct("dr. smith met mr. rahman. they talked")
+        )
+        assertEquals(
+            "Use fruit, e.g. apples are good",
+            GrammarChecker.correct("use fruit, e.g. apples are good")
+        )
+        assertEquals(
+            "Wait... then go",
+            GrammarChecker.correct("wait... then go")
+        )
+    }
+
+    @Test
+    fun `bangla spacing doubled words and negative na`() {
+        assertEquals(
+            "আমি স্কুলে যাব না। তুমি কি যাবে?",
+            GrammarChecker.correct("আমি আমি স্কুলে যাবনা । তুমি কি যাবে ?")
+        )
+        assertEquals(
+            "আমি ভালো আছি। তুমি কেমন আছো",
+            GrammarChecker.correct("আমি ভালো আছি।তুমি কেমন আছো")
+        )
+        assertEquals(
+            "আমি school এ যাই",
+            GrammarChecker.correct("আমি schoolএ যাই")
+        )
+    }
+
+    @Test
+    fun `urls emails and numbers are untouched`() {
+        assertEquals(
+            "Visit https://example.com/a,b?x=1, or mail me at " +
+                "first.last+tag@example.co.uk.",
+            GrammarChecker.correct(
+                "visit https://example.com/a,b?x=1 , or mail me at " +
+                    "first.last+tag@example.co.uk."
+            )
+        )
+        assertEquals(
+            "It costs 1,000 taka at 12:30",
+            GrammarChecker.correct("it costs 1,000 taka at 12:30")
+        )
+    }
+
+    @Test
+    fun `already correct text is unchanged`() {
+        val english = "The quick brown fox jumps over the lazy dog."
+        assertEquals(english, GrammarChecker.correct(english))
+        val bangla = "আমি স্কুলে যাই। তুমি কেমন আছো?"
+        assertEquals(bangla, GrammarChecker.correct(bangla))
+        assertEquals("HELLO WORLD", GrammarChecker.correct("HELLO WORLD"))
+        assertEquals(
+            "If I were you, I would go.",
+            GrammarChecker.correct("if i were you, i would go.")
+        )
+        // Causative "it" + base verb and past-tense "read" are
+        // already correct and must not be "fixed".
+        assertEquals(
+            "Let it go and make it work.",
+            GrammarChecker.correct("let it go and make it work.")
+        )
+        assertEquals(
+            "She read the book yesterday.",
+            GrammarChecker.correct("she read the book yesterday.")
+        )
+    }
+
+    @Test
+    fun `correction is idempotent`() {
+        val samples = listOf(
+            "i dont know ,but he go to school",
+            "আমি আমি স্কুলে যাবনা । তুমি কি যাবে ?",
+            "they goes and he have a apple . she don't like it"
+        )
+        for (sample in samples) {
+            val once = GrammarChecker.correct(sample)
+            assertEquals(once, GrammarChecker.correct(once))
+        }
+    }
+}

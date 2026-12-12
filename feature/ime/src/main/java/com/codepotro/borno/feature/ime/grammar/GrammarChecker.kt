@@ -1,0 +1,556 @@
+package com.codepotro.borno.feature.ime.grammar
+
+/**
+ * On-device, rule-based grammar cleanup for English, Bangla and
+ * mixed text. Pure Kotlin: no Android types, no I/O, no logging.
+ *
+ * Deliberately conservative. It fixes spacing, sentence
+ * capitalization and a small set of high-confidence common
+ * mistakes (contractions, a/an, pronoun/verb agreement,
+ * doubled words, common misspellings, Bangla dari spacing).
+ * It does NOT add terminal punctuation, translate, reorder
+ * words or guess at meaning, so fragments stay fragments and
+ * the user can review the result before applying it.
+ *
+ * Leading/trailing whitespace is preserved (the text may be a
+ * selection inside a larger field). URLs and email addresses
+ * are left byte-for-byte untouched.
+ */
+object GrammarChecker {
+
+    fun correct(text: String): String {
+        if (text.isBlank()) return text
+        val leading = text.takeWhile { it.isWhitespace() }
+        val trailing = text.takeLastWhile { it.isWhitespace() }
+        var result = text.trim()
+
+        val protectedSpans = mutableListOf<String>()
+        result = protectUrlsAndEmails(result, protectedSpans)
+
+        result = normalizeSpacing(result)
+        result = applyPhraseFixes(result)
+        result = applyWordFixes(result)
+        result = fixArticles(result)
+        result = fixVerbAgreement(result)
+        result = removeDoubledWords(result)
+        result = capitalizeSentences(result)
+        // Phrase/word fixes can reintroduce a space before
+        // punctuation only via replacements that contain none,
+        // but a second spacing pass is cheap and keeps the
+        // invariant if the rule tables grow.
+        result = normalizeSpacing(result)
+
+        protectedSpans.forEachIndexed { index, span ->
+            result = result.replace(placeholder(index), span)
+        }
+        return leading + result + trailing
+    }
+
+    // ------------------------------------------------ spacing
+
+    private fun normalizeSpacing(text: String): String {
+        var result = text
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .replace('\t', ' ')
+        // Collapse runs of spaces; keep paragraph breaks.
+        result = Regex(" {2,}").replace(result, " ")
+        result = Regex(" *\n *").replace(result, "\n")
+        result = Regex("\n{3,}").replace(result, "\n\n")
+        // Repeated punctuation: ",," ";;" "।।" ".." (but keep "...").
+        result = Regex("([,;:।])\\1+").replace(result, "$1")
+        result = Regex("(?<!\\.)\\.{2}(?!\\.)").replace(result, ".")
+        result = Regex("\\?{2,}").replace(result, "?")
+        // No space before closing punctuation / brackets / %.
+        result = Regex(" +([,.!?;:।%)\\]}])").replace(result, "$1")
+        // No space just inside opening brackets.
+        result = Regex("([(\\[{]) +").replace(result, "$1")
+        // Space after , ; : । ? ! when a word follows. Digits are
+        // excluded so 1,000 and 12:30 survive. \uE000 is the
+        // start of a protected URL/email placeholder.
+        result = Regex("([,;:।!?])(?=[A-Za-z\u0980-\u09FF\uE000])")
+            .replace(result, "$1 ")
+        // Space after a closing bracket when a word follows.
+        result = Regex("([)\\]}])(?=[A-Za-z\u0980-\u09FF])")
+            .replace(result, "$1 ")
+        // Sentence glued to the next one: "hello.World".
+        // Lowercase-before / Capitalized-after keeps file names
+        // and abbreviations like e.g. mostly intact.
+        result = Regex("(?<=[a-z])\\.(?=[A-Z][a-z])").replace(result, ". ")
+        result = Regex("(?<=[A-Za-z])\\.(?=[\u0980-\u09FF])").replace(result, ". ")
+        // Bangla and Latin words glued together get a space.
+        result = Regex("(?<=[\u0980-\u09FF])(?=[A-Za-z])").replace(result, " ")
+        result = Regex("(?<=[A-Za-z])(?=[\u0980-\u09FF])").replace(result, " ")
+        return result
+    }
+
+    // ------------------------------------------------ phrases
+
+    private val phraseFixes: List<Pair<String, String>> = listOf(
+        // could of -> could have
+        "could of" to "could have",
+        "should of" to "should have",
+        "would of" to "would have",
+        "must of" to "must have",
+        "might of" to "might have",
+        "could not of" to "could not have",
+        "should not of" to "should not have",
+        "would not of" to "would not have",
+        // your / its / their confusions with a clear signal word
+        "your welcome" to "you're welcome",
+        "its a" to "it's a",
+        "its an" to "it's an",
+        "its the" to "it's the",
+        "its very" to "it's very",
+        "its not" to "it's not",
+        "its going" to "it's going",
+        "its been" to "it's been",
+        "their is" to "there is",
+        "their are" to "there are",
+        "their was" to "there was",
+        "their were" to "there were",
+        // there is/are agreement with a clear quantity signal
+        "there is many" to "there are many",
+        "there is several" to "there are several",
+        "there is two" to "there are two",
+        "there is three" to "there are three",
+        "there is four" to "there are four",
+        "there is five" to "there are five",
+        "there is six" to "there are six",
+        "there is seven" to "there are seven",
+        "there is eight" to "there are eight",
+        "there is nine" to "there are nine",
+        "there is ten" to "there are ten",
+        "there are a" to "there is a",
+        "there are an" to "there is an",
+        "there are one" to "there is one",
+        // pronoun + be/have/do agreement ("if I were" and
+        // "if he were" are correct subjunctive: not touched)
+        "i is" to "I am",
+        "i are" to "I am",
+        "you is" to "you are",
+        "you was" to "you were",
+        "he are" to "he is",
+        "she are" to "she is",
+        "it are" to "it is",
+        "we is" to "we are",
+        "they is" to "they are",
+        "we was" to "we were",
+        "they was" to "they were",
+        "he don't" to "he doesn't",
+        "she don't" to "she doesn't",
+        "it don't" to "it doesn't",
+        "i doesn't" to "I don't",
+        "you doesn't" to "you don't",
+        "we doesn't" to "we don't",
+        "they doesn't" to "they don't",
+        // "it have/do" is handled in fixVerbAgreement, which
+        // can see a causative before it ("let it have/do").
+        "he have" to "he has",
+        "she have" to "she has",
+        "i has" to "I have",
+        "you has" to "you have",
+        "we has" to "we have",
+        "they has" to "they have",
+        "he do" to "he does",
+        "she do" to "she does",
+        // double comparatives / superlatives
+        "more better" to "better",
+        "more worse" to "worse",
+        "more easier" to "easier",
+        "more faster" to "faster",
+        "more bigger" to "bigger",
+        "more smaller" to "smaller",
+        "more happier" to "happier",
+        "most easiest" to "easiest",
+        "most fastest" to "fastest",
+        "most biggest" to "biggest",
+        "most smallest" to "smallest",
+        "most happiest" to "happiest",
+        "lets go" to "let's go",
+        // Bangla: negative না is written as its own word
+        "যাবনা" to "যাব না",
+        "করবনা" to "করব না",
+        "খাবনা" to "খাব না",
+        "দেখবনা" to "দেখব না",
+        "আসবনা" to "আসব না",
+        "পারবনা" to "পারব না",
+        "চাইনা" to "চাই না",
+        "জানিনা" to "জানি না",
+        "বুঝিনা" to "বুঝি না",
+        "হবেনা" to "হবে না",
+        "করেনা" to "করে না",
+        "যায়না" to "যায় না"
+    )
+
+    private fun applyPhraseFixes(text: String): String {
+        var result = text
+        for ((phrase, replacement) in phraseFixes) {
+            result = replacePhrase(result, phrase, replacement)
+        }
+        // Object pronoun used as the subject at a sentence start:
+        // "Him is my friend." -> "He is my friend."
+        val subjectFixes = mapOf(
+            "him" to "he", "her" to "she", "them" to "they", "us" to "we"
+        )
+        result = Regex(
+            "(^|[.!?।]\\s+|\\n\\s*)(him|her|them|us)(\\s+)(is|are|was|were)(?![A-Za-z'])",
+            RegexOption.IGNORE_CASE
+        ).replace(result) { match ->
+            val pronoun = match.groupValues[2]
+            val fixed = subjectFixes.getValue(pronoun.lowercase())
+            match.groupValues[1] + matchCase(pronoun, fixed) +
+                match.groupValues[3] + match.groupValues[4]
+        }
+        return result
+    }
+
+    // ------------------------------------------------ words
+
+    private val wordFixes: Map<String, String> = mapOf(
+        // missing apostrophes
+        "dont" to "don't", "cant" to "can't", "wont" to "won't",
+        "isnt" to "isn't", "arent" to "aren't", "didnt" to "didn't",
+        "doesnt" to "doesn't", "havent" to "haven't",
+        "hasnt" to "hasn't", "hadnt" to "hadn't",
+        "couldnt" to "couldn't", "shouldnt" to "shouldn't",
+        "wouldnt" to "wouldn't", "thats" to "that's",
+        "whats" to "what's", "heres" to "here's",
+        "theres" to "there's", "im" to "I'm", "ive" to "I've",
+        "youre" to "you're", "theyre" to "they're",
+        "weve" to "we've", "youve" to "you've",
+        "theyve" to "they've", "wouldve" to "would've",
+        "couldve" to "could've", "shouldve" to "should've",
+        "mustve" to "must've",
+        // common misspellings
+        "teh" to "the", "recieve" to "receive",
+        "adress" to "address", "seperate" to "separate",
+        "definately" to "definitely", "occured" to "occurred",
+        "untill" to "until", "wich" to "which",
+        "thier" to "their", "freind" to "friend",
+        "beleive" to "believe", "acheive" to "achieve",
+        "enviroment" to "environment", "goverment" to "government",
+        "independant" to "independent", "neccessary" to "necessary",
+        "occassion" to "occasion", "publically" to "publicly",
+        "realy" to "really", "writen" to "written",
+        "langauge" to "language", "grammer" to "grammar",
+        "tommorow" to "tomorrow", "tomarrow" to "tomorrow",
+        "happyness" to "happiness", "beautifull" to "beautiful",
+        "carefull" to "careful", "usefull" to "useful",
+        "helpfull" to "helpful", "successfull" to "successful",
+        "succesful" to "successful", "finaly" to "finally",
+        "basicly" to "basically", "generaly" to "generally",
+        "usualy" to "usually", "truely" to "truly",
+        "arguement" to "argument", "begginer" to "beginner",
+        "calender" to "calendar", "comming" to "coming",
+        "completly" to "completely", "embarass" to "embarrass",
+        "experiance" to "experience", "foriegn" to "foreign",
+        "fourty" to "forty", "happend" to "happened",
+        "immediatly" to "immediately", "knowlege" to "knowledge",
+        "libary" to "library", "noticable" to "noticeable",
+        "peice" to "piece", "reccomend" to "recommend",
+        "refering" to "referring", "relevent" to "relevant",
+        "requirment" to "requirement", "secretery" to "secretary",
+        "sieze" to "seize", "similiar" to "similar",
+        "speach" to "speech", "tendancy" to "tendency",
+        "tounge" to "tongue", "wierd" to "weird",
+        "writting" to "writing", "alot" to "a lot",
+        // proper nouns that are not ordinary words in lowercase
+        // (may/march/august are skipped: they are common words)
+        "monday" to "Monday", "tuesday" to "Tuesday",
+        "wednesday" to "Wednesday", "thursday" to "Thursday",
+        "friday" to "Friday", "saturday" to "Saturday",
+        "sunday" to "Sunday",
+        "january" to "January", "february" to "February",
+        "april" to "April", "june" to "June", "july" to "July",
+        "september" to "September", "october" to "October",
+        "november" to "November", "december" to "December",
+        "english" to "English", "bangla" to "Bangla",
+        "bengali" to "Bengali",
+        // ("ms" is skipped: it is also milliseconds)
+        "mr" to "Mr", "mrs" to "Mrs",
+        "dr" to "Dr", "prof" to "Prof"
+    )
+
+    private fun applyWordFixes(text: String): String {
+        var result = text
+        for ((word, replacement) in wordFixes) {
+            result = replacePhrase(result, word, replacement)
+        }
+        // Standalone "i" is the pronoun.
+        result = Regex("(?<![A-Za-z'])i(?![A-Za-z'])").replace(result, "I")
+        return result
+    }
+
+    // ------------------------------------------------ a / an
+
+    private val anExceptions = setOf(
+        "hour", "hours", "honest", "honestly", "honour", "honor",
+        "heir", "heirs", "herb", "herbs"
+    )
+    private val aExceptions = setOf(
+        "university", "universities", "unicorn", "unicorns",
+        "unique", "unit", "units", "union", "unions", "united",
+        "unify", "uniform", "uniforms", "user", "users", "useful",
+        "useless", "utensil", "utensils", "european", "europeans",
+        "eulogy", "eulogies", "euphemism", "euphemisms",
+        "one", "once", "ouija"
+    )
+
+    private fun fixArticles(text: String): String =
+        Regex("(?<![A-Za-z'])(a|an)(\\s+)([A-Za-z][A-Za-z'-]*)", RegexOption.IGNORE_CASE)
+            .replace(text) { match ->
+                val article = match.groupValues[1]
+                val next = match.groupValues[3]
+                val lower = next.lowercase()
+                val wantAn = when {
+                    lower in anExceptions -> true
+                    lower in aExceptions -> false
+                    // Short acronyms are read letter by letter:
+                    // an MBA, a USB. Longer ones (NASA) are words.
+                    next.length in 2..3 && next.all { it.isUpperCase() } ->
+                        next.first() in "AEFHILMNORSX"
+                    else -> lower.first() in "aeiou"
+                }
+                val fixed = if (wantAn) "an" else "a"
+                matchCase(article, fixed) + match.groupValues[2] + next
+            }
+
+    // ------------------------------------------------ verbs
+
+    private val baseToThirdPerson: Map<String, String> = mapOf(
+        "go" to "goes", "do" to "does", "play" to "plays",
+        "like" to "likes", "want" to "wants", "need" to "needs",
+        "work" to "works", "live" to "lives", "come" to "comes",
+        "make" to "makes", "take" to "takes", "know" to "knows",
+        "think" to "thinks", "see" to "sees", "look" to "looks",
+        "use" to "uses", "find" to "finds", "give" to "gives",
+        "tell" to "tells", "write" to "writes", "run" to "runs",
+        // ("read" is skipped: "she read yesterday" is past tense)
+        "speak" to "speaks", "buy" to "buys", "have" to "has",
+        "choose" to "chooses", "say" to "says", "try" to "tries",
+        "watch" to "watches", "study" to "studies",
+        "teach" to "teaches", "help" to "helps", "love" to "loves",
+        "eat" to "eats", "drink" to "drinks", "sleep" to "sleeps",
+        "sing" to "sings", "drive" to "drives", "bring" to "brings",
+        "keep" to "keeps", "feel" to "feels", "leave" to "leaves",
+        "meet" to "meets", "pay" to "pays", "sit" to "sits",
+        "stand" to "stands", "hear" to "hears", "grow" to "grows",
+        "send" to "sends", "build" to "builds", "draw" to "draws",
+        "spend" to "spends", "wear" to "wears", "win" to "wins",
+        "lose" to "loses", "fall" to "falls", "begin" to "begins",
+        "understand" to "understands", "remember" to "remembers",
+        "happen" to "happens", "seem" to "seems", "show" to "shows"
+    )
+
+    private val causativeVerbs = setOf(
+        "let", "make", "help", "watch", "see", "hear", "feel",
+        "notice", "observe"
+    )
+
+    private val pastToBase: Map<String, String> = mapOf(
+        "went" to "go", "saw" to "see", "came" to "come",
+        "took" to "take", "gave" to "give", "wrote" to "write",
+        "spoke" to "speak", "broke" to "break", "chose" to "choose",
+        "drove" to "drive", "ate" to "eat", "fell" to "fall",
+        "felt" to "feel", "found" to "find", "got" to "get",
+        "had" to "have", "knew" to "know", "left" to "leave",
+        "lost" to "lose", "made" to "make", "paid" to "pay",
+        "ran" to "run", "said" to "say", "sent" to "send",
+        "sat" to "sit", "stood" to "stand", "taught" to "teach",
+        "thought" to "think", "told" to "tell",
+        "understood" to "understand", "wore" to "wear",
+        "won" to "win", "bought" to "buy", "brought" to "bring",
+        "built" to "build", "caught" to "catch", "kept" to "keep",
+        "met" to "meet", "slept" to "sleep", "spent" to "spend",
+        "grew" to "grow", "drew" to "draw", "began" to "begin",
+        "drank" to "drink", "sang" to "sing", "swam" to "swim",
+        "forgot" to "forget", "hid" to "hide", "rode" to "ride",
+        "rose" to "rise", "shook" to "shake", "stole" to "steal",
+        "threw" to "throw", "woke" to "wake", "heard" to "hear",
+        "held" to "hold", "became" to "become"
+    )
+
+    private fun fixVerbAgreement(text: String): String {
+        var result = text
+        // he/she/it + base verb -> third person ("he go" -> "he goes")
+        for ((base, third) in baseToThirdPerson) {
+            val input = result
+            result = Regex(
+                "(?<![A-Za-z'])(he|she|it)(\\s+)($base)(?![A-Za-z'])",
+                RegexOption.IGNORE_CASE
+            ).replace(input) { match ->
+                // Causative/perception verbs take "it" + base
+                // verb correctly: "let it go", "make it work",
+                // "watch it fall" must not become "it goes" etc.
+                val previousWord = input
+                    .substring(0, match.range.first)
+                    .trimEnd()
+                    .takeLastWhile { it.isLetter() }
+                    .lowercase()
+                if (match.groupValues[1].lowercase() == "it" &&
+                    previousWord in causativeVerbs
+                ) {
+                    match.value
+                } else {
+                    match.groupValues[1] + match.groupValues[2] +
+                        matchCase(match.groupValues[3], third)
+                }
+            }
+            // I/you/we/they + third person -> base ("they goes" -> "they go")
+            result = Regex(
+                "(?<![A-Za-z'])(i|you|we|they)(\\s+)($third)(?![A-Za-z'])",
+                RegexOption.IGNORE_CASE
+            ).replace(result) { match ->
+                match.groupValues[1] + match.groupValues[2] +
+                    matchCase(match.groupValues[3], base)
+            }
+        }
+        // did / didn't + past tense -> base ("did went" -> "did go")
+        for ((past, base) in pastToBase) {
+            result = Regex(
+                "(?<![A-Za-z'])(did|didn't)(\\s+(?:not\\s+)?)($past)(?![A-Za-z'])",
+                RegexOption.IGNORE_CASE
+            ).replace(result) { match ->
+                match.groupValues[1] + match.groupValues[2] +
+                    matchCase(match.groupValues[3], base)
+            }
+        }
+        return result
+    }
+
+    // ------------------------------------------------ doubled words
+
+    private val doubledWordExclusions = setOf(
+        // Legitimate or expressive repeats.
+        "had", "that", "very", "so", "ha", "no", "yes"
+    )
+
+    private fun removeDoubledWords(text: String): String {
+        val pattern = Regex(
+            "(?<![A-Za-z\u0980-\u09FF'])" +
+                "([A-Za-z]+|[\u0980-\u09FF]+)(\\s+)\\1" +
+                "(?![A-Za-z\u0980-\u09FF'])",
+            RegexOption.IGNORE_CASE
+        )
+        var result = text
+        // Repeat so "the the the" collapses fully.
+        while (true) {
+            val next = pattern.replace(result) { match ->
+                val word = match.groupValues[1]
+                val second = match.value.substringAfterLast(' ', match.value)
+                    .substringAfterLast('\n')
+                when {
+                    word.lowercase() in doubledWordExclusions -> match.value
+                    // "John John" may be a name; only collapse a
+                    // capitalized repeat when it is a common word
+                    // shape (second copy lowercase).
+                    word.first().isUpperCase() &&
+                        second.firstOrNull()?.isUpperCase() == true &&
+                        word.lowercase() !in setOf("the", "a", "an") ->
+                        match.value
+                    else -> word
+                }
+            }
+            if (next == result) return result
+            result = next
+        }
+    }
+
+    // ------------------------------------------------ capitalization
+
+    private val abbreviations = setOf(
+        "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "vs", "st",
+        "approx", "dept", "fig", "no"
+    )
+
+    private fun capitalizeSentences(text: String): String {
+        val pattern = Regex(
+            "(^|\\n[ ]*|[.!?।][ ]+)([\"'“‘(\\[]*)([a-z])"
+        )
+        return pattern.replace(text) { match ->
+            val prefix = match.groupValues[1]
+            // "e.g. this" / "Mr. smith" / "J. rowling": a period
+            // after an abbreviation or a single letter does not
+            // start a new sentence.
+            if (prefix.startsWith(".")) {
+                val before = text.substring(0, match.range.first)
+                // Ellipsis: "wait... then" continues lowercase.
+                if (before.endsWith("..")) return@replace match.value
+                val previousWord = before.takeLastWhile { it.isLetter() }
+                if (previousWord.length == 1 ||
+                    previousWord.lowercase() in abbreviations
+                ) {
+                    return@replace match.value
+                }
+            }
+            prefix + match.groupValues[2] +
+                match.groupValues[3].uppercase()
+        }
+    }
+
+    // ------------------------------------------------ helpers
+
+    private fun placeholder(index: Int): String = "\uE000$index\uE001"
+
+    private fun protectUrlsAndEmails(
+        text: String,
+        spans: MutableList<String>
+    ): String {
+        val pattern = Regex(
+            "(?i)(?:https?://|www\\.)\\S+" +
+                "|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"
+        )
+        return pattern.replace(text) { match ->
+            var span = match.value
+            var suffix = ""
+            // Sentence punctuation after a URL/email is not part
+            // of it: keep it outside the placeholder so spacing
+            // and capitalization rules can still see it.
+            while (span.isNotEmpty() && span.last() in ".,!?;:।") {
+                suffix = span.last() + suffix
+                span = span.dropLast(1)
+            }
+            if (span.endsWith(")") && !span.contains("(")) {
+                suffix = ")" + suffix
+                span = span.dropLast(1)
+            }
+            spans.add(span)
+            placeholder(spans.lastIndex) + suffix
+        }
+    }
+
+    /**
+     * Whole-phrase replacement with word boundaries on both
+     * sides (Bangla phrases use Bangla boundaries) and the
+     * match's capitalization carried over to the replacement.
+     */
+    private fun replacePhrase(
+        text: String,
+        phrase: String,
+        replacement: String
+    ): String {
+        val isBangla = phrase.any { it in '\u0980'..'\u09FF' }
+        val boundary = if (isBangla) "[\u0980-\u09FF]" else "[A-Za-z']"
+        val body = phrase.split(' ')
+            .joinToString("\\s+") { Regex.escape(it) }
+        val pattern = Regex(
+            "(?<!$boundary)$body(?!$boundary)",
+            RegexOption.IGNORE_CASE
+        )
+        return pattern.replace(text) { match ->
+            matchCase(match.value, replacement)
+        }
+    }
+
+    private fun matchCase(matched: String, replacement: String): String {
+        val letters = matched.filter { it.isLetter() }
+        return when {
+            letters.length > 1 && letters.all { it.isUpperCase() } ->
+                replacement.uppercase()
+            matched.firstOrNull()?.isUpperCase() == true ->
+                replacement.replaceFirstChar { it.uppercase() }
+            else -> replacement
+        }
+    }
+}
