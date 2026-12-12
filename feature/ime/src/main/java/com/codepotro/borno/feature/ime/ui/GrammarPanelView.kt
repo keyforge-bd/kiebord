@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Spellcheck
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -216,16 +217,49 @@ fun GrammarPanelView(
                     modifier = Modifier.size(20.dp)
                 )
             }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = "Grammar",
-                color = headerFg,
-                fontFamily = fontFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 18.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            Spacer(Modifier.width(8.dp))
+            // Grammar icon, not the word (user 2026-12-12).
+            Icon(
+                imageVector = Icons.Outlined.Spellcheck,
+                contentDescription = "Grammar",
+                tint = headerFg,
+                modifier = Modifier.size(24.dp)
             )
+            // Screenshot pill beside the Grammar icon in the header.
+            if (!isSensitive && screenshotThumbnail != null) {
+                Spacer(Modifier.width(8.dp))
+                Row(
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clip(CircleShape)
+                        .background(surfaceBg)
+                        .clickable(onClick = onScreenshotTap)
+                        .padding(start = 3.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Image(
+                        bitmap = screenshotThumbnail.asImageBitmap(),
+                        contentDescription = "Recent screenshot",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(24.dp).clip(RoundedCornerShape(6.dp))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onScreenshotDismiss),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Dismiss screenshot",
+                            tint = surfaceFg,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
             Spacer(Modifier.weight(1f))
             Row(
                 modifier = Modifier
@@ -244,7 +278,7 @@ fun GrammarPanelView(
                                 cloud = isCloud
                                 onModeChange(isCloud)
                             }
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -267,7 +301,7 @@ fun GrammarPanelView(
                     .clip(RoundedCornerShape(999.dp))
                     .background(surfaceBg)
                     .clickable(enabled = canClear) { clearAll() }
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -279,57 +313,6 @@ fun GrammarPanelView(
                     maxLines = 1,
                     softWrap = false
                 )
-            }
-        }
-
-        // Screenshot pill inside the panel (panel covers toolbar).
-        if (!isSensitive && screenshotThumbnail != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    modifier = Modifier
-                        .height(35.dp)
-                        .clip(CircleShape)
-                        .background(surfaceBg)
-                        .clickable(onClick = onScreenshotTap)
-                        .padding(start = 4.dp, end = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Image(
-                        bitmap = screenshotThumbnail.asImageBitmap(),
-                        contentDescription = "Recent screenshot",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(27.dp).clip(RoundedCornerShape(6.dp))
-                    )
-                    Text(
-                        text = "Screenshot",
-                        color = surfaceFg,
-                        fontFamily = fontFamily,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier
-                        .size(35.dp)
-                        .clip(CircleShape)
-                        .background(surfaceBg)
-                        .clickable(onClick = onScreenshotDismiss),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = "Dismiss screenshot",
-                        tint = surfaceFg,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
             }
         }
 
