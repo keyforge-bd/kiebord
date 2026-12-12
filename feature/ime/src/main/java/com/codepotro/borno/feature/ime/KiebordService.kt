@@ -1324,45 +1324,10 @@ class KiebordService : InputMethodService() {
                     voicePunctuationProvider = voicePunctuationProvider,
                     voicePunctuationState = voicePunctuationState,
                     onStartVoiceTyping = {
-                        // Password/incognito/number-PIN: dictation would
-                        // send audio to the recognizer and commit into a
-                        // sensitive field.
-                        if (isPasswordField || isIncognitoMode ||
-                            isSensitiveOrNumberEditor()
-                        ) return@KeyboardRootView
-                        voiceEditorKey =
-                            editorKeyOf(currentEditorInfoState ?: currentInputEditorInfo)
-                        voiceSessionInputId = inputSessionId
-                        if (!translatorOpen) finishComposing()
-                        lastGestureCommittedWord = ""
-                        isGestureAlternativeActive = false
-                        voiceSessionTracker.reset()
-                        geminiPendingSegments = 0
-                        geminiPendingWords = 0
-                        geminiCheckpointSegment = 0
-                        voicePunctuationGeneration++
-                        voicePunctuationProvider =
-                            if (isCloudVoicePunctuationMode()) {
-                                geminiVoicePunctuator.expectedProvider(
-                                    voiceProviderChoice()
-                                )
-                            } else "ondevice"
-                        voicePunctuationStatus = ""
-                        setVoicePunctuationState("idle")
-                        // Yellow mode only: load the Bangla
-                        // punctuation model in the background while
-                        // the user speaks; if it is not ready by the
-                        // final result, the pause rule alone
-                        // punctuates that utterance. Google/Pause
-                        // modes never load the model.
-                        if (preferencesState.voicePunctuationMode ==
-                            KiebordPreferences.VOICE_PUNCTUATION_YELLOW ||
-                            isCloudVoicePunctuationMode()
-                        ) {
-                            banglaPunctuationModel.preload()
-                            englishPunctuationModel.preload()
-                        }
-                        voiceInputManager.start(primaryAlphaLayout.language)
+                        startVoiceTypingIn(primaryAlphaLayout.language)
+                    },
+                    onStartVoiceTypingInLanguage = { language ->
+                        startVoiceTypingIn(language)
                     },
                     onDismissVoiceTyping = {
                         voicePunctuationGeneration++
@@ -2535,6 +2500,56 @@ class KiebordService : InputMethodService() {
         lastShiftTapTime = 0L
         shiftBeforeSymbols = null
     }
+
+    /**
+     * Start dictation in an explicit language. The EN/BN chip
+     * passes the NEW language directly: reading the layout here
+     * after a switch raced composition state and recognition
+     * restarted in the old language (BN chip kept listening EN).
+     */
+    private fun startVoiceTypingIn(language: String) {
+        // Password/incognito/number-PIN: dictation would
+        // send audio to the recognizer and commit into a
+        // sensitive field.
+        val editorInfo = currentEditorInfoState ?: currentInputEditorInfo
+        if (InputModeResolver.isPasswordField(editorInfo) ||
+            InputModeResolver.isIncognitoMode(editorInfo) ||
+            isSensitiveOrNumberEditor()
+        ) return
+        voiceEditorKey =
+        editorKeyOf(currentEditorInfoState ?: currentInputEditorInfo)
+        voiceSessionInputId = inputSessionId
+        if (!translatorOpen) finishComposing()
+        lastGestureCommittedWord = ""
+        isGestureAlternativeActive = false
+        voiceSessionTracker.reset()
+        geminiPendingSegments = 0
+        geminiPendingWords = 0
+        geminiCheckpointSegment = 0
+        voicePunctuationGeneration++
+        voicePunctuationProvider =
+        if (isCloudVoicePunctuationMode()) {
+            geminiVoicePunctuator.expectedProvider(
+                voiceProviderChoice()
+            )
+        } else "ondevice"
+        voicePunctuationStatus = ""
+        setVoicePunctuationState("idle")
+        // Yellow mode only: load the Bangla
+        // punctuation model in the background while
+        // the user speaks; if it is not ready by the
+        // final result, the pause rule alone
+        // punctuates that utterance. Google/Pause
+        // modes never load the model.
+        if (preferencesState.voicePunctuationMode ==
+        KiebordPreferences.VOICE_PUNCTUATION_YELLOW ||
+        isCloudVoicePunctuationMode()
+        ) {
+        banglaPunctuationModel.preload()
+        englishPunctuationModel.preload()
+        }
+        voiceInputManager.start(language)
+        }
 
     private fun stopVoiceTypingSession(flushRevision: Boolean = true) {
         if (::voiceInputManager.isInitialized) {

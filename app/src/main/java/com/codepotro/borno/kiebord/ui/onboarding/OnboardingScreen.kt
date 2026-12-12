@@ -133,9 +133,17 @@ fun OnboardingScreen(
         val selectedJustNow = isImeSelected && !wasImeSelected
         wasImeEnabled = isImeEnabled
         wasImeSelected = isImeSelected
-        if (currentStep == OnboardingStep.ENABLE && enabledJustNow) {
+        if (currentStep == OnboardingStep.ENABLE && (enabledJustNow || selectedJustNow)) {
+            // Both flags can flip in one poll (enable in Settings
+            // + accept the switch-keyboard prompt): selectedJustNow
+            // was already consumed above, so advancing only to
+            // SELECT dead-ended there with a disabled button.
+            // Same if selection flips during the delay and this
+            // effect relaunches with only selectedJustNow set.
             delay(650L) // Delight delay showing morph checkmark
-            navigateToStep(OnboardingStep.SELECT)
+            navigateToStep(
+                if (isImeSelected) OnboardingStep.LAYOUT else OnboardingStep.SELECT
+            )
         } else if (currentStep == OnboardingStep.SELECT && selectedJustNow) {
             delay(650L) // Delight delay showing morph checkmark
             navigateToStep(OnboardingStep.LAYOUT)

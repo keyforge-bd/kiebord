@@ -56,6 +56,15 @@ fun FloatingCornerResizers(
     val currentHeightScaleState = rememberUpdatedState(currentHeightScale)
     val onSizeChangeState = rememberUpdatedState(onSizeChange)
     val onCommitSizeState = rememberUpdatedState(onCommitSize)
+    // Bounds must be updated-state too: pointerInput(corner)
+    // captures first-composition values forever, so rotation /
+    // split-screen kept clamping to the old orientation's max
+    // (and a pre-layout maxWidth below minWidth made
+    // coerceIn throw on the first corner drag).
+    val minWidthState = rememberUpdatedState(minWidth)
+    val maxWidthState = rememberUpdatedState(maxWidth)
+    val minHeightScaleState = rememberUpdatedState(minHeightScale)
+    val maxHeightScaleState = rememberUpdatedState(maxHeightScale)
 
     Box(modifier = modifier) {
         ResizerCorner.values().forEach { corner ->
@@ -97,13 +106,15 @@ fun FloatingCornerResizers(
                                     ResizerCorner.TOP_LEFT, ResizerCorner.BOTTOM_LEFT -> -2f
                                     ResizerCorner.TOP_RIGHT, ResizerCorner.BOTTOM_RIGHT -> 2f
                                 }
-                                val newWidth = (w + (deltaX * widthMultiplier).dp).coerceIn(minWidth, maxWidth)
+                                val newWidth = (w + (deltaX * widthMultiplier).dp)
+                                    .coerceIn(minWidthState.value, maxOf(minWidthState.value, maxWidthState.value))
 
                                 val heightMultiplier = when (corner) {
                                     ResizerCorner.TOP_LEFT, ResizerCorner.TOP_RIGHT -> -0.005f
                                     ResizerCorner.BOTTOM_LEFT, ResizerCorner.BOTTOM_RIGHT -> 0.005f
                                 }
-                                val newHeightScale = (hScale + (deltaY * heightMultiplier)).coerceIn(minHeightScale, maxHeightScale)
+                                val newHeightScale = (hScale + (deltaY * heightMultiplier))
+                                    .coerceIn(minHeightScaleState.value, maxOf(minHeightScaleState.value, maxHeightScaleState.value))
 
                                 onSizeChangeState.value(newWidth, newHeightScale)
                             },

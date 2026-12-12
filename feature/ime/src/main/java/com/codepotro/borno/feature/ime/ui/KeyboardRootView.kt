@@ -515,6 +515,11 @@ fun KeyboardRootView(
     voicePunctuationProvider: String = "",
     voicePunctuationState: String = "idle",
     onStartVoiceTyping: () -> Unit = {},
+    // Explicit-language start for the EN/BN chip: the plain start
+    // lambda captures the layout from composition time, so calling
+    // it right after a layout switch could restart recognition in
+    // the OLD language (BN chip tap kept listening in English).
+    onStartVoiceTypingInLanguage: (String) -> Unit = {},
     onDismissVoiceTyping: () -> Unit = {},
     // Provider-icon tap: re-check the whole dictated session's
     // punctuation with the selected provider/model and fix it.
@@ -2915,14 +2920,21 @@ fun KeyboardRootView(
                     onLanguageTap = {
                         // Cycle voice language BN <-> EN. Primary alpha
                         // layout, not the symbols layout ("sym").
+                        // Restart recognition DIRECTLY in the new
+                        // language: layout switch stops voice, and
+                        // relying on a pending flag + LaunchedEffect
+                        // lost the restart (flag cleared when voice
+                        // state went Idle), so BN never listened.
                         val toBn = primaryAlphaLayout.language != "bn"
-                        voiceLanguageRestartPending = true
+                        voiceLanguageRestartPending = false
                         onSwitchToLayout(
                             if (toBn) enabledLayoutIds.firstOrNull { it == "bn_borno" }
                                 ?: enabledLayoutIds.firstOrNull { it.startsWith("bn_") && !it.contains("symbols") }
                                 ?: "bn_borno"
                             else enabledLayoutIds.firstOrNull { it == "en_qwerty" } ?: "en_qwerty"
                         )
+                        onDismissVoiceTyping()
+                        onStartVoiceTypingInLanguage(if (toBn) "bn" else "en")
                     },
                     onMic = { voiceLanguageRestartPending = false; onDismissVoiceTyping() },
                     onProviderTap = onVoiceProviderTap,
@@ -3348,7 +3360,7 @@ fun KeyboardRootView(
                         if (row.startPaddingWeight > 0f) {
                             Spacer(
                                 modifier = Modifier
-                                    .weight(row.startPaddingWeight)
+                                    .weight(row.startPaddingWeight.coerceAtMost(10f))
                                     .fillMaxHeight()
                             )
                         }
@@ -3389,7 +3401,7 @@ fun KeyboardRootView(
                                 longPressPrimaryShortcutsEnabled = longPressPrimaryShortcutsEnabled,
                                 longPressPrimaryShortcutsSecondary = longPressPrimaryShortcutsSecondary,
                                 modifier = Modifier
-                                    .weight(effectiveKey.widthWeight)
+                                    .weight(effectiveKey.safeWidthWeight)
                                     .fillMaxHeight(),
                                 onKeyPress = handleKeyPress,
                                 onKeyTap = handleKeyTapUnified,
@@ -3780,7 +3792,7 @@ fun KeyboardRootView(
                         if (row.endPaddingWeight > 0f) {
                             Spacer(
                                 modifier = Modifier
-                                    .weight(row.endPaddingWeight)
+                                    .weight(row.endPaddingWeight.coerceAtMost(10f))
                                     .fillMaxHeight()
                             )
                         }
@@ -4085,7 +4097,7 @@ fun KeyboardRootView(
                     currentWidth = currentFloatingWidth,
                     currentHeightScale = currentFloatingHeightScale,
                     minWidth = 240.dp,
-                    maxWidth = with(density) { (rootWidthPx - (floatingScreenMarginPx * 2)).coerceAtLeast(240f).toDp() },
+                    maxWidth = with(density) { (rootWidthPx - (floatingScreenMarginPx * 2)).coerceAtLeast(240.dp.toPx()).toDp() },
                     accentColor = colorScheme.accentColor,
                     onSizeChange = { newW, newHScale ->
                         currentFloatingWidth = newW
@@ -4153,10 +4165,16 @@ fun KeyboardRootView(
                 },
                 onReset = {
                     val defaultChin = if (isLandscape) 8.dp else 22.dp
-                    dragRowHeight = activeBaseRowHeight
+                    // Saved scale 1.0 still renders through the
+                    // Settings row-height factor, so the reset
+                    // preview must include it or the keyboard
+                    // jumps taller on the prefs echo.
+                    val resetRowHeight =
+                        activeBaseRowHeight * rowHeightScale.coerceIn(0.7f, 1.2f)
+                    dragRowHeight = resetRowHeight
                     dragChinPadding = defaultChin
                     dragHorizontalMargin = 0.dp
-                    keyRowHeight = activeBaseRowHeight
+                    keyRowHeight = resetRowHeight
                     chinPadding = defaultChin
                     horizontalMargin = 0.dp
                     onResizerValuesChange?.invoke(
@@ -4170,7 +4188,13 @@ fun KeyboardRootView(
                     keyRowHeight = dragRowHeight
                     chinPadding = dragChinPadding
                     horizontalMargin = dragHorizontalMargin
-                    val scale = (dragRowHeight.value / (if (activeBaseRowHeight.value > 0f) activeBaseRowHeight.value else 61f)).coerceIn(0.6f, 1.5f)
+                    // dragRowHeight already includes the Settings
+                    // row-height factor; divide it back out or
+                    // Done (even without dragging) absorbs it into
+                    // heightScale and the echo applies it twice,
+                    // compounding on every resizer use.
+                    val rowFactor = rowHeightScale.coerceIn(0.7f, 1.2f)
+                    val scale = (dragRowHeight.value / ((if (activeBaseRowHeight.value > 0f) activeBaseRowHeight.value else 61f) * rowFactor)).coerceIn(0.6f, 1.5f)
                     onResizerValuesChange?.invoke(
                         isLandscape,
                         scale,
@@ -5449,7 +5473,7 @@ private fun NumberPadExtendedLayout(
                                 gestureTypingEnabled = false,
                                 longPressDelayMs = longPressDelayMs,
                                 modifier = Modifier
-                                    .weight(key.widthWeight)
+                                    .weight(key.safeWidthWeight)
                                     .fillMaxHeight(),
                                 onKeyPress = handleKeyPress,
                                 onKeyTap = handleKeyTapUnified,
@@ -5509,7 +5533,7 @@ private fun NumberPadExtendedLayout(
                     gestureTypingEnabled = false,
                     longPressDelayMs = longPressDelayMs,
                     modifier = Modifier
-                        .weight(effectiveKey.widthWeight)
+                        .weight(effectiveKey.safeWidthWeight)
                         .fillMaxHeight(),
                     onKeyPress = handleKeyPress,
                     onKeyTap = handleKeyTapUnified,

@@ -88,6 +88,17 @@ data class KeyDef(
     val shiftedFlickUp: String? = null,
     val shiftedMoreKeys: List<String>? = null
 ) {
+    /**
+     * Weight safe for Compose RowScope.weight, which throws on
+     * <= 0 / NaN. A custom/pack layout JSON with widthWeight 0
+     * (easy authoring mistake) otherwise crash-loops the IME:
+     * the layout id is persisted, so every keyboard open
+     * re-composes the same bad key. Sanitising at render also
+     * rescues layouts imported before this guard existed.
+     */
+    val safeWidthWeight: Float
+        get() = if (widthWeight.isFinite()) widthWeight.coerceIn(0.05f, 10f) else 1f
+
     fun displayLabel(shiftState: ShiftState): String {
         return when (shiftState) {
             ShiftState.UNSHIFTED -> label

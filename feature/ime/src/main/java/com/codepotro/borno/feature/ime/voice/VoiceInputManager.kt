@@ -75,6 +75,8 @@ class VoiceInputManager(private val context: Context) {
 
     private var isListeningActive = false
     private var currentLanguage = "en"
+    private var currentLocaleTag = "en-US"
+    private var localeFallbackTried = false
     private var currentIntent: Intent? = null
     private var activeSessionId: Long = 0L
     private var lastEmittedPartial: String = ""
@@ -239,6 +241,7 @@ class VoiceInputManager(private val context: Context) {
 
     fun start(layoutLanguage: String) {
         currentLanguage = layoutLanguage
+        localeFallbackTried = false
         consecutiveErrorCount = 0
         cancelPendingCallbacks()
         lastEmittedPartial = ""
@@ -276,6 +279,7 @@ class VoiceInputManager(private val context: Context) {
         setListening("Speak now")
 
         val localeTag = getLocaleTagForLanguage(layoutLanguage)
+        currentLocaleTag = localeTag
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
@@ -486,6 +490,22 @@ class VoiceInputManager(private val context: Context) {
                         error == SpeechRecognizer.ERROR_TOO_MANY_REQUESTS
                     ) "Reconnecting..." else "Speak now"
                 )
+                // bn-BD is not installed/supported on every device:
+                // a language error there must not loop forever
+                // hearing nothing. Fall back once to bn-IN (same
+                // Bangla recognition) and keep listening.
+                if ((error == VoiceRestartPolicy.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                        error == VoiceRestartPolicy.ERROR_LANGUAGE_UNAVAILABLE) &&
+                    !localeFallbackTried && currentLocaleTag == "bn-BD"
+                ) {
+                    localeFallbackTried = true
+                    currentLocaleTag = "bn-IN"
+                    currentIntent?.apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-IN")
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-IN")
+                    }
+                    logVoice("locale fallback bn-BD -> bn-IN")
+                }
                 restartListening(
                     delayMs = VoiceRestartPolicy.restartDelayMs(
                         error, consecutiveErrorCount

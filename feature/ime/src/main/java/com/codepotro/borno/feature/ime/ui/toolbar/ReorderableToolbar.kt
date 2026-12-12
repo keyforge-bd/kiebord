@@ -191,6 +191,13 @@ fun ReorderableToolbar(
         with(density) { 58.dp.toPx() }
     }
 
+    // pointerInput(action) captures first-composition values:
+    // toolbarWidthPx starts 0, so the drop handler permanently
+    // used the 58dp fallback slot width while the live preview
+    // used the real one - drop landed in a different slot than
+    // the preview showed.
+    val currentSlotWidthPx by rememberUpdatedState(slotWidthPx)
+
     val hoveredSlot = if (draggingAction != null && slotWidthPx > 0f && pinnedTools.isNotEmpty()) {
         val fingerCenterX = (dragStartIndex + 0.5f) * slotWidthPx + accumulatedDragX
         (fingerCenterX / slotWidthPx).toInt().coerceIn(0, pinnedTools.lastIndex)
@@ -335,9 +342,9 @@ fun ReorderableToolbar(
                                         if (draggedAct != null) {
                                             val currentPinned = currentPinnedTools
                                             val fromIndex = currentPinned.indexOf(draggedAct)
-                                            val targetSlot = if (slotWidthPx > 0f && currentPinned.isNotEmpty()) {
-                                                val fingerCenterX = (fromIndex.coerceAtLeast(0) + 0.5f) * slotWidthPx + accumulatedDragX
-                                                (fingerCenterX / slotWidthPx).toInt().coerceIn(0, currentPinned.lastIndex)
+                                            val targetSlot = if (currentSlotWidthPx > 0f && currentPinned.isNotEmpty()) {
+                                                val fingerCenterX = (fromIndex.coerceAtLeast(0) + 0.5f) * currentSlotWidthPx + accumulatedDragX
+                                                (fingerCenterX / currentSlotWidthPx).toInt().coerceIn(0, currentPinned.lastIndex)
                                             } else fromIndex
 
                                             if (currentIsCustomizeMode && currentHoveredDrawerAction != null && currentHoveredDrawerAction != draggedAct) {

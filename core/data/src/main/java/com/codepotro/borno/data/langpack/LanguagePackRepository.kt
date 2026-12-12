@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -195,6 +196,24 @@ class LanguagePackRepository internal constructor(
         return charFoldingCache[base]
     }
 
+    /** Read one zip entry as UTF-8, failing past [maxBytes]
+     *  instead of materialising an unbounded string. */
+    private fun readEntryTextCapped(zipIn: ZipInputStream, maxBytes: Int): String {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = zipIn.read(buffer)
+            if (read < 0) break
+            total += read
+            require(total <= maxBytes) {
+                "Language pack entry exceeds $maxBytes bytes"
+            }
+            out.write(buffer, 0, read)
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
     /** What a .bornolang file claims to be, for the install
      *  confirmation dialog (nothing is installed by peeking). */
     data class PackPreview(
@@ -207,19 +226,28 @@ class LanguagePackRepository internal constructor(
         var meta: LanguagePackMetadata? = null
         val layoutIds = mutableListOf<String>()
         ZipInputStream(BufferedInputStream(inputStream)).use { zipIn ->
+            // Same zip-bomb caps as install: peek runs BEFORE the
+            // confirm dialog (and automatically for intent-opened
+            // files), so an uncapped readText() here OOM-crashed
+            // the app on a crafted pack before install's caps
+            // ever applied.
+            var entryCount = 0
             var entry = zipIn.nextEntry
             while (entry != null) {
+                require(++entryCount <= 500) {
+                    "Language pack has too many entries"
+                }
                 when {
                     entry.name == "pack.json" -> {
                         meta = json.decodeFromString<LanguagePackMetadata>(
-                            zipIn.bufferedReader(Charsets.UTF_8).readText()
+                            readEntryTextCapped(zipIn, MAX_PEEK_MANIFEST_BYTES)
                         )
                     }
                     entry.name.startsWith("layouts/") &&
                         entry.name.endsWith(".json") &&
                         !entry.name.removePrefix("layouts/").contains("/") -> {
                         val layout = json.decodeFromString<KeyboardLayoutDef>(
-                            zipIn.bufferedReader(Charsets.UTF_8).readText()
+                            readEntryTextCapped(zipIn, MAX_PEEK_LAYOUT_BYTES)
                         )
                         layoutIds.add(layout.id)
                     }
@@ -694,6 +722,8 @@ class LanguagePackRepository internal constructor(
 
     companion object {
         private const val UNINSTALLED_PACKS_FILE = ".uninstalled_packs"
+        private const val MAX_PEEK_MANIFEST_BYTES = 1024 * 1024
+        private const val MAX_PEEK_LAYOUT_BYTES = 2 * 1024 * 1024
 
         const val DEFAULT_CATALOG_URL =
             "https://raw.githubusercontent.com/JayedAhsan/Kiebord/main/language-packs/index.json"

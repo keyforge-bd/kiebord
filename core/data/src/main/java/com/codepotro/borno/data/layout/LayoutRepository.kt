@@ -119,8 +119,15 @@ class LayoutRepository private constructor(private val context: Context) {
                     // (file anything.json with id "en_qwerty").
                     cacheIfNotPredefined(id, layout)
                     if (layout.id == name) cacheIfNotPredefined(layout.id, layout)
-                    layout.effectiveSymbolsLayout()?.let { cacheIfNotPredefined(it.id, it) }
-                    layout.effectiveMoreSymbolsLayout()?.let { cacheIfNotPredefined(it.id, it) }
+                    // A companion claiming the layout's own id
+                    // must not overwrite it in cache (pack files
+                    // reach here without importLayout validation).
+                    layout.effectiveSymbolsLayout()?.let {
+                        if (it.id != layout.id) cacheIfNotPredefined(it.id, it)
+                    }
+                    layout.effectiveMoreSymbolsLayout()?.let {
+                        if (it.id != layout.id) cacheIfNotPredefined(it.id, it)
+                    }
                     return layout
                 } catch (_: Exception) {}
             }
@@ -250,13 +257,16 @@ class LayoutRepository private constructor(private val context: Context) {
             // legitimate form; any other reserved companion id
             // (symbols_1, bn_unijoy_symbols, ...) is a hijack.
             layout.effectiveSymbolsLayout()?.let { sym ->
-                require(isSafeLayoutId(sym.id) &&
+                // sym.id == layout.id passed the reserved check
+                // (own id is non-reserved) and then overwrote
+                // cache[layout.id] with the symbols layout.
+                require(sym.id != layout.id && isSafeLayoutId(sym.id) &&
                     (sym.id == "${layout.id}_symbols" || !isReservedId(sym.id))) {
                     "Symbols layout id is reserved: ${sym.id}"
                 }
             }
             layout.effectiveMoreSymbolsLayout()?.let { sym ->
-                require(isSafeLayoutId(sym.id) &&
+                require(sym.id != layout.id && isSafeLayoutId(sym.id) &&
                     (sym.id == "${layout.id}_symbols_more" || !isReservedId(sym.id))) {
                     "Symbols layout id is reserved: ${sym.id}"
                 }
