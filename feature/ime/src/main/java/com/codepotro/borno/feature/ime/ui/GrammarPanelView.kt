@@ -231,6 +231,122 @@ fun GrammarPanelView(
     // fixed-height panel + reserved status line never squash
     // the button row (device 2026-12-12).
 
+
+    @Composable
+    fun CheckButton(modifier: Modifier) {
+        Box(
+            modifier = modifier
+                .height(44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (canCheck) accentBg else surfaceBg)
+                .focusProperties { canFocus = false }
+                .clickable(enabled = canCheck) {
+                    val text = editedText
+                    if (!cloud) {
+                        checking = true
+                        scope.launch {
+                            val corrected = withContext(Dispatchers.Default) {
+                                // Bundled pack: installs offline on
+                                // first use, no download needed.
+                                val words = if (GrammarEnPack.ensureInstalled(context)) {
+                                    GrammarEnPack.words(context)
+                                } else null
+                                GrammarChecker.correct(text, words)
+                            }
+                            // Edited while checking: the result
+                            // belongs to the old text, discard it
+                            // instead of resurrecting it over
+                            // the edit (bug hunt 2026-12-12).
+                            if (editedText != text) {
+                                checking = false
+                                return@launch
+                            }
+                            result = corrected
+                            resultFor = text
+                            resultProvider = "On-device"
+                            status = if (corrected == text) {
+                                "No changes needed"
+                            } else {
+                                "Checked on-device"
+                            }
+                            checking = false
+                        }
+                    } else {
+                        checking = true
+                        result = null
+                        resultProvider = "Cloud"
+                        status = ""
+                        scope.launch {
+                            try {
+                                val cloudResult = cloudChecker.correct(
+                                    text = text,
+                                    preferredProvider = cloudProvider,
+                                    geminiModel = geminiModel,
+                                    groqModel = groqModel
+                                )
+                                if (editedText != text) return@launch
+                                result = cloudResult.corrected
+                                resultFor = if (cloudResult.corrected != null) text else ""
+                                resultProvider = "Cloud"
+                                status = when {
+                                    cloudResult.corrected == null -> cloudResult.status
+                                    cloudResult.corrected == text ->
+                                        listOf(cloudResult.status, "No changes needed")
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(" • ")
+                                    else -> cloudResult.status
+                                }
+                            } finally {
+                                checking = false
+                            }
+                        }
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = if (checking) "Checking…" else "Check",
+                color = if (canCheck) accentFg else surfaceFg.copy(alpha = 0.5f),
+                fontFamily = fontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                maxLines = 1,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+
+    @Composable
+    fun ApplyButton(modifier: Modifier) {
+        Box(
+            modifier = modifier
+                .height(44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(accentBg)
+                .focusProperties { canFocus = false }
+                .clickable {
+                    val corrected = result ?: return@clickable
+                    if (onApply(corrected)) {
+                        GrammarSession.clear()
+                        onClose()
+                    } else {
+                        result = null
+                        status = "Text changed — check again"
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Apply",
+                color = accentFg,
+                fontFamily = fontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                maxLines = 1
+            )
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -344,6 +460,14 @@ fun GrammarPanelView(
             }
         }
 
+        Row(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
         if (!keysOpen) {
             Text(
                 text = "Your text",
@@ -481,13 +605,24 @@ fun GrammarPanelView(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth().height(18.dp)
         )
-
         Spacer(Modifier.weight(1f))
+        }
+        if (keysOpen) {
+            Column(
+                modifier = Modifier.width(84.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CheckButton(Modifier.fillMaxWidth())
+                if (showApply) ApplyButton(Modifier.fillMaxWidth())
+            }
+        }
+        }
 
-        // Bottom one row (user 2026-12-12): ABC | Clear | Check | Apply,
-        // all buttons the SAME size (weight 1f, 44dp) in compact
-        // and full panel alike.
-        Row(
+        // Bottom one row, FULL panel only: ABC | Clear | Check |
+        // Apply, same size buttons. Compact has NO bottom row:
+        // Check/Apply sit at the right side of the text boxes
+        // (user 2026-12-12).
+        if (!keysOpen) Row(
             modifier = Modifier.fillMaxWidth().height(44.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -535,116 +670,9 @@ fun GrammarPanelView(
                     softWrap = false
                 )
             }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (canCheck) accentBg else surfaceBg)
-                    .focusProperties { canFocus = false }
-                    .clickable(enabled = canCheck) {
-                        val text = editedText
-                        if (!cloud) {
-                            checking = true
-                            scope.launch {
-                                val corrected = withContext(Dispatchers.Default) {
-                                    // Bundled pack: installs offline on
-                                    // first use, no download needed.
-                                    val words = if (GrammarEnPack.ensureInstalled(context)) {
-                                        GrammarEnPack.words(context)
-                                    } else null
-                                    GrammarChecker.correct(text, words)
-                                }
-                                // Edited while checking: the result
-                                // belongs to the old text, discard it
-                                // instead of resurrecting it over
-                                // the edit (bug hunt 2026-12-12).
-                                if (editedText != text) {
-                                    checking = false
-                                    return@launch
-                                }
-                                result = corrected
-                                resultFor = text
-                                resultProvider = "On-device"
-                                status = if (corrected == text) {
-                                    "No changes needed"
-                                } else {
-                                    "Checked on-device"
-                                }
-                                checking = false
-                            }
-                        } else {
-                            checking = true
-                            result = null
-                            resultProvider = "Cloud"
-                            status = ""
-                            scope.launch {
-                                try {
-                                    val cloudResult = cloudChecker.correct(
-                                        text = text,
-                                        preferredProvider = cloudProvider,
-                                        geminiModel = geminiModel,
-                                        groqModel = groqModel
-                                    )
-                                    if (editedText != text) return@launch
-                                    result = cloudResult.corrected
-                                    resultFor = if (cloudResult.corrected != null) text else ""
-                                    resultProvider = "Cloud"
-                                    status = when {
-                                        cloudResult.corrected == null -> cloudResult.status
-                                        cloudResult.corrected == text ->
-                                            listOf(cloudResult.status, "No changes needed")
-                                                .filter { it.isNotBlank() }
-                                                .joinToString(" • ")
-                                        else -> cloudResult.status
-                                    }
-                                } finally {
-                                    checking = false
-                                }
-                            }
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (checking) "Checking…" else "Check",
-                    color = if (canCheck) accentFg else surfaceFg.copy(alpha = 0.5f),
-                    fontFamily = fontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp,
-                    maxLines = 1,
-                    textAlign = TextAlign.Center
-                )
-            }
-            if (showApply) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(accentBg)
-                        .clickable {
-                            val corrected = result ?: return@clickable
-                            if (onApply(corrected)) {
-                                GrammarSession.clear()
-                                onClose()
-                            } else {
-                                result = null
-                                status = "Text changed — check again"
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Apply",
-                        color = accentFg,
-                        fontFamily = fontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
-                        maxLines = 1
-                    )
-                }
-            }
+            CheckButton(Modifier.weight(1f))
+            if (showApply) ApplyButton(Modifier.weight(1f))
+
         }
 
     }

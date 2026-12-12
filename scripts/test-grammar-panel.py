@@ -106,8 +106,8 @@ check("compact hides Your-text label so 248dp fits with status slot",
       "if (!keysOpen) {" in panel)
 check("compact when keys shown: A logo removed from header",
       "if (!keysOpen)" in panel)
-check("compact panel height with keys (248dp)",
-      "else 248.dp" in root)
+check("compact panel height with keys (200dp, no bottom row)",
+      "else 200.dp" in root)
 check("screenshot pill in compact header like before",
       "screenshotThumbnail != null" in panel and "onScreenshotTap" in panel
       and "keysOpen && screenshotThumbnail" not in panel)
@@ -136,6 +136,9 @@ check("no Clear button in compact (keys shown)",
       "if (!keysOpen) Box(" in panel)
 check("no ABC button in compact (keys shown)",
       panel.count("if (!keysOpen) Box(") >= 2)
+check("compact Check/Apply at right side of boxes, no bottom row",
+      "CheckButton(Modifier.fillMaxWidth())" in panel
+      and "if (!keysOpen) Row(" in panel)
 check("Kotlin unit test exists", TEST.exists())
 
 # --- Optional: real unit test when JDK present -------------------------
