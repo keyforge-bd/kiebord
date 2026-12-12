@@ -57,8 +57,9 @@ check("ABC button calls onAbcTap (not onClose)",
       and "clickable(onClick = onAbcTap)" in panel)
 check("root toggles keys on ABC tap",
       "grammarKeysOpen = !grammarKeysOpen" in root)
-check("panel-only mode collapses toolbar+keys height",
-      "isGrammarPanelOnly" in root and "if (isGrammarPanelOnly) 0.dp" in root)
+check("panel-only overlay over stationary keyboard (no toolbar/keys collapse, back-flash fix)",
+      "isGrammarPanelOnly" in root and "if (isGrammarPanelOnly) 0.dp" not in root
+      and "Grammar overlay (back-flash fix" in root)
 check("pure ABC logic present for unit test",
       "fun grammarKeysVisible" in panel and "fun grammarPanelOnly" in panel)
 
@@ -80,13 +81,15 @@ for g, a, want, label in seq:
 # --- 2. Cursor ---------------------------------------------------------
 check("blinking cursor overlay for empty field",
       "grammarCursorBar" in panel and "cursorAlpha" in panel)
-check("cursor brush high-contrast (surfaceFg, not accent)",
-      "SolidColor(surfaceFg)" in panel)
+check("custom cursor high-contrast (surfaceFg, not accent), no text field focus",
+      "grammarCursorBar" in panel and "BasicTextField" not in panel
+      and "requestFocus" not in panel)
 check("cursor blink alpha read in draw layer, not composition (no per-frame panel recompose/flicker)",
       "graphicsLayer { alpha = cursorAlpha }" in panel
       and "surfaceFg.copy(alpha = cursorAlpha)" not in panel)
-check("tap on text box requests focus (cursor placement)",
-      "textFocus.requestFocus()" in panel and "clickable" in panel)
+check("tap on text box places cursor without focus (back-flash fix)",
+      "detectTapGestures" in panel and "getOffsetForPosition" in panel
+      and "requestFocus" not in panel)
 
 # --- 3. Keys work ------------------------------------------------------
 check("keys interactive while Grammar+keys open",
@@ -99,29 +102,28 @@ check("panel re-syncs after routed key (textVersion)",
 check("text boxes FIXED height, no weight (weight+spacer clipped full text)",
       panel.count(".height(textBoxHeight)") == 2
       and "weight(1f, fill = false)" not in panel
-      and "fillMaxHeight()" in panel)
-check("status slot always reserved one line (no Check layout shift)",
-      ".height(if (keysOpen) 16.dp else 18.dp)" in panel
-      and "if (statusLine.isNotBlank())" not in panel)
+      and ".height(98.dp)" in panel)
+check("suggestion row always reserved 22dp (no Check layout shift)",
+      ".height(22.dp)" in panel and "horizontalScroll" in panel)
 check("button row fixed 44dp",
       "Modifier.fillMaxWidth().height(44.dp)" in panel)
 check("compact hides Your-text label so 248dp fits with status slot",
       "if (!keysOpen) {" in panel)
 check("compact when keys shown: A logo removed from header",
       "if (!keysOpen)" in panel)
-check("compact panel height with keys (158dp, no bottom row)",
-      "else 158.dp" in root)
+check("compact panel height with keys (165dp, chips row, no bottom row)",
+      "else 165.dp" in root)
 check("header gaps reduced BOTH modes (top 4dp, header 34dp, chip 5dp, gaps 5/6dp)",
-      "bottom = if (keysOpen) 2.dp else 8.dp" in panel
-      and ".height(34.dp)" in panel
+      "bottom = if (keysOpen) 3.dp else 8.dp" in panel
+      and ".height(if (keysOpen) 34.dp else 36.dp)" in panel
       and "vertical = 5.dp" in panel
       and "if (keysOpen) 2.dp else 5.dp" in panel
       and "if (keysOpen) 2.dp else 6.dp" in panel)
 check("screenshot pill NOT duplicated (header full-only, toolbar with keys)",
       "!keysOpen && !isSensitive && screenshotThumbnail != null" in panel
       and "grammarEffectiveKeysOpen" in root.split("screenshotThumbnail = if")[1][:200])
-check("paste into panel field (BasicTextField onValueChange)",
-      "BasicTextField" in panel and "onValueChange" in panel
+check("paste into panel (long-press clipboard, no focus)",
+      "onLongPress" in panel and "clipboardManager" in panel
       and "Type or paste text here" in panel)
 check("enterSlide=false is truly instant (snapTo, no 12dp slide flicker)",
       "progress.snapTo(1f)" in anim)
@@ -133,18 +135,19 @@ check("bottom buttons same size compact/full (all weight 1f, 44dp)",
 check("backspace cuts source, result stays (resultFor gate on Apply)",
       "resultFor == editedText" in panel
       and "GrammarSession.result," in root)
-check("Grammar slot instant in/out (Large back glitch: sink + height swap dhakka)",
+check("Grammar Large overlay slide like other panels (back-flash fix, not instant)",
       "visible = isGrammarOpen," in root
-      and "enterSlide = false," in root.split("visible = isGrammarOpen,")[1][:200]
-      and "exitSlide = false," in root.split("visible = isGrammarOpen,")[1][:200]
+      and "enterSlide = true," in root.split("visible = isGrammarOpen,")[1][:900]
+      and "exitSlide = !grammarEffectiveKeysOpen," in root.split("visible = isGrammarOpen,")[1][:900]
+      and "toolbarHeight + keyboardContentHeight + 90.dp" in root.split("visible = isGrammarOpen,")[1][:900]
       and "onShownChange = { grammarShown = it }" in root)
 check("exit slide keeps open layout/heights (no height jump/overlap on close)",
       "val grammarComposed = isGrammarOpen || grammarShown" in root
       and "grammarPanelOnly(grammarComposed, grammarEffectiveKeysOpen)" in root
       and "keysOpen = grammarEffectiveKeysOpen" in root)
-check("cursor stays with keys on (buttons non-focusable + refocus on ABC toggle)",
+check("cursor stays with keys on (custom cursor, buttons non-focusable, no focus)",
       panel.count("focusProperties { canFocus = false }") >= 7
-      and "LaunchedEffect(keysOpen)" in panel)
+      and "requestFocus" not in panel and "grammarCursorBar" in panel)
 check("full panel 3-line boxes, compact 2-line, status never compresses",
       "if (keysOpen) 48.dp else 70.dp" in panel
       and panel.count("vertical = 4.dp") >= 2)
@@ -152,33 +155,41 @@ check("no Clear button in compact (keys shown)",
       "if (!keysOpen) Box(" in panel)
 check("no ABC button in compact (keys shown)",
       panel.count("if (!keysOpen) Box(") >= 2)
-check("compact Check/Apply at right side of boxes, no bottom row",
-      "CheckButton(Modifier.fillMaxWidth())" in panel
+check("compact Check full boxes height, splits half-half with Apply, no bottom row",
+      ".height(98.dp)" in panel
+      and "CheckButton(Modifier.fillMaxSize())" in panel
+      and "CheckButton(Modifier.fillMaxWidth().weight(1f))" in panel
+      and "ApplyButton(Modifier.fillMaxWidth().weight(1f))" in panel
       and "if (!keysOpen) Row(" in panel)
-check("compact status bottom-left, NO spacer gap above toolbar",
-      "if (keysOpen) Spacer(Modifier.weight(1f))" not in panel
-      and "else 158.dp" in root)
-check("underline wrong words + tap shows suggestion in status slot",
+check("compact chips 2dp below boxes, 3dp above toolbar, no status line with chips",
+      "bottom = if (keysOpen) 3.dp else 8.dp" in panel
+      and "else 165.dp" in root
+      and "if (!keysOpen && statusLine.isNotBlank())" in panel)
+check("underline wrong words + clickable suggestion chips replace the word",
       "GrammarChecker.changes(editedText, corrected)" in panel
       and "TextDecoration.Underline" in panel
-      and "visualTransformation = underlineTransformation" in panel
-      and "tap underlined word" in panel
-      and "tappedChange" in panel)
+      and "annotatedSource" in panel
+      and "clickable { applyChange(change) }" in panel
+      and "fun applyChange" in panel)
 check("Apply ALWAYS after Check, even no-changes (resultFor gate only)",
       "val showApply = !isSensitive && result != null && resultFor == editedText" in panel
       and "result != editedText" not in panel)
 check("full Apply splits bottom row equally, height fixed 44dp",
-      "if (showApply) ApplyButton(Modifier.weight(1f))" in panel
+      "if (showApply) ApplyButton(Modifier.weight(1f).height(44.dp))" in panel
       and "Modifier.fillMaxWidth().height(44.dp)" in panel
-      and "committedKeyboardHeight else 158.dp" in root)
-check("screenshot pill preview bigger (grammar 48x28dp thumb/32dp pill, toolbar pillHeight-4)",
-      "Modifier.width(48.dp).height(28.dp)" in panel
-      and ".height(32.dp)" in panel
+      and "committedKeyboardHeight else 165.dp" in root)
+check("screenshot pill SAME as toolbar (35dp pill, 31dp thumb, Screenshot text, X circle)",
+      ".height(35.dp)" in panel and ".size(31.dp)" in panel
+      and 'text = "Screenshot"' in panel and ".size(35.dp)" in panel
       and ".size(pillHeight - 4.dp)" in root)
 check("panel renders synchronously on open (no blank jerk frame)",
       "if (visible || composed)" in anim)
-check("grammar focus after enter slide (no mid-animation window reconfigure)",
-      "kotlinx.coroutines.delay(240)" in panel)
+check("no focus gain/loss in IME window (back-flash root cause removed)",
+      "requestFocus" not in panel and "BasicTextField" not in panel
+      and "NO real focus in the IME window" in panel)
+check("large chips + status beside + change reason line",
+      "Change: ${shown.original}" in panel
+      and "if (!keysOpen && statusLine.isNotBlank())" in panel)
 check("Kotlin unit test exists", TEST.exists())
 
 # --- Optional: real unit test when JDK present -------------------------

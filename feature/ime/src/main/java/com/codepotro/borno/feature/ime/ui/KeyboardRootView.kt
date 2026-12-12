@@ -1878,7 +1878,7 @@ fun KeyboardRootView(
     val grammarEffectiveKeysOpen =
         if (isGrammarOpen) grammarKeysOpen else grammarLastKeysOpen
     val isGrammarPanelOnly = grammarPanelOnly(grammarComposed, grammarEffectiveKeysOpen)
-    val grammarPanelHeight = if (isGrammarPanelOnly) committedKeyboardHeight else 158.dp
+    val grammarPanelHeight = if (isGrammarPanelOnly) committedKeyboardHeight else 165.dp
     val committedTotalHeight = popupHeadroomDp + totalBottomPadding + when {
         isGrammarPanelOnly -> grammarPanelHeight
         grammarComposed -> committedKeyboardHeight + grammarPanelHeight
@@ -2368,48 +2368,10 @@ fun KeyboardRootView(
           // it they stack and the toolbar hides behind the number row).
           PanelSlideIn(modifier = Modifier.fillMaxWidth(), animate = keyboardRiseOnReturn) {
           Column(modifier = Modifier.fillMaxWidth()) {
-            // Grammar slot above the keys (user 2026-12-12): panel
-            // on top, ABC keys below it, keyboard taller overall.
-            // Instant in/out like the translator slot: Grammar
-            // is an in-flow slot (not an overlay like emoji/
-            // clipboard), so the 12dp sink on Back revealed a
-            // strip, then the whole keyboard height swapped in
-            // one step at exit end = the Large/full back glitch
-            // (device 2026-12-12). One single step, no dhakka.
-            PanelAnimatedVisibility(
-                visible = isGrammarOpen,
-                enterSlide = false,
-                exitSlide = false,
-                onShownChange = { grammarShown = it }
-            ) {
-                GrammarPanelView(
-                    sourceText = grammarSourceText,
-                    isSensitive = isPasswordField || isIncognitoMode,
-                    geminiModel = translatorGeminiModel,
-                    groqModel = translatorGroqModel,
-                    cloudMode = grammarCloudMode,
-                    cloudProvider = grammarCloudProvider,
-                    onModeChange = onGrammarModeChange,
-                    // Header pill only in panel-only mode; with
-                    // keys shown the toolbar pill already shows
-                    // it (duplicate pill, device 2026-12-12).
-                    screenshotThumbnail = if (isPasswordField || isIncognitoMode ||
-                        grammarEffectiveKeysOpen
-                    ) null
-                        else recentScreenshotManager?.pendingScreenshot?.thumbnail,
-                    onScreenshotTap = onScreenshotTap,
-                    onScreenshotDismiss = { recentScreenshotManager?.dismiss() },
-                    height = grammarPanelHeight,
-                    textVersion = grammarTextVersion,
-                    keysOpen = grammarEffectiveKeysOpen,
-                    onAbcTap = {
-                        grammarKeysOpen = !grammarKeysOpen
-                        grammarLastKeysOpen = grammarKeysOpen
-                    },
-                    modifier = Modifier.padding(start = topBarStartInset, end = topBarEndInset),
-                    onClose = { isGrammarOpen = false; grammarKeysOpen = false },
-                    onApply = { corrected -> onReplaceTextBeforeCursor(grammarSourceText, corrected) }
-                )
+            // Compact Grammar reserve: the overlay panel sits
+            // in this space, toolbar+keys below it.
+            if (grammarComposed && grammarEffectiveKeysOpen) {
+                Spacer(Modifier.fillMaxWidth().height(grammarPanelHeight))
             }
             // Translator slot: height changes ONCE to its final value;
             // the card rises/sinks inside its clipped slot (v34 slide,
@@ -2499,7 +2461,7 @@ fun KeyboardRootView(
                         .padding(start = topBarStartInset, end = topBarEndInset)
                 )
               }
-            PanelAnimatedVisibility(visible = isEmojiRowVisible && !isGrammarPanelOnly, enterSlide = false, exitSlide = false) {
+            PanelAnimatedVisibility(visible = isEmojiRowVisible, enterSlide = false, exitSlide = false) {
                 EmojiRowBar(
                     recentEmojis = recentEmojis,
                     onEmojiClick = { emoji ->
@@ -2536,7 +2498,7 @@ fun KeyboardRootView(
                     .fillMaxWidth()
                     // Grammar panel-only: toolbar collapses, only
                     // the panel shows until ABC is tapped.
-                    .height(if (isGrammarPanelOnly) 0.dp else toolbarHeight)
+                    .height(toolbarHeight)
                     .clipToBounds()
             ) {
             Row(
@@ -3142,7 +3104,7 @@ fun KeyboardRootView(
                         .fillMaxWidth()
                         // Grammar panel-only: keys collapse to 0
                         // until ABC tap; then keys below panel.
-                        .height(if (isGrammarPanelOnly) 0.dp else keyboardContentHeight)
+                        .height(keyboardContentHeight)
                         .clipToBounds()
                         .padding(start = keyboardStartInset, end = keyboardEndInset)
                 ) {
@@ -4082,6 +4044,70 @@ fun KeyboardRootView(
               }
           } // Column (keyboard panel vertical flow)
           } // PanelSlideIn (keyboard rise)
+        // Grammar overlay (back-flash fix 2026-12-12, plan:
+        // same animation as the other panels): Large Grammar
+        // slides its full height over the stationary keyboard
+        // and sinks back revealing it, exactly like emoji/
+        // clipboard/text-edit. The old in-flow slot collapsed
+        // toolbar+keys to 0 and swapped the whole height in
+        // one frame on Back = flash/dhakka; instant in/out
+        // (0.3.128) still flashed. Compact (keys open) is the
+        // same overlay at 165dp over a reserved spacer, keys
+        // below editing the panel text; its Back is instant
+        // like the translator slot (height shrinks once).
+        PanelAnimatedVisibility(
+            visible = isGrammarOpen,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(grammarPanelHeight)
+                .zIndex(5f),
+            contentModifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (containerBgBrush != null) Modifier.background(containerBgBrush)
+                    else Modifier.background(colorScheme.containerBackground.copy(alpha = 1f))
+                )
+                .consumePanelTapsOnly(),
+            slideDistance = if (grammarEffectiveKeysOpen) 12.dp
+                else toolbarHeight + keyboardContentHeight + 90.dp,
+            contentAlignment = if (grammarEffectiveKeysOpen) {
+                Alignment.TopStart
+            } else {
+                Alignment.BottomCenter
+            },
+            enterSlide = true,
+            exitSlide = !grammarEffectiveKeysOpen,
+            onShownChange = { grammarShown = it }
+        ) {
+                GrammarPanelView(
+                    sourceText = grammarSourceText,
+                    isSensitive = isPasswordField || isIncognitoMode,
+                    geminiModel = translatorGeminiModel,
+                    groqModel = translatorGroqModel,
+                    cloudMode = grammarCloudMode,
+                    cloudProvider = grammarCloudProvider,
+                    onModeChange = onGrammarModeChange,
+                    // Header pill only in panel-only mode; with
+                    // keys shown the toolbar pill already shows
+                    // it (duplicate pill, device 2026-12-12).
+                    screenshotThumbnail = if (isPasswordField || isIncognitoMode ||
+                        grammarEffectiveKeysOpen
+                    ) null
+                        else recentScreenshotManager?.pendingScreenshot?.thumbnail,
+                    onScreenshotTap = onScreenshotTap,
+                    onScreenshotDismiss = { recentScreenshotManager?.dismiss() },
+                    height = grammarPanelHeight,
+                    textVersion = grammarTextVersion,
+                    keysOpen = grammarEffectiveKeysOpen,
+                    onAbcTap = {
+                        grammarKeysOpen = !grammarKeysOpen
+                        grammarLastKeysOpen = grammarKeysOpen
+                    },
+                    modifier = Modifier.padding(start = topBarStartInset, end = topBarEndInset),
+                    onClose = { isGrammarOpen = false; grammarKeysOpen = false },
+                    onApply = { corrected -> onReplaceTextBeforeCursor(grammarSourceText, corrected) }
+                )
+            }
         } // Box (keyboard + panel overlay)
         } // single-panel swap
     }

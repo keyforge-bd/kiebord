@@ -14,17 +14,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -43,29 +44,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
 import com.codepotro.borno.data.grammar.GrammarEnPack
 import com.codepotro.borno.feature.ime.grammar.GrammarChecker
@@ -186,23 +185,21 @@ fun GrammarPanelView(
     }
     // Blinking cursor (user 2026-12-12): the field takes focus on
     // open/tap and the cursor brush blinks like a normal editor.
-    val textFocus = remember { FocusRequester() }
+    val clipboardManager = LocalClipboardManager.current
+    val sourceScrollState = rememberScrollState()
+    var sourceLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var fieldValue by remember(sourceText) {
         mutableStateOf(
             TextFieldValue(editedText, TextRange(editedText.length))
         )
     }
-    // Focus on open AND on ABC keys toggle: tapping ABC used to
-    // steal focus and the cursor disappeared with keys on
-    // (device 2026-12-12). Buttons are also non-focusable now.
-    LaunchedEffect(keysOpen) {
-        // Focus after the enter slide: requesting focus in the
-        // same frame as the layout swap made the IME window
-        // reconfigure mid-animation (teal flash/jerk frames,
-        // device video 2026-12-12). Cursor overlay shows meanwhile.
-        kotlinx.coroutines.delay(240)
-        if (!isSensitive) runCatching { textFocus.requestFocus() }
-    }
+    // NO real focus in the IME window (back-flash fix
+    // 2026-12-12): Grammar was the only panel with a focused
+    // text field; focus gain on open / loss on Back made the
+    // system reconfigure the IME window and flash the teal dim
+    // over the whole screen (frame-checked device video).
+    // Like the translator, the source box is custom text +
+    // custom blinking cursor + tap-to-place, no focus at all.
     // Keys below the panel edited the text (root routed them
     // through GrammarSession): re-sync field + cursor to end.
     LaunchedEffect(textVersion) {
@@ -252,27 +249,51 @@ fun GrammarPanelView(
             emptyList()
         }
     }
-    val underlineTransformation = remember(changes, accentBg) {
-        VisualTransformation { text ->
-            val annotated = buildAnnotatedString {
-                append(text.text)
-                changes.forEach { change ->
-                    if (change.end > change.start &&
-                        change.end <= text.text.length
-                    ) {
-                        addStyle(
-                            SpanStyle(
-                                color = accentBg,
-                                textDecoration = TextDecoration.Underline
-                            ),
-                            change.start,
-                            change.end
-                        )
-                    }
+    val annotatedSource = remember(changes, editedText, accentBg) {
+        buildAnnotatedString {
+            append(editedText)
+            changes.forEach { change ->
+                if (change.end > change.start &&
+                    change.end <= editedText.length
+                ) {
+                    addStyle(
+                        SpanStyle(
+                            color = accentBg,
+                            textDecoration = TextDecoration.Underline
+                        ),
+                        change.start,
+                        change.end
+                    )
                 }
             }
-            TransformedText(annotated, OffsetMapping.Identity)
         }
+    }
+    // Suggestion chip tap (user 2026-12-12): replace that one
+    // span in the source; the full corrected result stays, so
+    // remaining suggestions + Apply stay alive.
+    fun applyChange(change: GrammarChecker.Change) {
+        val start = change.start.coerceIn(0, editedText.length)
+        val end = change.end.coerceIn(start, editedText.length)
+        var insert = change.suggestion
+        if (change.original.isEmpty() && insert.isNotEmpty()) {
+            if (start > 0 && !editedText[start - 1].isWhitespace() &&
+                insert.first().isLetterOrDigit()
+            ) insert = " $insert"
+            if (end < editedText.length && !editedText[end].isWhitespace() &&
+                editedText[end] !in ".,!?;:।"
+            ) insert = "$insert "
+        }
+        var newText = editedText.replaceRange(start, end, insert)
+        if (insert.isEmpty()) {
+            newText = newText.replace("  ", " ")
+        }
+        editedText = newText
+        resultFor = newText
+        fieldValue = TextFieldValue(
+            newText,
+            TextRange((start + insert.length).coerceIn(0, newText.length))
+        )
+        if (newText == result) status = "No changes needed"
     }
     // 14sp text boxes: full panel 3 lines (66dp), compact
     // (keys shown) 2 lines (48dp), FIXED height. They used to
@@ -286,7 +307,6 @@ fun GrammarPanelView(
     fun CheckButton(modifier: Modifier) {
         Box(
             modifier = modifier
-                .height(44.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(if (canCheck) accentBg else surfaceBg)
                 .focusProperties { canFocus = false }
@@ -382,7 +402,6 @@ fun GrammarPanelView(
     fun ApplyButton(modifier: Modifier) {
         Box(
             modifier = modifier
-                .height(44.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(accentBg)
                 .focusProperties { canFocus = false }
@@ -423,7 +442,7 @@ fun GrammarPanelView(
             .padding(
                 start = 12.dp, end = 12.dp,
                 top = if (keysOpen) 2.dp else 4.dp,
-                bottom = if (keysOpen) 2.dp else 8.dp
+                bottom = if (keysOpen) 3.dp else 8.dp
             ),
         // Compact: every gap 2dp - header/box, box/box,
         // box/suggestion-status, status/toolbar (user
@@ -435,7 +454,7 @@ fun GrammarPanelView(
         // Header: back + Grammar + segmented On-device|Cloud right.
         Row(
             modifier = Modifier.fillMaxWidth()
-                .height(34.dp),
+                .height(if (keysOpen) 34.dp else 36.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -465,48 +484,56 @@ fun GrammarPanelView(
                     modifier = Modifier.size(24.dp)
                 )
             }
-            // Screenshot pill beside the Grammar icon in the header,
-            // panel-only mode only: with keys shown the toolbar
-            // screenshot pill is already visible below, and both
-            // together duplicated it (device 2026-12-12).
+            // Screenshot pill beside the Grammar icon, panel-only
+            // only (toolbar pill shows with keys; both duplicated).
+            // SAME as the toolbar pill (user 2026-12-12): 35dp pill,
+            // square thumbnail, "Screenshot" text, X in its own
+            // 35dp circle beside it — not a small wide crop.
             if (!keysOpen && !isSensitive && screenshotThumbnail != null) {
                 Spacer(Modifier.width(8.dp))
                 Row(
                     modifier = Modifier
-                        .height(32.dp)
+                        .height(35.dp)
                         .clip(CircleShape)
                         .background(surfaceBg)
                         .focusProperties { canFocus = false }
                         .clickable(onClick = onScreenshotTap)
-                        .padding(start = 3.dp, end = 6.dp),
+                        .padding(start = 2.dp, end = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Image(
                         bitmap = screenshotThumbnail.asImageBitmap(),
                         contentDescription = "Recent screenshot",
                         contentScale = ContentScale.Crop,
-                        // Wider preview (user 2026-12-12): a square
-                        // 28dp crop showed almost nothing of the
-                        // screenshot; 48x28 keeps header height.
-                        modifier = Modifier.width(48.dp).height(28.dp)
+                        modifier = Modifier.size(31.dp)
                             .clip(RoundedCornerShape(7.dp))
                     )
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .focusProperties { canFocus = false }
-                            .clickable(onClick = onScreenshotDismiss),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = "Dismiss screenshot",
-                            tint = surfaceFg,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
+                    Text(
+                        text = "Screenshot",
+                        color = surfaceFg,
+                        fontFamily = fontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(35.dp)
+                        .clip(CircleShape)
+                        .background(surfaceBg)
+                        .focusProperties { canFocus = false }
+                        .clickable(onClick = onScreenshotDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Dismiss screenshot",
+                        tint = surfaceFg,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
             Spacer(Modifier.weight(1f))
@@ -545,12 +572,26 @@ fun GrammarPanelView(
             }
         }
 
-        Row(
+        // Boxes + (compact) side buttons, then the suggestion
+        // row full-width below them (approved mockup
+        // 2026-12-12): compact Check is as tall as both boxes,
+        // after Check it splits Check/Apply half-half; small
+        // clickable suggestion chips sit 2dp below the boxes
+        // and 3dp above the toolbar; compact has NO status
+        // line. Large: chips + status beside them + change
+        // reason line, spacer absorbs the slack.
+        Column(
             modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalArrangement = Arrangement.spacedBy(
+                if (keysOpen) 2.dp else 5.dp
+            )
+        ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
         Column(
-            modifier = Modifier.weight(1f).fillMaxHeight(),
+            modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(
                 if (keysOpen) 2.dp else 6.dp
             )
@@ -564,17 +605,39 @@ fun GrammarPanelView(
                 maxLines = 1
             )
         }
+        // Keep the cursor line visible in the scrolling box.
+        val sourceDensity = LocalDensity.current
+        LaunchedEffect(fieldValue.selection.start, editedText, sourceLayout) {
+            val layout = sourceLayout ?: return@LaunchedEffect
+            if (editedText.isEmpty()) return@LaunchedEffect
+            val cur = fieldValue.selection.start
+                .coerceIn(0, editedText.length)
+            val line = try {
+                layout.getLineForOffset(cur)
+            } catch (_: Throwable) {
+                return@LaunchedEffect
+            }
+            val top = layout.getLineTop(line).toInt()
+            val bottom = layout.getLineBottom(line).toInt()
+            val viewport = with(sourceDensity) {
+                (textBoxHeight - 8.dp).roundToPx()
+            }.coerceAtLeast(bottom - top)
+            val target = when {
+                top < sourceScrollState.value -> top
+                bottom > sourceScrollState.value + viewport ->
+                    bottom - viewport
+                else -> sourceScrollState.value
+            }.coerceIn(0, sourceScrollState.maxValue.coerceAtLeast(0))
+            if (target != sourceScrollState.value) {
+                sourceScrollState.animateScrollTo(target)
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(textBoxHeight)
                 .clip(RoundedCornerShape(12.dp))
                 .background(surfaceBg)
-                // Tap anywhere in the box places focus/cursor in
-                // the field (user 2026-12-12: cursor was missing).
-                .clickable(enabled = !isSensitive) {
-                    runCatching { textFocus.requestFocus() }
-                }
                 .padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
             if (isSensitive) {
@@ -586,66 +649,130 @@ fun GrammarPanelView(
                     lineHeight = 18.sp
                 )
             } else {
-                BasicTextField(
-                    value = fieldValue,
-                    onValueChange = {
-                        fieldValue = it
-                        if (it.text != editedText) {
-                            editedText = it.text
-                            // Result stays; Apply hides via
-                            // resultFor mismatch.
-                        }
-                    },
-                    textStyle = TextStyle(
-                        color = surfaceFg,
-                        fontFamily = fontFamily,
-                        fontSize = 14.sp,
-                        lineHeight = 18.sp
-                    ),
-                    // High-contrast brush: the accent-coloured
-                    // cursor did not show on device (2026-12-12).
-                    cursorBrush = SolidColor(surfaceFg),
-                    visualTransformation = underlineTransformation,
+                // Custom text + cursor, NO focus (back-flash
+                // fix): tap places the cursor (tap an underlined
+                // word to see its chip/reason), long-press pastes.
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .focusRequester(textFocus)
-                        .verticalScroll(rememberScrollState()),
-                    decorationBox = { inner ->
-                        if (editedText.isEmpty()) {
-                            // Explicit blinking cursor bar before
-                            // the placeholder: in the IME window
-                            // the field may not hold focus yet, so
-                            // the BasicTextField cursor alone was
-                            // invisible on device (2026-12-12).
-                            Row(verticalAlignment = Alignment.Top) {
-                                Box(
-                                    modifier = Modifier
-                                        .padding(top = 2.dp, end = 3.dp)
-                                        .width(2.dp)
-                                        .height(17.dp)
-                                        .graphicsLayer { alpha = cursorAlpha }
-                                        .background(
-                                            surfaceFg,
-                                            RoundedCornerShape(1.dp)
+                        .verticalScroll(sourceScrollState)
+                        .pointerInput(editedText) {
+                            detectTapGestures(
+                                onTap = { offset ->
+                                    val layout = sourceLayout
+                                    val idx = if (layout != null &&
+                                        editedText.isNotEmpty()
+                                    ) {
+                                        try {
+                                            layout.getOffsetForPosition(
+                                                androidx.compose.ui.geometry.Offset(
+                                                    offset.x,
+                                                    offset.y +
+                                                        sourceScrollState.value
+                                                )
+                                            ).coerceIn(0, editedText.length)
+                                        } catch (_: Throwable) {
+                                            editedText.length
+                                        }
+                                    } else {
+                                        0
+                                    }
+                                    fieldValue = TextFieldValue(
+                                        editedText, TextRange(idx)
+                                    )
+                                },
+                                onLongPress = {
+                                    val pasted = clipboardManager
+                                        .getText()?.text
+                                    if (!pasted.isNullOrEmpty()) {
+                                        val at = fieldValue.selection.start
+                                            .coerceIn(0, editedText.length)
+                                        val newText = editedText
+                                            .replaceRange(at, at, pasted)
+                                        editedText = newText
+                                        fieldValue = TextFieldValue(
+                                            newText,
+                                            TextRange(at + pasted.length)
                                         )
-                                        .testTag("grammarCursorBar")
-                                )
-                                Text(
-                                    text = "Type or paste text here",
-                                    color = surfaceFg.copy(alpha = 0.5f),
-                                    fontFamily = fontFamily,
-                                    fontSize = 14.sp,
-                                    lineHeight = 18.sp
-                                )
-                            }
+                                    }
+                                }
+                            )
                         }
-                        inner()
+                ) {
+                    if (editedText.isEmpty()) {
+                        Row(verticalAlignment = Alignment.Top) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 2.dp, end = 3.dp)
+                                    .width(2.dp)
+                                    .height(17.dp)
+                                    .graphicsLayer { alpha = cursorAlpha }
+                                    .background(
+                                        surfaceFg,
+                                        RoundedCornerShape(1.dp)
+                                    )
+                                    .testTag("grammarCursorBar")
+                            )
+                            Text(
+                                text = "Type or paste text here",
+                                color = surfaceFg.copy(alpha = 0.5f),
+                                fontFamily = fontFamily,
+                                fontSize = 14.sp,
+                                lineHeight = 18.sp
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = annotatedSource,
+                            color = surfaceFg,
+                            fontFamily = fontFamily,
+                            fontSize = 14.sp,
+                            lineHeight = 18.sp,
+                            onTextLayout = { sourceLayout = it },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        val layout = sourceLayout
+                        if (layout != null) {
+                            val cur = fieldValue.selection.start
+                                .coerceIn(0, editedText.length)
+                            val cursorX = try {
+                                layout.getHorizontalPosition(
+                                    cur, usePrimaryDirection = true
+                                )
+                            } catch (_: Throwable) {
+                                0f
+                            }
+                            val cursorY = try {
+                                layout.getLineTop(
+                                    layout.getLineForOffset(cur)
+                                )
+                            } catch (_: Throwable) {
+                                0f
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .offset {
+                                        IntOffset(
+                                            cursorX.toInt(),
+                                            cursorY.toInt() + 1
+                                        )
+                                    }
+                                    .width(2.dp)
+                                    .height(17.dp)
+                                    .graphicsLayer { alpha = cursorAlpha }
+                                    .background(
+                                        surfaceFg,
+                                        RoundedCornerShape(1.dp)
+                                    )
+                                    .testTag("grammarCursorBar")
+                            )
+                        }
                     }
-                )
+                }
             }
         }
 
-        // Result, same 14sp / 4-line scroll box.
+        // Result, same 14sp scroll box.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -673,59 +800,101 @@ fun GrammarPanelView(
                     .verticalScroll(rememberScrollState())
             )
         }
+        }
+        if (keysOpen) {
+            // Check as tall as both boxes (48+2+48); after
+            // Check it splits half-half with Apply below.
+            Column(
+                modifier = Modifier.width(84.dp).height(98.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (showApply) {
+                    CheckButton(Modifier.fillMaxWidth().weight(1f))
+                    ApplyButton(Modifier.fillMaxWidth().weight(1f))
+                } else {
+                    CheckButton(Modifier.fillMaxSize())
+                }
+            }
+        }
+        }
 
-        // Status slot is ALWAYS reserved (fixed 18dp, one line):
-        // appearing only after Check shifted/squashed everything
-        // below it in the fixed-height panel (device 2026-12-12,
-        // buttons crushed + panel flicker/jump).
+        // Suggestion row, ALWAYS reserved (22dp) so Check
+        // never shifts/squashes the layout. Chips are small
+        // and clickable; compact shows chips only (status
+        // text only when there are no chips, e.g. errors /
+        // no-changes), large shows status beside the chips.
         val cursorAt = fieldValue.selection.start
         val tappedChange = changes.firstOrNull {
             cursorAt in it.start..it.end
         }
-        val statusLine = when {
-            tappedChange != null && tappedChange.original.isEmpty() ->
-                "Add: ${tappedChange.suggestion}"
-            tappedChange != null ->
-                "${tappedChange.original} → " +
-                    tappedChange.suggestion.ifEmpty { "(remove)" }
-            changes.isNotEmpty() ->
-                listOf(
-                    resultProvider,
-                    "${changes.size} suggestion" +
-                        (if (changes.size == 1) "" else "s") +
-                        " — tap underlined word"
-                ).filter { it.isNotBlank() }.joinToString(" • ")
-            else -> listOf(resultProvider, status)
-                .filter { it.isNotBlank() }
-                .joinToString(" • ")
-        }
-        // Status sits bottom-left directly under the boxes.
-        // No spacer pushing it down in compact: that spacer +
-        // the reserved slot + bottom padding was the big empty
-        // gap above the toolbar (device 2026-12-12). The slot
-        // itself stays reserved so Check never shifts layout.
-        Text(
-            text = statusLine,
-            color = mutedFg,
-            fontFamily = fontFamily,
-            fontSize = 12.sp,
-            lineHeight = if (keysOpen) 16.sp else 18.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth()
-                .height(if (keysOpen) 16.dp else 18.dp)
-        )
-        if (!keysOpen) Spacer(Modifier.weight(1f))
-        }
-        if (keysOpen) {
-            Column(
-                modifier = Modifier.width(84.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CheckButton(Modifier.fillMaxWidth())
-                if (showApply) ApplyButton(Modifier.fillMaxWidth())
+        val statusLine = listOf(resultProvider, status)
+            .filter { it.isNotBlank() }
+            .joinToString(" • ")
+        Row(
+            modifier = Modifier.fillMaxWidth().height(22.dp)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (changes.isNotEmpty()) {
+                changes.forEach { change ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(accentBg)
+                            .focusProperties { canFocus = false }
+                            .clickable { applyChange(change) }
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = change.suggestion.ifEmpty { "Remove" },
+                            color = accentFg,
+                            fontFamily = fontFamily,
+                            fontSize = 12.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (!keysOpen && statusLine.isNotBlank()) {
+                    Text(
+                        text = statusLine,
+                        color = mutedFg,
+                        fontFamily = fontFamily,
+                        fontSize = 12.sp,
+                        maxLines = 1
+                    )
+                }
+            } else if (statusLine.isNotBlank()) {
+                Text(
+                    text = statusLine,
+                    color = mutedFg,
+                    fontFamily = fontFamily,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
+        // Large only: why the change (tapped word, else first).
+        if (!keysOpen && changes.isNotEmpty()) {
+            val shown = tappedChange ?: changes.first()
+            Text(
+                text = if (shown.original.isEmpty()) {
+                    "Add: ${shown.suggestion}"
+                } else {
+                    "Change: ${shown.original} → " +
+                        shown.suggestion.ifEmpty { "(remove)" }
+                },
+                color = mutedFg,
+                fontFamily = fontFamily,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().height(16.dp)
+            )
+        }
+        if (!keysOpen) Spacer(Modifier.weight(1f))
         }
 
         // Bottom one row, FULL panel only: ABC | Clear | Check |
@@ -780,8 +949,8 @@ fun GrammarPanelView(
                     softWrap = false
                 )
             }
-            CheckButton(Modifier.weight(1f))
-            if (showApply) ApplyButton(Modifier.weight(1f))
+            CheckButton(Modifier.weight(1f).height(44.dp))
+            if (showApply) ApplyButton(Modifier.weight(1f).height(44.dp))
 
         }
 
