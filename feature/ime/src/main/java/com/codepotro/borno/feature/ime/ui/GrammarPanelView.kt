@@ -128,9 +128,19 @@ fun GrammarPanelView(
     var status by remember(sourceText) {
         mutableStateOf(if (restore) GrammarSession.status else "")
     }
-    LaunchedEffect(editedText, result, resultProvider, status) {
+    // Which source text the result belongs to. Editing the
+    // source (e.g. backspace) must cut the SOURCE, not wipe the
+    // result box (device 2026-12-12): result stays visible, but
+    // Apply only shows while it still matches the source.
+    var resultFor by remember(sourceText) {
+        mutableStateOf(if (restore) GrammarSession.resultFor else "")
+    }
+    LaunchedEffect(editedText, result, resultProvider, status, resultFor) {
         if (!isSensitive) {
-            GrammarSession.save(editedText, result, resultProvider, status, sourceText)
+            GrammarSession.save(
+                editedText, result, resultProvider, status, sourceText,
+                resultFor = resultFor
+            )
         }
     }
     var checking by remember(sourceText) { mutableStateOf(false) }
@@ -160,6 +170,7 @@ fun GrammarPanelView(
     fun clearAll() {
         editedText = ""
         result = null
+        resultFor = ""
         resultProvider = ""
         status = ""
         GrammarSession.clear()
@@ -183,8 +194,7 @@ fun GrammarPanelView(
             fieldValue = TextFieldValue(
                 GrammarSession.text, TextRange(GrammarSession.text.length)
             )
-            result = null
-            status = ""
+            // Result stays; Apply hides via resultFor mismatch.
         }
     }
     // Clear (or any external reset) empties the field + cursor too.
@@ -209,7 +219,7 @@ fun GrammarPanelView(
         ),
         label = "grammarCursorAlpha"
     )
-    val showApply = !isSensitive && result != null && result != editedText
+    val showApply = !isSensitive && result != null && result != editedText && resultFor == editedText
     // 14sp text boxes are flexible (weight) so the fixed-height
     // panel always fits exactly: panel-only ~4 lines, compact
     // (keys shown) ~2 lines. Fixed 84/48dp boxes + the status
@@ -362,8 +372,8 @@ fun GrammarPanelView(
                         fieldValue = it
                         if (it.text != editedText) {
                             editedText = it.text
-                            result = null
-                            status = ""
+                            // Result stays; Apply hides via
+                            // resultFor mismatch.
                         }
                     },
                     textStyle = TextStyle(
@@ -538,6 +548,7 @@ fun GrammarPanelView(
                                     return@launch
                                 }
                                 result = corrected
+                                resultFor = text
                                 resultProvider = "On-device"
                                 status = if (corrected == text) {
                                     "No changes needed"
@@ -561,6 +572,7 @@ fun GrammarPanelView(
                                     )
                                     if (editedText != text) return@launch
                                     result = cloudResult.corrected
+                                    resultFor = if (cloudResult.corrected != null) text else ""
                                     resultProvider = "Cloud"
                                     status = when {
                                         cloudResult.corrected == null -> cloudResult.status
@@ -667,6 +679,8 @@ object GrammarSession {
         private set
     var status: String = ""
         private set
+    var resultFor: String = ""
+        private set
     private var savedAt: Long = 0L
 
     fun fresh(): Boolean =
@@ -678,6 +692,7 @@ object GrammarSession {
         rawSuffix = ""
         suffixBase = ""
         result = null
+        resultFor = ""
         provider = ""
         status = ""
         savedAt = 0L
@@ -689,7 +704,8 @@ object GrammarSession {
         provider: String,
         status: String,
         baseText: String = this.baseText,
-        keepRawSuffix: Boolean = false
+        keepRawSuffix: Boolean = false,
+        resultFor: String = this.resultFor
     ) {
         // A direct panel edit (paste / field typing) invalidates
         // the raw keystroke run; key routing passes keepRawSuffix.
@@ -702,6 +718,7 @@ object GrammarSession {
         this.result = result
         this.provider = provider
         this.status = status
+        this.resultFor = resultFor
         savedAt = System.currentTimeMillis()
     }
 

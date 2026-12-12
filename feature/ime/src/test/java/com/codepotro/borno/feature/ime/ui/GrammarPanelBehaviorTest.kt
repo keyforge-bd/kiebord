@@ -88,6 +88,27 @@ class GrammarPanelBehaviorTest {
     }
 
     @Test
+    fun backspaceCutsSourceResultStays() {
+        // Checked text with a result; backspace cuts the SOURCE
+        // one char and the result is preserved (Apply is gated
+        // by resultFor mismatch in the panel, not by wiping).
+        GrammarSession.save(
+            "whot ar yuo", "What are you", "On-device", "Checked",
+            baseText = "whot ar yuo", resultFor = "whot ar yuo"
+        )
+        val updated = GrammarSession.deleteKey { it }
+        assertEquals("whot ar yu", updated)
+        GrammarSession.save(
+            updated, GrammarSession.result, GrammarSession.provider,
+            GrammarSession.status, baseText = "whot ar yuo",
+            keepRawSuffix = true
+        )
+        assertEquals("whot ar yu", GrammarSession.text)
+        assertEquals("What are you", GrammarSession.result)
+        assertEquals("whot ar yuo", GrammarSession.resultFor)
+    }
+
+    @Test
     fun directAppendSpaceAndEnter() {
         GrammarSession.save("hi", null, "", "", baseText = "hi")
         assertEquals("hi ", GrammarSession.appendDirect(" "))

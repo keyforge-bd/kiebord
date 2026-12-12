@@ -1053,8 +1053,13 @@ fun KeyboardRootView(
     // run on Bangla phonetic layouts, like the translator.
     fun grammarEdit(updated: String, keepRawSuffix: Boolean = false) {
         if (updated != com.codepotro.borno.feature.ime.ui.GrammarSession.text) {
+            // Preserve result/status: backspace cuts the SOURCE
+            // text, it must not wipe the result box (2026-12-12).
             com.codepotro.borno.feature.ime.ui.GrammarSession.save(
-                updated, null, "", "",
+                updated,
+                com.codepotro.borno.feature.ime.ui.GrammarSession.result,
+                com.codepotro.borno.feature.ime.ui.GrammarSession.provider,
+                com.codepotro.borno.feature.ime.ui.GrammarSession.status,
                 baseText = grammarSourceText,
                 keepRawSuffix = keepRawSuffix
             )
@@ -2347,7 +2352,9 @@ fun KeyboardRootView(
           Column(modifier = Modifier.fillMaxWidth()) {
             // Grammar slot above the keys (user 2026-12-12): panel
             // on top, ABC keys below it, keyboard taller overall.
-            PanelAnimatedVisibility(visible = isGrammarOpen, enterSlide = false, exitSlide = false) {
+            // Same panel animation as the other panels (user
+            // 2026-12-12): default 12dp slide enter/exit.
+            PanelAnimatedVisibility(visible = isGrammarOpen) {
                 GrammarPanelView(
                     sourceText = grammarSourceText,
                     isSensitive = isPasswordField || isIncognitoMode,

@@ -121,6 +121,11 @@ check("translator cursor blink in draw layer (open/back flicker)",
       and "accent.copy(alpha = cursorAlpha)" not in translate)
 check("bottom buttons same size compact/full (all weight 1f, 44dp)",
       panel.count(".weight(1f)") >= 6 and ".width(64.dp)" not in panel)
+check("backspace cuts source, result stays (resultFor gate on Apply)",
+      "resultFor == editedText" in panel
+      and "GrammarSession.result," in root)
+check("Grammar uses same panel animation as others (default slide)",
+      "PanelAnimatedVisibility(visible = isGrammarOpen) {" in root)
 check("Kotlin unit test exists", TEST.exists())
 
 # --- Optional: real unit test when JDK present -------------------------
